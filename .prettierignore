@@ -1,3 +1,6 @@
 public/data
 pnpm-lock.yaml
 dist
+schemas/*.schema.json
+src/contract.ts
+target

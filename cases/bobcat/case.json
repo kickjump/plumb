@@ -1,0 +1,150 @@
+{
+  "contract": "0.1.0",
+  "id": "bobcat",
+  "title": "Bobcat Fire",
+  "placeName": "Angeles National Forest, California",
+  "bbox": [-118.155, 34.113, -117.711, 34.533],
+  "window": {
+    "start": 1599405703187,
+    "end": 1602019303187
+  },
+  "timeZone": "America/Los_Angeles",
+  "world": {
+    "incident": "../../public/data/bobcat/incident.json"
+  },
+  "sources": [
+    {
+      "id": "source:feds",
+      "name": "NASA Fire Event Data Suite (FEDS), VIIRS 375 m",
+      "kind": "sensor",
+      "url": "https://openveda.cloud/api/features/collections/public.eis_fire_lf_perimeter_archive"
+    },
+    {
+      "id": "source:1",
+      "name": "Southern California Edison, via ABC7",
+      "kind": "official",
+      "url": "https://abc7.com/post/bobcat-fire-cause-how-did-the-get-started-california-fires-los-angeles/6431152/"
+    },
+    {
+      "id": "source:2",
+      "name": "City News Service, via KFI AM 640",
+      "kind": "media",
+      "url": "https://kfiam640.iheart.com/content/2020-09-06-fast-moving-fire-consumes-at-least-1800-acres-in-angeles-national-forest/"
+    },
+    {
+      "id": "source:3",
+      "name": "CBS Los Angeles",
+      "kind": "media",
+      "url": "https://www.cbsnews.com/losangeles/news/bobcat-fire-angeles-national-forest-possible-cause-sce-conductor/"
+    },
+    {
+      "id": "source:4",
+      "name": "Angeles National Forest, via NBC Los Angeles",
+      "kind": "official",
+      "url": "https://nbclosangeles.com/news/california-wildfires/mount-wilson-observatory-bobcat-fire/2428412"
+    }
+  ],
+  "evidence": [],
+  "claims": [
+    {
+      "id": "reported-start",
+      "statement": "Fire reported at 12:21 p.m. near Cogswell Reservoir and Dam",
+      "source": "source:1",
+      "assertion": {
+        "type": "start",
+        "subject": "the fire",
+        "place": {
+          "position": [-117.96534, 34.2449],
+          "uncertaintyM": 100
+        },
+        "time": {
+          "at": 1599420060000,
+          "uncertaintyS": 600
+        }
+      }
+    },
+    {
+      "id": "day-one-size",
+      "statement": "At least 1,800 acres burned as of 6:30 p.m.",
+      "source": "source:2",
+      "assertion": {
+        "type": "area",
+        "subject": "the fire",
+        "areaKm2": 7.28,
+        "time": {
+          "at": 1599442200000,
+          "uncertaintyS": 600
+        }
+      }
+    },
+    {
+      "id": "sep-22-size",
+      "statement": "Size listed at 112,053 acres on Tuesday",
+      "source": "source:2",
+      "assertion": {
+        "type": "area",
+        "subject": "the fire",
+        "areaKm2": 453.46,
+        "time": {
+          "at": 1600801200000,
+          "uncertaintyS": 600
+        }
+      }
+    },
+    {
+      "id": "sep-23-size",
+      "statement": "Size increased to 113,307 acres",
+      "source": "source:2",
+      "assertion": {
+        "type": "area",
+        "subject": "the fire",
+        "areaKm2": 458.54,
+        "time": {
+          "at": 1600887600000,
+          "uncertaintyS": 600
+        }
+      }
+    },
+    {
+      "id": "final-size",
+      "statement": "The Bobcat Fire burned 115,796 acres",
+      "source": "source:3",
+      "assertion": {
+        "type": "area",
+        "subject": "the fire",
+        "areaKm2": 468.61,
+        "time": {
+          "at": 1602019303187,
+          "uncertaintyS": 600
+        }
+      }
+    },
+    {
+      "id": "observatory-500ft",
+      "statement": "Fire within 500 feet of Mount Wilson Observatory",
+      "source": "source:4",
+      "assertion": {
+        "type": "proximity",
+        "subject": "the fire",
+        "place": {
+          "position": [-118.05739, 34.22415],
+          "uncertaintyM": 100
+        },
+        "distanceM": 152,
+        "time": {
+          "at": 1600197300000,
+          "uncertaintyS": 600
+        }
+      }
+    }
+  ],
+  "accounts": [
+    {
+      "id": "reported",
+      "caseId": "bobcat",
+      "title": "The reported record",
+      "accepts": ["reported-start", "day-one-size", "sep-22-size", "sep-23-size", "final-size", "observatory-500ft"],
+      "assumptions": ["News reports quote official figures accurately."]
+    }
+  ]
+}

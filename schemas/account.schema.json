@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Account",
+  "description": "One version of events: the claims it accepts plus its own hypotheses.",
+  "type": "object",
+  "properties": {
+    "accepts": {
+      "description": "Ids of case claims this account holds true.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assumptions": {
+      "description": "What has to be true for this account, in plain words.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "caseId": {
+      "description": "The case this account is about.",
+      "type": "string"
+    },
+    "hypotheses": {
+      "description": "Extra assertions this account adds, e.g. \"took the metro\".",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Assertion"
+      }
+    },
+    "id": {
+      "description": "Stable id within the case.",
+      "type": "string"
+    },
+    "title": {
+      "description": "Short name, e.g. \"The viral clip is genuine\".",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "caseId",
+    "title",
+    "accepts"
+  ],
+  "$defs": {
+    "Assertion": {
+      "description": "What a claim asserts, in a form the engine can test.",
+      "oneOf": [
+        {
+          "description": "A subject was at a place at a time, having arrived by `arrival`.",
+          "type": "object",
+          "properties": {
+            "arrival": {
+              "description": "How they got here from their previous presence.",
+              "$ref": "#/$defs/Mode"
+            },
+            "place": {
+              "description": "Where.",
+              "$ref": "#/$defs/Place"
+            },
+            "subject": {
+              "description": "A role, e.g. \"suspect\".",
+              "type": "string"
+            },
+            "time": {
+              "description": "When.",
+              "$ref": "#/$defs/When"
+            },
+            "type": {
+              "type": "string",
+              "const": "presence"
+            }
+          },
+          "required": [
+            "type",
+            "subject",
+            "place",
+            "time",
+            "arrival"
+          ]
+        },
+        {
+          "description": "A clip shows a flash and later hears its bang, from `camera`.",
+          "type": "object",
+          "properties": {
+            "camera": {
+              "description": "Where the camera was.",
+              "$ref": "#/$defs/Place"
+            },
+            "delayS": {
+              "description": "Seconds between flash and bang.",
+              "type": "number",
+              "format": "double"
+            },
+            "delayUncertaintyS": {
+              "description": "Plus or minus, seconds.",
+              "type": "number",
+              "format": "double"
+            },
+            "site": {
+              "description": "The claimed source of the sound.",
+              "$ref": "#/$defs/LngLat"
+            },
+            "type": {
+              "type": "string",
+              "const": "flash-to-bang"
+            }
+          },
+          "required": [
+            "type",
+            "camera",
+            "delayS",
+            "delayUncertaintyS",
+            "site"
+          ]
+        },
+        {
+          "description": "Shadows in footage point along `bearing`, which dates the footage.",
+          "type": "object",
+          "properties": {
+            "bearingDeg": {
+              "description": "Bearing the shadows point along the ground, degrees from north.",
+              "type": "number",
+              "format": "double"
+            },
+            "claimedTime": {
+              "description": "The time the footage is claimed to show.",
+              "$ref": "#/$defs/When"
+            },
+            "place": {
+              "description": "Where the footage was filmed.",
+              "$ref": "#/$defs/LngLat"
+            },
+            "toleranceDeg": {
+              "description": "Plus or minus, degrees.",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "shadow-bearing"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "bearingDeg",
+            "toleranceDeg",
+            "claimedTime"
+          ]
+        },
+        {
+          "description": "An event (e.g. a fire) started here at this time.",
+          "type": "object",
+          "properties": {
+            "place": {
+              "description": "Where.",
+              "$ref": "#/$defs/Place"
+            },
+            "subject": {
+              "description": "A role, e.g. \"the fire\".",
+              "type": "string"
+            },
+            "time": {
+              "description": "When.",
+              "$ref": "#/$defs/When"
+            },
+            "type": {
+              "type": "string",
+              "const": "start"
+            }
+          },
+          "required": [
+            "type",
+            "subject",
+            "place",
+            "time"
+          ]
+        },
+        {
+          "description": "An area (e.g. burned) had reached this size by this time.",
+          "type": "object",
+          "properties": {
+            "areaKm2": {
+              "description": "Claimed area, km².",
+              "type": "number",
+              "format": "double"
+            },
+            "subject": {
+              "description": "A role, e.g. \"the fire\".",
+              "type": "string"
+            },
+            "time": {
+              "description": "When.",
+              "$ref": "#/$defs/When"
+            },
+            "type": {
+              "type": "string",
+              "const": "area"
+            }
+          },
+          "required": [
+            "type",
+            "subject",
+            "areaKm2",
+            "time"
+          ]
+        },
+        {
+          "description": "The subject came within `distance_m` of a place by this time.",
+          "type": "object",
+          "properties": {
+            "distanceM": {
+              "description": "Claimed closest distance, metres.",
+              "type": "number",
+              "format": "double"
+            },
+            "place": {
+              "description": "The place it approached.",
+              "$ref": "#/$defs/Place"
+            },
+            "subject": {
+              "description": "A role, e.g. \"the fire\".",
+              "type": "string"
+            },
+            "time": {
+              "description": "When.",
+              "$ref": "#/$defs/When"
+            },
+            "type": {
+              "type": "string",
+              "const": "proximity"
+            }
+          },
+          "required": [
+            "type",
+            "subject",
+            "place",
+            "distanceM",
+            "time"
+          ]
+        }
+      ]
+    },
+    "LngLat": {
+      "description": "A point on the ground: `[lng, lat]` in WGS84 degrees.",
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Mode": {
+      "description": "How someone got from the previous claimed position to this one.",
+      "oneOf": [
+        {
+          "description": "Walking or running.",
+          "type": "string",
+          "const": "foot"
+        },
+        {
+          "description": "Cycling.",
+          "type": "string",
+          "const": "bicycle"
+        },
+        {
+          "description": "Metro, tram or bus, door to door.",
+          "type": "string",
+          "const": "transit"
+        },
+        {
+          "description": "Car or motorbike in urban traffic.",
+          "type": "string",
+          "const": "vehicle"
+        }
+      ]
+    },
+    "Place": {
+      "description": "A place with how sure we are of it.",
+      "type": "object",
+      "properties": {
+        "position": {
+          "description": "Best estimate of the position.",
+          "$ref": "#/$defs/LngLat"
+        },
+        "uncertaintyM": {
+          "description": "One-sigma horizontal uncertainty, metres.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "position"
+      ]
+    },
+    "When": {
+      "description": "An instant with how sure we are of it.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Best estimate, epoch milliseconds UTC.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "uncertaintyS": {
+          "description": "Plus or minus, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "at"
+      ]
+    }
+  }
+}

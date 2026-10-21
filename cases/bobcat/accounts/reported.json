@@ -1,0 +1,7 @@
+{
+  "id": "reported",
+  "caseId": "bobcat",
+  "title": "The reported record",
+  "accepts": ["reported-start", "day-one-size", "sep-22-size", "sep-23-size", "final-size", "observatory-500ft"],
+  "assumptions": ["News reports quote official figures accurately."]
+}
