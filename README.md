@@ -37,6 +37,39 @@ A bring-your-own-model box (any OpenAI-compatible endpoint: Ollama, OpenRouter, 
 
 The bundled case, _The Binnenrotte blast_, is a **fictional training scenario** on real Rotterdam streets.
 
+## The `plumb` command and MCP server
+
+One Rust binary tests accounts from the terminal and serves the same tools to AI agents. Every command prints, with `--json`, exactly what the matching MCP tool returns, so anything an agent did can be reproduced by hand.
+
+```bash
+cargo install --path crates/plumb-cli
+plumb case list
+plumb test binnenrotte/viral          # BREAKS: 1.3 km in 90 s needs 14.2 m/s
+plumb compare binnenrotte             # police account first, viral clip last
+plumb gaps bobcat                     # when nobody was observing
+plumb scene binnenrotte/viral         # the reenactment SceneSpec
+plumb evidence add clip.mp4 --case binnenrotte
+```
+
+Give an agent the tools (Claude Code shown; any MCP client works):
+
+```bash
+claude mcp add plumb -- plumb mcp --cases /path/to/plumb/cases
+```
+
+| Tool                 | Does                                                                     |
+| -------------------- | ------------------------------------------------------------------------ |
+| `list_cases`         | Cases and their accounts                                                 |
+| `open_case`          | Place, window, sources, evidence, claims                                 |
+| `test_account`       | Grade an account, existing or written by the agent, against the evidence |
+| `compare_accounts`   | Rank competing accounts by least contradicting evidence                  |
+| `blind_spots`        | Periods nothing observed                                                 |
+| `build_scene`        | The reenactment scene: only what the simulation contains                 |
+| `add_evidence`       | Store a file by hash locally, or upload it to the platform (`--api`)     |
+| `render_reenactment` | Watermarked MP4 with the verdict card (needs the renderer)               |
+
+Cases are also exposed as resources at `plumb://cases/{id}`.
+
 ## Run it
 
 ```bash
@@ -70,6 +103,9 @@ pnpm incident # re-snapshot the Bobcat Fire (FEDS, terrain, OSM, ERA5)
 | `src/ui/threads.ts`          | Canvas overlay with spring-sag threads, humming strained threads, swinging snapped ones |
 | `src/facts.ts`               | The fact sheet a language model is allowed to reason over                               |
 | `scripts/fetch-streets.ts`   | Builds `public/data/*.streets.json` from OpenStreetMap                                  |
+| `crates/plumb-core/`         | The Rust engine: contract types, physics, routing, checks, verdicts, scenes             |
+| `crates/plumb-cli/`          | The `plumb` binary: CLI and MCP server                                                  |
+| `cases/`, `schemas/`         | Cases in the contract format, and the generated JSON Schemas                            |
 | `scripts/fetch-incident.ts`  | Snapshots the Bobcat Fire into `public/data/bobcat/`                                    |
 | `src/incident/data.ts`       | The incident file format, its validation and FEDS pass times                            |
 | `src/incident/arrival.ts`    | Rasterises perimeters into "first seen burnt" steps                                     |

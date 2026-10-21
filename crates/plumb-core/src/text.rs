@@ -19,9 +19,11 @@ pub fn thousands(value: f64) -> String {
 	out
 }
 
-/// "680 m" or "2.5 km".
+/// "4 m", "680 m" or "2.5 km".
 pub fn distance(metres: f64) -> String {
-	if metres < 1000.0 {
+	if metres < 100.0 {
+		format!("{} m", metres.round())
+	} else if metres < 1000.0 {
 		format!("{} m", (metres / 10.0).round() * 10.0)
 	} else {
 		format!("{:.1} km", metres / 1000.0)
@@ -84,6 +86,7 @@ mod tests {
 		assert_eq!(thousands(1_234_567.4), "1,234,567");
 		assert_eq!(thousands(999.0), "999");
 		assert_eq!(distance(683.0), "680 m");
+		assert_eq!(distance(1.48), "1 m");
 		assert_eq!(distance(2_470.0), "2.5 km");
 		assert_eq!(duration(200.0), "3m 20s");
 		let clock = Clock::new("America/Los_Angeles");
