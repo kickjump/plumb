@@ -14,7 +14,8 @@
     "incident": "node scripts/fetch-incident.ts",
     "contract": "cargo run -q -p plumb-core --bin plumb-schemas -- schemas && node scripts/contract-types.ts",
     "contract:check": "node scripts/contract-types.ts --check",
-    "cases": "node scripts/export-cases.ts"
+    "cases": "node scripts/export-cases.ts",
+    "golden": "node scripts/golden.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.12.0",
