@@ -6,6 +6,6 @@ export default defineConfig({
   optimizeDeps: { exclude: ["maplibre-gl"] },
   worker: { format: "es" },
   build: { target: "es2023" },
-  // The WASM parity suite needs `pnpm wasm` first; it runs through `pnpm test:wasm`.
-  test: { exclude: ["**/node_modules/**", "tests/wasm/**"] },
+  // Suites with their own runtimes run separately: `pnpm test:wasm`, and `platform/` (Workers).
+  test: { exclude: ["**/node_modules/**", "tests/wasm/**", "platform/**"] },
 });

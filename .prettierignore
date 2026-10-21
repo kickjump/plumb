@@ -5,3 +5,5 @@ schemas/*.schema.json
 src/contract.ts
 target
 pkg
+platform/worker-configuration.d.ts
+platform/.wrangler
