@@ -97,13 +97,18 @@ pub fn describe(case_id: &str, path: &Path, bytes: &[u8], declared: Declared) ->
 	})
 }
 
-/// Uploads a file to the platform (`POST {api}/v1/evidence`, multipart) and returns its record.
+/// Uploads a file to the platform: `POST {api}/v1/evidence` with the raw bytes as the body,
+/// the case and SHA-256 in headers, and the declaration as base64url JSON. The platform
+/// hashes the stream itself and rejects the upload if the hashes differ.
 ///
 /// # Errors
 ///
 /// When the file cannot be read, the request fails, or the platform rejects it.
 pub fn upload(api: &str, case_id: &str, path: &Path, declared: &Declared) -> Result<Evidence> {
 	let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+	if bytes.is_empty() {
+		bail!("{} is empty", path.display());
+	}
 	if bytes.len() as u64 > MAX_BYTES {
 		bail!(
 			"{} is larger than the {MAX_BYTES}-byte limit",
@@ -111,45 +116,19 @@ pub fn upload(api: &str, case_id: &str, path: &Path, declared: &Declared) -> Res
 		);
 	}
 	let (_, media_type) = classify(path);
-	let name = path
-		.file_name()
-		.and_then(|n| n.to_str())
-		.unwrap_or("upload");
-	let boundary = format!("plumb-{}", &sha256_hex(name.as_bytes())[..24]);
-	let mut body = Vec::with_capacity(bytes.len() + 1024);
-	let mut field = |headers: String, content: &[u8]| {
-		body.extend_from_slice(format!("--{boundary}\r\n{headers}\r\n\r\n").as_bytes());
-		body.extend_from_slice(content);
-		body.extend_from_slice(b"\r\n");
-	};
-	field(
-		"Content-Disposition: form-data; name=\"caseId\"".to_owned(),
-		case_id.as_bytes(),
-	);
-	field(
-		"Content-Disposition: form-data; name=\"declared\"\r\nContent-Type: application/json"
-			.to_owned(),
-		serde_json::to_string(declared)?.as_bytes(),
-	);
-	field(
-		format!(
-			"Content-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: {media_type}",
-			name.replace('"', "")
-		),
-		&bytes,
-	);
-	body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-
 	let url = format!("{}/v1/evidence", api.trim_end_matches('/'));
 	let mut response = ureq::post(&url)
+		.header("Content-Type", media_type)
+		.header("X-Plumb-Case", case_id)
+		.header("X-Plumb-Sha256", &sha256_hex(&bytes))
 		.header(
-			"Content-Type",
-			&format!("multipart/form-data; boundary={boundary}"),
+			"X-Plumb-Declared",
+			&base64url(serde_json::to_string(declared)?.as_bytes()),
 		)
 		.config()
 		.http_status_as_error(false)
 		.build()
-		.send(&body[..])
+		.send(&bytes[..])
 		.with_context(|| format!("cannot reach {url}"))?;
 	let status = response.status();
 	let text = response.body_mut().read_to_string()?;
@@ -158,6 +137,23 @@ pub fn upload(api: &str, case_id: &str, path: &Path, declared: &Declared) -> Res
 	}
 	serde_json::from_str(&text)
 		.with_context(|| format!("{url} returned something that is not evidence: {text}"))
+}
+
+/// Unpadded base64url, for JSON carried in a header.
+fn base64url(bytes: &[u8]) -> String {
+	const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+	for chunk in bytes.chunks(3) {
+		let n = (u32::from(chunk[0]) << 16)
+			| (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+			| u32::from(chunk.get(2).copied().unwrap_or(0));
+		for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+			if i <= chunk.len() {
+				out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
+			}
+		}
+	}
+	out
 }
 
 #[cfg(test)]
@@ -175,5 +171,7 @@ mod tests {
 		assert_eq!(record.kind, EvidenceKind::Image);
 		assert_eq!(record.provenance[0].status, RungStatus::Pass);
 		assert!(describe("c", Path::new("x.jpg"), b"", Declared::default()).is_err());
+		assert_eq!(base64url(b"{}"), "e30");
+		assert_eq!(base64url(b"hello?>"), "aGVsbG8_Pg");
 	}
 }
