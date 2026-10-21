@@ -1,0 +1,210 @@
+{
+  "contract": "0.1.0",
+  "id": "binnenrotte",
+  "title": "The Binnenrotte blast",
+  "placeName": "Rotterdam, NL",
+  "bbox": [4.458, 51.904, 4.497, 51.928],
+  "window": {
+    "start": 1773493200000,
+    "end": 1773493860000
+  },
+  "timeZone": "Europe/Amsterdam",
+  "disclaimer": "Training scenario. Events, people and sources are fictional; streets, sun and physics are real.",
+  "world": {
+    "streets": "../../public/data/rotterdam-centre.streets.json",
+    "temperatureC": 9,
+    "crowds": [
+      {
+        "id": "market",
+        "polygon": [
+          [4.4864, 51.9203],
+          [4.488, 51.9202],
+          [4.4889, 51.9226],
+          [4.4876, 51.9228],
+          [4.4864, 51.9203]
+        ],
+        "people": 3000,
+        "source": "source:market"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "source:blast",
+      "name": "112 call log, cited in police statement at 15:10",
+      "kind": "official"
+    },
+    {
+      "id": "source:beurs",
+      "name": "Police statement at 15:10, CCTV still released",
+      "kind": "camera"
+    },
+    {
+      "id": "source:bridge",
+      "name": "Anonymous repost, 212k views. Caption claims 14:07",
+      "kind": "social"
+    },
+    {
+      "id": "source:centraal",
+      "name": "Police statement at 15:10: “boarded the metro at Beurs”",
+      "kind": "official"
+    },
+    {
+      "id": "source:dashcam",
+      "name": "Driver upload. Flash at 0:11.20, bang at 0:14.64",
+      "kind": "camera"
+    },
+    {
+      "id": "source:balcony",
+      "name": "Telegram forward. Flash at 0:03.10, bang at 0:04.73",
+      "kind": "camera"
+    },
+    {
+      "id": "source:bridge-shadow",
+      "name": "Measured on frame 0:04 from lamp posts and walkers",
+      "kind": "camera",
+      "derivedFrom": ["source:bridge"]
+    },
+    {
+      "id": "source:market",
+      "name": "Typical Saturday attendance, estimated",
+      "kind": "witness"
+    }
+  ],
+  "evidence": [],
+  "claims": [
+    {
+      "id": "blast",
+      "statement": "Explosion at Binnenrotte market",
+      "source": "source:blast",
+      "assertion": {
+        "type": "presence",
+        "subject": "suspect",
+        "place": {
+          "position": [4.487061, 51.921067],
+          "uncertaintyM": 10
+        },
+        "time": {
+          "at": 1773493330000,
+          "uncertaintyS": 5
+        },
+        "arrival": "foot"
+      }
+    },
+    {
+      "id": "beurs",
+      "statement": "Suspect enters Beurs metro",
+      "source": "source:beurs",
+      "assertion": {
+        "type": "presence",
+        "subject": "suspect",
+        "place": {
+          "position": [4.480754, 51.918534],
+          "uncertaintyM": 10
+        },
+        "time": {
+          "at": 1773493530000,
+          "uncertaintyS": 5
+        },
+        "arrival": "foot"
+      }
+    },
+    {
+      "id": "bridge",
+      "statement": "“Suspect sprinting across Erasmusbrug”",
+      "source": "source:bridge",
+      "assertion": {
+        "type": "presence",
+        "subject": "suspect",
+        "place": {
+          "position": [4.486542, 51.909075],
+          "uncertaintyM": 10
+        },
+        "time": {
+          "at": 1773493620000,
+          "uncertaintyS": 5
+        },
+        "arrival": "foot"
+      }
+    },
+    {
+      "id": "centraal",
+      "statement": "Arrested on Stationsplein, Centraal",
+      "source": "source:centraal",
+      "assertion": {
+        "type": "presence",
+        "subject": "suspect",
+        "place": {
+          "position": [4.469313, 51.923995],
+          "uncertaintyM": 10
+        },
+        "time": {
+          "at": 1773493740000,
+          "uncertaintyS": 5
+        },
+        "arrival": "transit"
+      }
+    },
+    {
+      "id": "dashcam",
+      "statement": "Dashcam, Museumpark",
+      "source": "source:dashcam",
+      "assertion": {
+        "type": "flash-to-bang",
+        "camera": {
+          "position": [4.473674, 51.914737],
+          "uncertaintyM": 10
+        },
+        "delayS": 3.44,
+        "delayUncertaintyS": 0.05,
+        "site": [4.487061, 51.921067]
+      }
+    },
+    {
+      "id": "balcony",
+      "statement": "Balcony video, Oude Haven",
+      "source": "source:balcony",
+      "assertion": {
+        "type": "flash-to-bang",
+        "camera": {
+          "position": [4.493124, 51.91785],
+          "uncertaintyM": 10
+        },
+        "delayS": 1.63,
+        "delayUncertaintyS": 0.05,
+        "site": [4.487061, 51.921067]
+      }
+    },
+    {
+      "id": "bridge-shadow",
+      "statement": "Shadows in the viral clip",
+      "source": "source:bridge-shadow",
+      "assertion": {
+        "type": "shadow-bearing",
+        "place": [4.486542, 51.909075],
+        "bearingDeg": 48,
+        "toleranceDeg": 4,
+        "claimedTime": {
+          "at": 1773493620000,
+          "uncertaintyS": 60
+        }
+      }
+    }
+  ],
+  "accounts": [
+    {
+      "id": "police",
+      "caseId": "binnenrotte",
+      "title": "Police statement: boarded the metro at Beurs",
+      "accepts": ["blast", "beurs", "centraal", "dashcam", "balcony"],
+      "assumptions": ["The CCTV still and the arrest time are accurate to the minute."]
+    },
+    {
+      "id": "viral",
+      "caseId": "binnenrotte",
+      "title": "The viral clip is genuine",
+      "accepts": ["blast", "beurs", "bridge", "centraal", "dashcam", "balcony", "bridge-shadow"],
+      "assumptions": ["The viral clip shows the suspect and its caption time is right."]
+    }
+  ]
+}

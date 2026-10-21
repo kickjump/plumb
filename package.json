@@ -11,7 +11,10 @@
     "test": "vitest run",
     "format": "prettier --write .",
     "streets": "node scripts/fetch-streets.ts",
-    "incident": "node scripts/fetch-incident.ts"
+    "incident": "node scripts/fetch-incident.ts",
+    "contract": "cargo run -q -p plumb-core --bin plumb-schemas -- schemas && node scripts/contract-types.ts",
+    "contract:check": "node scripts/contract-types.ts --check",
+    "cases": "node scripts/export-cases.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.12.0",
@@ -23,6 +26,7 @@
     "@types/pngjs": "^6.0.5",
     "@types/three": "^0.186.0",
     "geotiff": "^3.0.5",
+    "json-schema-to-typescript": "^16.0.0",
     "pngjs": "^7.0.0",
     "prettier": "^3.9.9",
     "proj4": "^2.22.0",

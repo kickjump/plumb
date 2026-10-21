@@ -1,0 +1,125 @@
+{
+  "output": "out/binnenrotte-viral.mp4",
+  "scene": {
+    "contract": "0.1.0",
+    "caseId": "binnenrotte",
+    "accountId": "viral",
+    "title": "The viral clip is genuine?",
+    "watermark": "Reenactment from a simulation, not footage",
+    "stage": {
+      "type": "streets",
+      "streets": "../../public/data/rotterdam-centre.streets.json"
+    },
+    "window": {
+      "start": 1773493200000,
+      "end": 1773493860000
+    },
+    "durationS": 24,
+    "fps": 30,
+    "size": [1920, 1080],
+    "actors": [
+      {
+        "id": "suspect",
+        "label": "Suspect (role)",
+        "keyframes": [
+          {
+            "at": 1773493330000,
+            "position": [4.487061, 51.921067]
+          },
+          {
+            "at": 1773493530000,
+            "position": [4.480754, 51.918534]
+          },
+          {
+            "at": 1773493620000,
+            "position": [4.486542, 51.909075]
+          },
+          {
+            "at": 1773493740000,
+            "position": [4.469313, 51.923995]
+          }
+        ],
+        "grade": "breaks"
+      }
+    ],
+    "markers": [
+      {
+        "id": "blast",
+        "label": "Explosion at Binnenrotte market",
+        "position": [4.487061, 51.921067],
+        "from": 1773493330000,
+        "grade": "holds"
+      },
+      {
+        "id": "beurs",
+        "label": "Suspect enters Beurs metro",
+        "position": [4.480754, 51.918534],
+        "from": 1773493530000,
+        "grade": "holds"
+      },
+      {
+        "id": "bridge",
+        "label": "“Suspect sprinting across Erasmusbrug”",
+        "position": [4.486542, 51.909075],
+        "from": 1773493620000,
+        "grade": "breaks"
+      },
+      {
+        "id": "centraal",
+        "label": "Arrested on Stationsplein, Centraal",
+        "position": [4.469313, 51.923995],
+        "from": 1773493740000,
+        "grade": "holds"
+      }
+    ],
+    "camera": [
+      {
+        "atS": 0,
+        "target": [4.482, 51.917],
+        "distanceM": 4200,
+        "bearingDeg": -20,
+        "tiltDeg": 50
+      },
+      {
+        "atS": 10,
+        "target": [4.484, 51.913],
+        "distanceM": 2400,
+        "bearingDeg": 10,
+        "tiltDeg": 55
+      },
+      {
+        "atS": 24,
+        "target": [4.478, 51.918],
+        "distanceM": 3600,
+        "bearingDeg": -10,
+        "tiltDeg": 45
+      }
+    ],
+    "captions": [
+      {
+        "fromS": 0,
+        "toS": 6,
+        "text": "14:02 Explosion at the Binnenrotte market"
+      },
+      {
+        "fromS": 6,
+        "toS": 12,
+        "text": "14:05:30 CCTV puts the suspect at Beurs metro"
+      },
+      {
+        "fromS": 12,
+        "toS": 18,
+        "text": "14:07 The viral clip claims a sprint across the Erasmusbrug"
+      }
+    ],
+    "verdict": {
+      "grade": "breaks",
+      "headline": "The viral clip cannot show the suspect at 14:07",
+      "reasons": [
+        "Beurs to the bridge needs a pace no person can hold.",
+        "The clip's own shadows date it later than its caption."
+      ],
+      "assumptions": ["The CCTV time at Beurs is right."]
+    }
+  }
+}

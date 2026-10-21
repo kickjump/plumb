@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Comparison",
+  "description": "Accounts ranked by how much evidence contradicts them.",
+  "type": "object",
+  "properties": {
+    "caseId": {
+      "description": "The case.",
+      "type": "string"
+    },
+    "ranking": {
+      "description": "Best first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RankedAccount"
+      }
+    }
+  },
+  "required": [
+    "caseId",
+    "ranking"
+  ],
+  "$defs": {
+    "Grade": {
+      "description": "How a claim or account fares against the evidence. Never \"true\".",
+      "oneOf": [
+        {
+          "description": "Nothing contradicts it.",
+          "type": "string",
+          "const": "holds"
+        },
+        {
+          "description": "It holds only at a stretch: near a physical limit or outside an expected margin.",
+          "type": "string",
+          "const": "strained"
+        },
+        {
+          "description": "Physics or independent evidence rules it out.",
+          "type": "string",
+          "const": "breaks"
+        },
+        {
+          "description": "Nothing observed can test it (a blind spot).",
+          "type": "string",
+          "const": "unverifiable"
+        }
+      ]
+    },
+    "RankedAccount": {
+      "description": "One row of a [`Comparison`].",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "description": "The account.",
+          "type": "string"
+        },
+        "counts": {
+          "description": "Count of checks per grade.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "grade": {
+          "description": "Worst grade.",
+          "$ref": "#/$defs/Grade"
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "accountId",
+        "title",
+        "grade",
+        "counts"
+      ]
+    }
+  }
+}

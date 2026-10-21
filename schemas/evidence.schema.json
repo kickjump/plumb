@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence",
+  "description": "An uploaded item, addressed by its content hash.",
+  "type": "object",
+  "properties": {
+    "bytes": {
+      "description": "Size of the original, bytes.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "caseId": {
+      "description": "The case it was submitted to.",
+      "type": "string"
+    },
+    "declared": {
+      "description": "What the uploader says about it.",
+      "$ref": "#/$defs/Declared",
+      "default": {}
+    },
+    "duplicateOf": {
+      "description": "Earlier item this is a copy of (same hash or near-duplicate).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extracted": {
+      "description": "What Plumb read from it.",
+      "$ref": "#/$defs/Extracted",
+      "default": {}
+    },
+    "kind": {
+      "description": "What it is.",
+      "$ref": "#/$defs/EvidenceKind"
+    },
+    "mediaType": {
+      "description": "IANA media type, e.g. `image/jpeg`.",
+      "type": "string"
+    },
+    "provenance": {
+      "description": "Verification ladder, one entry per rung that has been considered.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RungResult"
+      }
+    },
+    "receivedAt": {
+      "description": "When Plumb received it, epoch ms.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "sha256": {
+      "description": "Lowercase hex SHA-256 of the original bytes. The item's identity.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "sha256",
+    "kind",
+    "mediaType",
+    "bytes",
+    "caseId",
+    "receivedAt"
+  ],
+  "$defs": {
+    "Declared": {
+      "description": "What the uploader says about an item. Never trusted on its own.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "The uploader's description.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "description": "Where the uploader says it was captured.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceUrl": {
+          "description": "Where it was found, for posts and articles.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "When the uploader says it was captured.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "EvidenceKind": {
+      "description": "The format of an uploaded item.",
+      "oneOf": [
+        {
+          "description": "A still image or screenshot.",
+          "type": "string",
+          "const": "image"
+        },
+        {
+          "description": "A video clip.",
+          "type": "string",
+          "const": "video"
+        },
+        {
+          "description": "An audio recording.",
+          "type": "string",
+          "const": "audio"
+        },
+        {
+          "description": "A social media post, saved as text and optional screenshot.",
+          "type": "string",
+          "const": "post"
+        },
+        {
+          "description": "A news article.",
+          "type": "string",
+          "const": "article"
+        },
+        {
+          "description": "A document such as a statement or report.",
+          "type": "string",
+          "const": "document"
+        },
+        {
+          "description": "A satellite scene or derived raster.",
+          "type": "string",
+          "const": "satellite"
+        }
+      ]
+    },
+    "Extracted": {
+      "description": "What Plumb read from the item itself.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "Camera or device model, when present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "description": "Capture position from embedded metadata. Never served publicly.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time": {
+          "description": "Capture time from embedded metadata.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LngLat": {
+      "description": "A point on the ground: `[lng, lat]` in WGS84 degrees.",
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Place": {
+      "description": "A place with how sure we are of it.",
+      "type": "object",
+      "properties": {
+        "position": {
+          "description": "Best estimate of the position.",
+          "$ref": "#/$defs/LngLat"
+        },
+        "uncertaintyM": {
+          "description": "One-sigma horizontal uncertainty, metres.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "position"
+      ]
+    },
+    "Rung": {
+      "description": "A rung of the verification ladder, in the order they are climbed.",
+      "oneOf": [
+        {
+          "description": "Hash, receipt time and duplicate lineage.",
+          "type": "string",
+          "const": "integrity"
+        },
+        {
+          "description": "Embedded metadata: EXIF, C2PA, satellite headers.",
+          "type": "string",
+          "const": "metadata"
+        },
+        {
+          "description": "Internal physics: shadows against the sun, scale, wakes.",
+          "type": "string",
+          "const": "physics"
+        },
+        {
+          "description": "Agreement with independent sources: satellites, weather, other uploads.",
+          "type": "string",
+          "const": "corroboration"
+        },
+        {
+          "description": "Seen before elsewhere (perceptual hash).",
+          "type": "string",
+          "const": "recycling"
+        },
+        {
+          "description": "Synthetic-media detectors. Never decisive on its own.",
+          "type": "string",
+          "const": "synthetic"
+        }
+      ]
+    },
+    "RungResult": {
+      "description": "One rung's result for one evidence item.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "description": "One plain sentence on what was found.",
+          "type": "string"
+        },
+        "rung": {
+          "description": "Which rung.",
+          "$ref": "#/$defs/Rung"
+        },
+        "status": {
+          "description": "The outcome.",
+          "$ref": "#/$defs/RungStatus"
+        }
+      },
+      "required": [
+        "rung",
+        "status",
+        "note"
+      ]
+    },
+    "RungStatus": {
+      "description": "How an item fared on one rung.",
+      "oneOf": [
+        {
+          "description": "The check ran and the item agrees.",
+          "type": "string",
+          "const": "pass"
+        },
+        {
+          "description": "The check ran and the item disagrees.",
+          "type": "string",
+          "const": "fail"
+        },
+        {
+          "description": "The check ran but could not decide.",
+          "type": "string",
+          "const": "inconclusive"
+        },
+        {
+          "description": "The check has not run (yet).",
+          "type": "string",
+          "const": "not-run"
+        }
+      ]
+    },
+    "When": {
+      "description": "An instant with how sure we are of it.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Best estimate, epoch milliseconds UTC.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "uncertaintyS": {
+          "description": "Plus or minus, seconds.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "at"
+      ]
+    }
+  }
+}

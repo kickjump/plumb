@@ -1,6 +1,58 @@
-# Plumb: from physics sandbox to evidence platform
+# Plumb: an instrument for testing accounts of real events
 
-The prototype tests one fictional case against streets, sun, sound and the human body. This document is about the real thing: people upload what they have (satellite images, ship logs, footage), Plumb checks it against sources the uploader doesn't control, and anyone can test a narrative against the result.
+Plumb is a simulation engine for the real world that people and AI agents use to test whether a story about an event is physically possible. Anyone can bring a theory ("the suspect ran from the market to the bridge", "the fire never reached the observatory"), test it against physics and everything uploaded about that event, and get back a graded verdict and a reenactment video that shows the working.
+
+It never claims to find the truth. It finds **the set of accounts still standing given everything known**, with their assumptions and blind spots on show. The bet is that a truth built from far more information, and far more _visible_ information, is worth having.
+
+## What it is made of
+
+1. **Ingest.** Anyone uploads evidence: video, photos, screenshots, posts, news articles, satellite scenes, official statements. Each item becomes an observation: who said or recorded what, where, when, with what error.
+2. **Weigh.** Each upload climbs a verification ladder against sources the uploader doesn't control (below). Reposts of one clip count as one witness. The result is a provenance profile, never "real" or "fake".
+3. **Simulate.** An account becomes a scene: subjects, movements, cameras and timings on real geography. The deterministic engine runs it and reports where it breaks: "requires running 14 m/s", "the camera couldn't see that window", "filmed two hours after its caption claims".
+4. **Explain.** Accounts are ranked by how much evidence contradicts them, and any account can be rendered as a reenactment video with its verdict burned in.
+
+## Interfaces: one engine, three doors
+
+```text
+            ┌──────────────── plumb (one Rust binary) ────────────────┐
+ people ──▶ │  CLI     plumb test …   plumb render …   --json          │
+            │                                                         │──▶ platform API (Cloudflare)
+ agents ──▶ │  MCP     plumb mcp  (stdio): same tools, same JSON       │     evidence (R2), records (D1),
+            │                                                         │     public cases
+            │  plumb-core: physics, geometry, checks, scene building  │
+            └─────────────────────────────────────────────────────────┘
+ browser ──▶ web app (three.js / MapLibre) running plumb-core as WASM
+```
+
+- **Every MCP tool is a CLI command** with the same name, inputs and JSON output. `plumb test --json` returns exactly what the `test_account` tool returns, so anything an agent did can be reproduced by hand. That is the trust story.
+- **The engine runs locally; the platform holds shared evidence.** Checks and renders run on the caller's machine. The platform stores uploads, provenance results and public cases. Verdicts are reproducible offline from the same inputs and engine version.
+- **One contract.** The Rust types in `crates/plumb-core/src/model.rs` define every shape: case, claim, account, evidence, verdict, comparison, scene spec, render job. JSON Schemas in `schemas/` are generated from them and TypeScript types (`src/contract.ts`) from those, and CI fails if any of them drift.
+
+| CLI                         | MCP tool             | Does                                                          |
+| --------------------------- | -------------------- | ------------------------------------------------------------- |
+| `plumb case list`/`open`    | `open_case`          | Load a case: place, sources, evidence, claims, accounts       |
+| `plumb evidence add <file>` | `add_evidence`       | Upload an item and get its provenance profile                 |
+| `plumb test <account>`      | `test_account`       | Run the checks; returns holds, strained, breaks, unverifiable |
+| `plumb compare <a> <b>…`    | `compare_accounts`   | Rank accounts by least contradicting evidence                 |
+| `plumb gaps <case>`         | `blind_spots`        | When and where nothing observed the scene                     |
+| `plumb render <account>`    | `render_reenactment` | MP4 from the simulated scene, verdict burned in               |
+
+## Reenactments are rendered from the simulation
+
+The render pipeline draws only what the engine computed: real terrain and buildings, the sun where it was, subjects moving at the speeds physics allowed, trails coloured by grade. A video model may later **restyle** a finished render (documentary look, weather, lighting). It may never add people, actions or objects the simulation does not contain.
+
+This is the most important rule in the project. Freeform generated video of real events is the misinformation problem itself; a platform that produced convincing fake footage would be used to make fakes whatever its intent. So every render:
+
+- carries a "Reenactment from a simulation, not footage" watermark on every frame;
+- ends on a verdict card with its grade, reasons and assumptions;
+- is built from a `SceneSpec` that links back to the case, account and engine version that produced it.
+
+## Test accounts, not people
+
+Plumb is built for the theory-tester's itch ("could it have happened like that?"), and it must be just as happy to kill a theory as to support one. Two guardrails keep that honest:
+
+- **Subjects are roles.** Accounts describe "the suspect", "a cyclist", "the fire". The engine tests whether a role could have done something, never whether a named private person is guilty.
+- **Uploaders are protected.** Location metadata is read for verification, then stripped before anything is served publicly. Live positions in active conflicts are delayed and coarsened.
 
 ## The core idea
 
@@ -139,24 +191,20 @@ Two things it should never do: put content or personal data on-chain, or let tok
 ## Architecture
 
 ```text
-            ┌──────────────── browser (web app, MapLibre) ───────────────┐
-            │  map + tape + matrix UI      plumb-core (WASM)             │
-            └──────────────┬─────────────────────────────────────────────┘
-                           │ API
-┌──────────────────────────┴──────────────────────────────────────────────┐
-│ ingest + API (Rust)        jobs (Rust workers)          model runners   │
-│  uploads, hashing,          pull STAC passes, change      ONNX built-ins,│
-│  provenance extraction      detection, co-registration,   BYO containers │
-│                             plumb-core (native)                          │
-├─────────────────────────────────────────────────────────────────────────┤
-│ object store (by SHA-256)   Postgres + PostGIS (observations, lineage)   │
-│ COGs / PMTiles for rasters  Solana anchor program (hourly Merkle roots)  │
-└─────────────────────────────────────────────────────────────────────────┘
+crates/plumb-core    pure Rust: geo, movement, sun, sound, street graph, fire checks,
+                     account evaluation, blind spots, scene building. No I/O.
+crates/plumb-cli     the `plumb` binary: clap CLI and `plumb mcp` (stdio MCP server)
+crates/plumb-wasm    plumb-core for the browser
+platform/            Cloudflare Worker: evidence API on R2 (objects by SHA-256) and D1 (records)
+render/              SceneSpec → frames (headless Chromium, three.js/MapLibre) → MP4 (ffmpeg)
+src/                 the web app: the investigation surface and the render page
+cases/               bundled cases in the contract format
+schemas/             generated JSON Schemas, the contract every part speaks
 ```
 
-- **One engine, two runtimes.** The physics and matching code lives in a Rust crate compiled natively for workers and to WASM for the browser. The finding you see while dragging a pin is computed by the same code that produced the published one, which is what makes "re-run it yourself" real.
+- **One engine, every runtime.** The finding you see while dragging a pin is computed by the same code that the CLI, the MCP server and the published verdict use, which is what makes "re-run it yourself" real.
 - **Rasters stay cloud-native.** Witness imagery is read as Cloud-Optimised GeoTIFFs straight from public STAC catalogues; Plumb stores derived products and hashes, not copies of the archive.
-- **The web app stays the investigation surface.** A Flutter app arrives later as a capture tool: a witness records photos and video that are signed at capture with content credentials, location and device attestation, so first-hand evidence enters Plumb with provenance from the start.
+- **Later:** perception models through ONNX or containers, Solana anchoring of hashes, and a Flutter capture app that signs footage at the moment it is recorded.
 
 ## Risks to design for from day one
 
@@ -168,12 +216,15 @@ Two things it should never do: put content or personal data on-chain, or let tok
 
 ## Build order
 
-Each step is usable on its own and is a vertical slice through the stack.
+Done: the web app with a street case (Binnenrotte, fictional) and a real wildfire (the 2020 Bobcat Fire) graded against satellites.
 
-1. **"Did anything change here?"** Draw an area and dates; pull Sentinel-1, Sentinel-2 and FIRMS passes; show the coverage tape, a before/after swipe and a change heatmap. No accounts, no uploads. This alone answers "they say nothing happened".
-2. **Upload one kind of thing.** A satellite image with a claimed place and time, run up the verification ladder: co-registration, sun and shadow, weather, bracketing. Output an agreement profile.
-3. **Evidence locker.** Content-addressed storage, lineage, hourly Solana anchoring, signed findings.
-4. **Maritime.** AIS uploads, track physics, radar-versus-AIS matching.
-5. **Claims and competing hypotheses.** Language-model claim extraction with human confirmation; the evidence matrix.
-6. **Bring-your-own perception models.** The model contract and public benchmarks.
-7. **Witness capture app** in Flutter.
+This round:
+
+1. **Contract.** Rust model types, generated schemas and TypeScript types, both cases exported to the contract, CI.
+2. **plumb-core.** Port the physics and checks to Rust with parity tests against the TypeScript engine; account evaluation, comparison and blind spots.
+3. **plumb CLI + MCP.** The commands and tools above, local cases, `--api` for the platform.
+4. **Platform.** Evidence upload with integrity and metadata rungs, cases and claims, on Cloudflare.
+5. **Reenactment renderer.** SceneSpec to MP4, watermarked, with the stylise hook defined but no provider.
+6. **WASM.** plumb-core in the browser, parity-tested; switching the web app over follows.
+
+Next: verification rungs 3 to 6 on uploads, URL ingest of posts and articles with language-model claim extraction (human-confirmed), video-model providers for restyling, maritime, Solana anchoring, the capture app.
