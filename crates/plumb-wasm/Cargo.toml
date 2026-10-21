@@ -1,0 +1,20 @@
+[package]
+name = "plumb-wasm"
+version = "0.1.0"
+description = "plumb-core for the browser: the same verdicts the CLI and MCP server produce."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+plumb-core = { path = "../plumb-core" }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2.129"
+
+[lints]
+workspace = true

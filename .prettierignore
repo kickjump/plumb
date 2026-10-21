@@ -4,3 +4,4 @@ dist
 schemas/*.schema.json
 src/contract.ts
 target
+pkg

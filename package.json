@@ -15,7 +15,9 @@
     "contract": "cargo run -q -p plumb-core --bin plumb-schemas -- schemas && node scripts/contract-types.ts",
     "contract:check": "node scripts/contract-types.ts --check",
     "cases": "node scripts/export-cases.ts",
-    "golden": "node scripts/golden.ts"
+    "golden": "node scripts/golden.ts",
+    "wasm": "wasm-pack build crates/plumb-wasm --release --target nodejs --out-dir ../../pkg/plumb-wasm",
+    "test:wasm": "pnpm wasm && vitest run --config vitest.wasm.config.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.12.0",
