@@ -5,7 +5,12 @@ export default defineConfig({
   // `?worker&url` (see src/main.ts), so pre-bundling must not relocate the package.
   optimizeDeps: { exclude: ["maplibre-gl"] },
   worker: { format: "es" },
-  build: { target: "es2023" },
-  // Suites with their own runtimes run separately: `pnpm test:wasm`, and `platform/` (Workers).
-  test: { exclude: ["**/node_modules/**", "tests/wasm/**", "platform/**"] },
+  build: {
+    target: "es2023",
+    // The reenactment page is a second entry, driven headless by render/render.ts.
+    rollupOptions: { input: { main: "index.html", render: "render.html" } },
+  },
+  // Suites with their own tools or runtimes run separately: `pnpm test:wasm`,
+  // `pnpm test:render`, and `platform/` (Workers).
+  test: { exclude: ["**/node_modules/**", "tests/wasm/**", "tests/render/**", "platform/**"] },
 });

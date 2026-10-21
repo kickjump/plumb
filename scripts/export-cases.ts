@@ -223,6 +223,7 @@ function exampleRender(file: Case): RenderJob {
       watermark: WATERMARK,
       stage: { type: "streets", streets: file.world.streets ?? "" },
       window: file.window,
+      timeZone: file.timeZone,
       durationS: 24,
       fps: 30,
       size: [1920, 1080],
@@ -245,6 +246,7 @@ function exampleRender(file: Case): RenderJob {
         { fromS: 12, toS: 18, text: "14:07 The viral clip claims a sprint across the Erasmusbrug" },
       ],
       verdict: {
+        fromS: 18,
         grade: "breaks",
         headline: "The viral clip cannot show the suspect at 14:07",
         reasons: [

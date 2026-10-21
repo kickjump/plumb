@@ -17,7 +17,9 @@
     "cases": "node scripts/export-cases.ts",
     "golden": "node scripts/golden.ts",
     "wasm": "wasm-pack build crates/plumb-wasm --release --target nodejs --out-dir ../../pkg/plumb-wasm",
-    "test:wasm": "pnpm wasm && vitest run --config vitest.wasm.config.ts"
+    "test:wasm": "pnpm wasm && vitest run --config vitest.wasm.config.ts",
+    "render": "node render/render.ts",
+    "test:render": "vitest run --config vitest.render.config.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.12.0",
@@ -30,6 +32,7 @@
     "@types/three": "^0.186.0",
     "geotiff": "^3.0.5",
     "json-schema-to-typescript": "^16.0.0",
+    "playwright": "1.64.1",
     "pngjs": "^7.0.0",
     "prettier": "^3.9.9",
     "proj4": "^2.22.0",

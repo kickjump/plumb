@@ -23,6 +23,8 @@ use crate::text::Clock;
 
 /// Seconds each caption stays on screen.
 const CAPTION_S: f64 = 5.0;
+/// A terrain case's box includes margins around the event; frame a little inside it.
+const TERRAIN_FRAMING: f64 = 0.55;
 /// Seconds the closing verdict card holds.
 const VERDICT_S: f64 = 6.0;
 
@@ -88,6 +90,7 @@ fn actors(evaluation: &Evaluation) -> Vec<Actor> {
 				keyframes: vec![Keyframe {
 					at: leg.from_time,
 					position: start,
+					grade: None,
 				}],
 				path: Vec::new(),
 				grade: Grade::Holds,
@@ -99,6 +102,7 @@ fn actors(evaluation: &Evaluation) -> Vec<Actor> {
 			actor.keyframes.push(Keyframe {
 				at: leg.to_time,
 				position: end,
+				grade: Some(leg.grade),
 			});
 		}
 		actor.path.extend(leg.path.iter().copied());
@@ -109,9 +113,22 @@ fn actors(evaluation: &Evaluation) -> Vec<Actor> {
 	actors
 }
 
-/// The closing card: failures first, then what held, at most three reasons.
-fn verdict_card(evaluation: &Evaluation) -> VerdictCard {
+/// The closing card: a one-line count, then the decisive findings (failures first) as reasons.
+fn verdict_card(evaluation: &Evaluation, from_s: f64) -> VerdictCard {
 	let verdict = &evaluation.verdict;
+	let total = verdict.checks.len();
+	let count = |grade: Grade| verdict.checks.iter().filter(|c| c.grade == grade).count();
+	let headline = match verdict.grade {
+		Grade::Breaks => format!("{} of {total} checks rule it out", count(Grade::Breaks)),
+		Grade::Strained => {
+			format!(
+				"{} of {total} checks hold only at a stretch",
+				count(Grade::Strained)
+			)
+		}
+		Grade::Holds => format!("All {total} checks hold: nothing tested contradicts it"),
+		Grade::Unverifiable => "Nothing observed can test it".to_owned(),
+	};
 	let reasons = verdict
 		.checks
 		.iter()
@@ -126,10 +143,43 @@ fn verdict_card(evaluation: &Evaluation) -> VerdictCard {
 		.map(|check| check.finding.clone())
 		.collect();
 	VerdictCard {
+		from_s,
 		grade: verdict.grade,
-		headline: verdict.headline.clone(),
+		headline,
 		reasons,
 		assumptions: verdict.assumptions.iter().take(4).cloned().collect(),
+	}
+}
+
+/// The ground to draw on: streets when the case has them, else the incident terrain.
+fn stage_for(case: &Case) -> Result<Stage, SceneError> {
+	if let Some(streets) = &case.world.streets {
+		Ok(Stage::Streets {
+			streets: streets.clone(),
+		})
+	} else if let Some(incident) = &case.world.incident {
+		Ok(Stage::Terrain {
+			incident: incident.clone(),
+		})
+	} else {
+		Err(SceneError::NoStage(case.id.clone()))
+	}
+}
+
+/// Points the camera must frame, and how tightly. Terrain events (a fire) happen across the
+/// whole area, not just at the claims.
+fn framing(case: &Case, stage: &Stage, markers: &[Marker], actors: &[Actor]) -> (Vec<LngLat>, f64) {
+	let mut points: Vec<LngLat> = markers
+		.iter()
+		.map(|m| m.position)
+		.chain(actors.iter().flat_map(|a| a.path.iter().copied()))
+		.collect();
+	if let Stage::Terrain { .. } = stage {
+		let crate::model::Bbox(west, south, east, north) = case.bbox;
+		points.extend([LngLat(west, south), LngLat(east, north)]);
+		(points, TERRAIN_FRAMING)
+	} else {
+		(points, 1.0)
 	}
 }
 
@@ -143,17 +193,7 @@ pub fn build_scene(
 	account: &Account,
 	evaluation: &Evaluation,
 ) -> Result<SceneSpec, SceneError> {
-	let stage = if let Some(streets) = &case.world.streets {
-		Stage::Streets {
-			streets: streets.clone(),
-		}
-	} else if let Some(incident) = &case.world.incident {
-		Stage::Terrain {
-			incident: incident.clone(),
-		}
-	} else {
-		return Err(SceneError::NoStage(case.id.clone()));
-	};
+	let stage = stage_for(case)?;
 	let clock = Clock::new(&case.time_zone);
 	let told = told(case, account);
 
@@ -198,23 +238,30 @@ pub fn build_scene(
 		})
 		.collect();
 	let actors = actors(evaluation);
-	let captions = told
+	let starts: Vec<f64> = told
 		.iter()
 		.enumerate()
-		.map(|(i, t)| {
-			let from_s = to_video_s(t.time).min(story_s - 1.0).max(i as f64 * 0.5);
+		.map(|(i, t)| to_video_s(t.time).min(story_s - 1.0).max(i as f64 * 0.5))
+		.collect();
+	// Each caption holds until the next begins, so the story never goes silent.
+	let captions = told
+		.iter()
+		.zip(&starts)
+		.enumerate()
+		.map(|(i, (t, &from_s))| {
 			Caption {
 				from_s,
-				to_s: (from_s + CAPTION_S).min(story_s),
+				to_s: starts
+					.get(i + 1)
+					.copied()
+					.unwrap_or(story_s)
+					.max(from_s + 1.0)
+					.min(story_s),
 				text: format!("{} · {}", clock.moment(t.time), t.statement),
 			}
 		})
 		.collect();
-	let points: Vec<LngLat> = markers
-		.iter()
-		.map(|m| m.position)
-		.chain(actors.iter().flat_map(|a| a.path.iter().copied()))
-		.collect();
+	let (points, scale) = framing(case, &stage, &markers, &actors);
 
 	Ok(SceneSpec {
 		contract: CONTRACT_VERSION.to_owned(),
@@ -224,19 +271,20 @@ pub fn build_scene(
 		watermark: REENACTMENT_WATERMARK.to_owned(),
 		stage,
 		window,
+		time_zone: case.time_zone.clone(),
 		duration_s,
 		fps: 30,
 		size: (1920, 1080),
-		camera: camera_path(&points, story_s, duration_s),
+		camera: camera_path(&points, story_s, duration_s, scale),
 		actors,
 		markers,
 		captions,
-		verdict: verdict_card(evaluation),
+		verdict: verdict_card(evaluation, story_s),
 	})
 }
 
 /// A slow orbit framing every point: establish, push in, pull back for the verdict.
-fn camera_path(points: &[LngLat], story_s: f64, duration_s: f64) -> Vec<CameraKey> {
+fn camera_path(points: &[LngLat], story_s: f64, duration_s: f64, scale: f64) -> Vec<CameraKey> {
 	let (Some(min_lng), Some(max_lng)) = (
 		points.iter().map(|p| p.lng()).min_by(f64::total_cmp),
 		points.iter().map(|p| p.lng()).max_by(f64::total_cmp),
@@ -252,33 +300,33 @@ fn camera_path(points: &[LngLat], story_s: f64, duration_s: f64) -> Vec<CameraKe
 		f64::midpoint(min_lng, max_lng),
 		f64::midpoint(min_lat, max_lat),
 	);
-	let span = distance(LngLat(min_lng, min_lat), LngLat(max_lng, max_lat)).max(500.0);
+	let span = distance(LngLat(min_lng, min_lat), LngLat(max_lng, max_lat)).max(500.0) * scale;
 	vec![
 		CameraKey {
 			at_s: 0.0,
 			target: centre,
-			distance_m: span * 2.4,
+			distance_m: span * 1.6,
 			bearing_deg: -25.0,
 			tilt_deg: 40.0,
 		},
 		CameraKey {
 			at_s: story_s * 0.5,
 			target: centre,
-			distance_m: span * 1.5,
+			distance_m: span * 1.0,
 			bearing_deg: 5.0,
 			tilt_deg: 55.0,
 		},
 		CameraKey {
 			at_s: story_s,
 			target: centre,
-			distance_m: span * 1.8,
+			distance_m: span * 1.2,
 			bearing_deg: 25.0,
 			tilt_deg: 50.0,
 		},
 		CameraKey {
 			at_s: duration_s,
 			target: centre,
-			distance_m: span * 2.2,
+			distance_m: span * 1.5,
 			bearing_deg: 35.0,
 			tilt_deg: 35.0,
 		},

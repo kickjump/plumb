@@ -1,34 +1,26 @@
 import "./incident.css";
-import { DataTexture, RGBAFormat, UnsignedByteType, Vector3, type Texture } from "three";
+import { Vector3 } from "three";
 import { sunPosition } from "../physics/sun.ts";
 import { Store } from "../store.ts";
-import { arrivalAt, NEVER, rasterizeArrival } from "./arrival.ts";
-import { parseIncident, type IncidentFile, type Position } from "./data.ts";
+import { arrivalAt, NEVER } from "./arrival.ts";
+import type { Position } from "./data.ts";
 import { analyseIncident, formatAcres, formatDistance, type KeyEvent } from "./findings.ts";
 import { centroid, distanceToPolygons } from "./geometry.ts";
-import { compassPoint, Heightfield } from "./heightfield.ts";
-import { FireLayer } from "./scene/fire.ts";
-import { Forest } from "./scene/forest.ts";
-import { Labels, type LabelSpec } from "./scene/labels.ts";
-import { createShading } from "./scene/shading.ts";
-import { Stage, type ViewMode } from "./scene/stage.ts";
-import { createContextTerrain, createTerrain, createTerrainLayers } from "./scene/terrain.ts";
-import { arrivalTexture, gradientTexture, imageryTexture, mapTexture, severityTexture } from "./scene/textures.ts";
-import { severityClass, SeverityField } from "./severity.ts";
-import { WindLayer } from "./scene/wind.ts";
+import { compassPoint } from "./heightfield.ts";
+import { loadIncident } from "./load.ts";
+import { assembleIncidentScene } from "./scene/assemble.ts";
+import type { LabelSpec } from "./scene/labels.ts";
+import type { ViewMode } from "./scene/stage.ts";
+import { imageryTexture } from "./scene/textures.ts";
+import { severityClass } from "./severity.ts";
 import { formatMoment, stepAt, zoneName } from "./time.ts";
 import { DEFAULT_LAYERS, Sidebar, type LayerId, type LayerSetting, type LayerSettings } from "./ui/sidebar.ts";
 import { Timeline, type PlaybackSpeed } from "./ui/timeline.ts";
-import { planVegetation } from "./vegetation.ts";
 
 /** Simulated hours per real second at 1× playback. */
 const PLAYBACK_HOURS_PER_S = 6;
-/** Arrival grid cells per elevation cell along each axis. */
-const ARRIVAL_DETAIL = 2;
 /** Phones and tablets get a sparser forest to keep the GPU cool. */
 const TREE_SPACING_M = window.matchMedia("(pointer: coarse)").matches ? 90 : 58;
-/** Below this the valley floor is city, not forest. */
-const TREELINE_FLOOR_M = 380;
 const STUDIO_SUN = { azimuth: 300, altitude: 38 };
 const HOUR_MS = 3_600_000;
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -49,52 +41,13 @@ document.documentElement.dataset.case = "incident";
 
 const DATA = `${import.meta.env.BASE_URL}data/bobcat/`;
 
-async function load(): Promise<{
-  incident: IncidentFile;
-  field: Heightfield;
-  context: Heightfield;
-  burnSeverity: SeverityField;
-}> {
-  const get = async (file: string): Promise<Response> => {
-    const response = await fetch(`${DATA}${file}`);
-    if (!response.ok) throw new Error(`${file} failed to load: HTTP ${response.status}`);
-    return response;
-  };
-  const incident = parseIncident(await (await get("incident.json")).json());
-  const [fieldBytes, contextBytes, severityBytes] = await Promise.all([
-    get(incident.elevation.file).then((r) => r.arrayBuffer()),
-    get(incident.contextElevation.file).then((r) => r.arrayBuffer()),
-    get(incident.burnSeverity.file).then((r) => r.arrayBuffer()),
-  ]);
-  return {
-    incident,
-    field: Heightfield.decode(incident.elevation, fieldBytes),
-    context: Heightfield.decode(incident.contextElevation, contextBytes),
-    burnSeverity: SeverityField.decode(incident.burnSeverity, severityBytes),
-  };
-}
-
-const { incident, field, context, burnSeverity } = await load();
+const loaded = await loadIncident(DATA);
+const { incident, field, burnSeverity } = loaded;
 const { steps, timeZone } = incident;
 const tz = zoneName(steps[0]!.pass, timeZone);
 const describe = (time: number): string => `${formatMoment(time, timeZone)} ${tz}`;
 const findings = analyseIncident(incident, burnSeverity, describe);
 const frame = field.frame;
-const centre: Position = centroid(steps.at(-1)!.perimeter.flatMap((polygon) => polygon[0] ?? [])) ?? frame.origin;
-
-const arrival = rasterizeArrival(
-  incident.bbox,
-  field.width * ARRIVAL_DETAIL,
-  field.height * ARRIVAL_DETAIL,
-  steps.map((step) => step.perimeter),
-);
-const water = rasterizeArrival(incident.bbox, field.width, field.height, [incident.lakes]);
-const plan = planVegetation(field, arrival, {
-  spacing: TREE_SPACING_M,
-  seed: 2020,
-  bare: (u, v) => field.atUv(u, v) < TREELINE_FLOOR_M || arrivalAt(water, u, v) !== NEVER,
-});
-
 // Layout ---------------------------------------------------------------------
 
 const first = steps[0]!;
@@ -188,43 +141,9 @@ function neighbourPass(time: number, direction: -1 | 1): number {
 
 // Scene ----------------------------------------------------------------------
 
-const shading = createShading(field.min);
-const terrainLayers = createTerrainLayers();
-const shadeRelief = { value: 1.2 };
-const stage = new Stage(viewport, field, shading);
-const placeholder: Texture = new DataTexture(new Uint8Array([214, 200, 170, 255]), 1, 1, RGBAFormat, UnsignedByteType);
-placeholder.needsUpdate = true;
-
-const fire = new FireLayer(steps, field, frame, shading);
-const terrain = createTerrain(
-  field,
-  frame,
-  shading,
-  terrainLayers,
-  {
-    gradient: gradientTexture(field),
-    arrival: arrivalTexture(arrival),
-    map: mapTexture(incident, incident.bbox),
-    imagery: placeholder,
-    hotspots: fire.hotspots,
-    severity: severityTexture(burnSeverity, steps.at(-1)!.perimeter),
-  },
-  shadeRelief,
-);
-const surroundings = createContextTerrain(
-  context,
-  frame,
-  shading,
-  terrainLayers,
-  gradientTexture(context),
-  shadeRelief,
-);
-const forest = new Forest(plan, shading, frame.widthM, frame.heightM);
-const wind = new WindLayer(incident.weather, field, shading);
-const labels = new Labels(stage);
-stage.add(surroundings, terrain, forest.group, fire.group, wind.lines);
+const { stage, shading, terrainLayers, shadeRelief, terrain, fire, forest, wind, labels, arrival, plan, centre } =
+  assembleIncidentScene(viewport, loaded, { treeSpacing: TREE_SPACING_M, animate: true });
 root.querySelector(".stage")!.append(labels.element);
-stage.onResize((width, height) => fire.setResolution(width, height));
 
 /** The imagery arrives in the background; until then the stylised ground stands alone. */
 let imageryReady = false;

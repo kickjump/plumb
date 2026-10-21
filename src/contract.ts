@@ -542,6 +542,10 @@ export interface SceneSpec {
   size: [number, number];
   stage: Stage;
   /**
+   * IANA time zone for the on-screen clock.
+   */
+  timeZone: string;
+  /**
    * Title card text.
    */
   title: string;
@@ -584,6 +588,10 @@ export interface Keyframe {
    * Scene time, epoch ms. Positions are interpolated along `path` between keyframes.
    */
   at: number;
+  /**
+   * Grade of the movement that arrives here; absent on the first keyframe.
+   */
+  grade?: Grade | null;
   position: LngLat;
 }
 
@@ -659,6 +667,10 @@ export interface VerdictCard {
    * What must be true for the conclusion to hold.
    */
   assumptions: string[];
+  /**
+   * Video time the card appears, seconds. The event plays out before it.
+   */
+  fromS: number;
   grade: Grade;
   /**
    * One-line conclusion.

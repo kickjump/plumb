@@ -14,6 +14,7 @@
       "start": 1773493200000,
       "end": 1773493860000
     },
+    "timeZone": "Europe/Amsterdam",
     "durationS": 24,
     "fps": 30,
     "size": [1920, 1080],
@@ -113,6 +114,7 @@
       }
     ],
     "verdict": {
+      "fromS": 18,
       "grade": "breaks",
       "headline": "The viral clip cannot show the suspect at 14:07",
       "reasons": [
