@@ -75,6 +75,12 @@ const SPECIES: readonly Species[] = [
   },
 ];
 
+/**
+ * Height of the tallest species at instance scale 1. The reenactment uses it to
+ * decide when the meshes are too small to draw.
+ */
+export const TALLEST_TREE_M = Math.max(...SPECIES.map((species) => species.height));
+
 const VERTEX = /* glsl */ `
 attribute float aPart;
 attribute vec3 aOffset;

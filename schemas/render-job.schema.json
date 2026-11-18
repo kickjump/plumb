@@ -163,6 +163,17 @@
           "type": "integer",
           "format": "int64"
         },
+        "grade": {
+          "description": "Grade of the movement that arrives here; absent on the first keyframe.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "position": {
           "description": "Position.",
           "$ref": "#/$defs/LngLat"
@@ -306,6 +317,10 @@
           "description": "Ground to draw on.",
           "$ref": "#/$defs/Stage"
         },
+        "timeZone": {
+          "description": "IANA time zone for the on-screen clock.",
+          "type": "string"
+        },
         "title": {
           "description": "Title card text.",
           "type": "string"
@@ -331,6 +346,7 @@
         "watermark",
         "stage",
         "window",
+        "timeZone",
         "durationS",
         "fps",
         "size",
@@ -431,6 +447,11 @@
             "type": "string"
           }
         },
+        "fromS": {
+          "description": "Video time the card appears, seconds. The event plays out before it.",
+          "type": "number",
+          "format": "double"
+        },
         "grade": {
           "description": "Overall grade.",
           "$ref": "#/$defs/Grade"
@@ -448,6 +469,7 @@
         }
       },
       "required": [
+        "fromS",
         "grade",
         "headline",
         "reasons",

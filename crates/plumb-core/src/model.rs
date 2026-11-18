@@ -600,6 +600,9 @@ pub struct Keyframe {
 	pub at: i64,
 	/// Position.
 	pub position: LngLat,
+	/// Grade of the movement that arrives here; absent on the first keyframe.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub grade: Option<Grade>,
 }
 
 /// Something that moves in the scene: a person, a vehicle, a fire front.
@@ -668,6 +671,8 @@ pub struct Caption {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VerdictCard {
+	/// Video time the card appears, seconds. The event plays out before it.
+	pub from_s: f64,
 	/// Overall grade.
 	pub grade: Grade,
 	/// One-line conclusion.
@@ -697,6 +702,8 @@ pub struct SceneSpec {
 	pub stage: Stage,
 	/// Scene time shown across the video.
 	pub window: TimeRange,
+	/// IANA time zone for the on-screen clock.
+	pub time_zone: String,
 	/// Video length, seconds.
 	pub duration_s: f64,
 	/// Frames per second.

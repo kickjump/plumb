@@ -70,6 +70,19 @@ claude mcp add plumb -- plumb mcp --cases /path/to/plumb/cases
 
 Cases are also exposed as resources at `plumb://cases/{id}`.
 
+## Reenactments
+
+`plumb render` turns a tested account into an MP4 drawn only from the simulation: subjects move along the routes the engine computed, each leg coloured by its grade, claims appear as pins when they were made, and the video ends on the verdict card. Every frame carries the watermark "Reenactment from a simulation, not footage".
+
+```bash
+plumb render binnenrotte/viral -o viral.mp4   # 31 s, 1080p, 30 fps
+plumb scene bobcat/reported > scene.json      # the SceneSpec, for any other renderer
+```
+
+The renderer (`render/render.ts`) builds `render.html`, steps headless Chromium through every frame at exact times and encodes with ffmpeg; the same spec and frame always give the same pixels. Street cases use MapLibre; the wildfire uses the same three.js scene as the investigation view. Video models may only restyle a finished render: the `Stylizer` interface exists, with no providers yet.
+
+Needs Node, ffmpeg and Playwright's Chromium (`pnpm exec playwright install chromium`, or point `PLUMB_CHROMIUM` at an existing build).
+
 ## Run it
 
 ```bash
@@ -85,6 +98,7 @@ pnpm check    # strict TypeScript
 pnpm build    # production bundle in dist/
 pnpm streets  # re-fetch the street graph from OpenStreetMap (Overpass)
 pnpm incident # re-snapshot the Bobcat Fire (FEDS, terrain, OSM, ERA5)
+pnpm test:render  # renderer determinism and an MP4 smoke test (Chromium, ffmpeg)
 ```
 
 `pnpm incident` caches every JSON response in `scripts/.cache/`, so re-running it to tweak the output never re-queries rate-limited services. Set `OVERPASS` to use an Overpass mirror.

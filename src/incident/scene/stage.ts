@@ -62,6 +62,7 @@ export class Stage {
     readonly container: HTMLElement,
     readonly field: Heightfield,
     readonly shading: Shading,
+    options: { readonly animate: boolean } = { animate: true },
   ) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -86,7 +87,8 @@ export class Stage {
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
-    this.renderer.setAnimationLoop((now) => this.frame(now));
+    // The renderer drives frames itself, at exact times, through `renderFrame`.
+    if (options.animate) this.renderer.setAnimationLoop((now) => this.renderFrame(now));
   }
 
   add(...objects: Object3D[]): void {
@@ -248,7 +250,8 @@ export class Stage {
     for (const listener of this.resizeListeners) listener(width, height);
   }
 
-  private frame(now: number): void {
+  /** Advances transitions to `now` (ms), runs frame listeners and draws once. */
+  renderFrame(now: number): void {
     const deltaS = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     this.shading.time.value = now / 1000;
