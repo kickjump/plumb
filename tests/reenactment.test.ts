@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Actor, SceneSpec } from "../src/contract.ts";
+import { TALLEST_TREE_M } from "../src/incident/scene/forest.ts";
+import { FOREST_MESH_MIN_PX, forestScale, projectedPixels, showForestMesh } from "../src/render/lod.ts";
 import { actorAt, cameraAt, frameCount, phaseAt, sceneTime, stretches, stretchGrades } from "../src/render/timeline.ts";
 
 const actor: Actor = {
@@ -76,6 +78,28 @@ describe("reenactment timing", () => {
 
   it("colours each leg by its own grade", () => {
     expect(stretchGrades(actor)).toEqual(["holds", "breaks"]);
+  });
+});
+
+describe("forest detail", () => {
+  const fov = 36;
+  // Opening camera of the Bobcat reenactment: the whole fire, from scene.ts.
+  const wideM = 54556.83242994946;
+
+  it("skips the tree meshes on a wide 640x360 frame and keeps them up close", () => {
+    const wide = projectedPixels(360, fov, wideM, TALLEST_TREE_M * forestScale(wideM));
+    expect(wide).toBeLessThan(FOREST_MESH_MIN_PX);
+    expect(showForestMesh(wide)).toBe(false);
+
+    const closeM = 1500;
+    const close = projectedPixels(360, fov, closeM, TALLEST_TREE_M * forestScale(closeM));
+    expect(close).toBeGreaterThan(FOREST_MESH_MIN_PX);
+    expect(showForestMesh(close)).toBe(true);
+  });
+
+  it("still draws the meshes for the same wide shot at 1080p", () => {
+    const full = projectedPixels(1080, fov, wideM, TALLEST_TREE_M * forestScale(wideM));
+    expect(showForestMesh(full)).toBe(true);
   });
 });
 

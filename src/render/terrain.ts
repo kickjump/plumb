@@ -2,7 +2,9 @@ import type { CameraKey, SceneSpec } from "../contract.ts";
 import type { FireStep } from "../incident/data.ts";
 import { loadIncident } from "../incident/load.ts";
 import { assembleIncidentScene, type IncidentScene } from "../incident/scene/assemble.ts";
+import { TALLEST_TREE_M } from "../incident/scene/forest.ts";
 import { stepAt } from "../incident/time.ts";
+import { forestScale, projectedPixels, showForestMesh } from "./lod.ts";
 import { GRADE_COLOUR } from "./timeline.ts";
 
 const TREE_SPACING_M = 58;
@@ -47,7 +49,13 @@ export class TerrainStage {
     if (pose) {
       stage.look(stage.worldOf(pose.target), pose.bearingDeg, (pose.tiltDeg * Math.PI) / 180, pose.distanceM);
     }
-    forest.size.value = Math.min(Math.max(stage.distance / 7000, 1), 4);
+    const scale = forestScale(stage.distance);
+    forest.size.value = scale;
+    // A whole-incident frame puts every tree on screen at a pixel or two. Drawing
+    // those meshes is most of a software-rendered frame and does not read.
+    forest.visible = showForestMesh(
+      projectedPixels(stage.container.clientHeight, stage.camera.fov, stage.distance, TALLEST_TREE_M * scale),
+    );
     wind.update(1 / this.fps, time);
     stage.renderFrame((frame * 1000) / this.fps);
     labels.update();
