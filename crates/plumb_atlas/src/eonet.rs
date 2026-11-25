@@ -21,6 +21,9 @@ pub const SOURCE_NASA_EONET: &str = "nasa-eonet";
 /// Default NASA EONET v3 events endpoint.
 pub const DEFAULT_EONET_URL: &str = "https://eonet.gsfc.nasa.gov/api/v3/events";
 
+/// The maximum number of catalogue events requested in one response.
+pub const EONET_PAGE_LIMIT: u32 = 1_000;
+
 /// Built-in catalogue entry for NASA EONET.
 pub fn eonet_source_record() -> SourceRecord {
 	SourceRecord {
@@ -87,7 +90,6 @@ pub fn build_eonet_query_url(
 
 #[derive(Debug, Deserialize)]
 struct EonetResponse {
-	#[serde(default)]
 	events: Vec<EonetEvent>,
 }
 
@@ -142,72 +144,81 @@ pub fn parse_eonet_json(
 ) -> Result<Vec<ParsedEonetEvent>, String> {
 	let parsed: EonetResponse = serde_json::from_slice(body)
 		.map_err(|e| format!("failed to parse NASA EONET JSON: {e}"))?;
-	Ok(parsed
-		.events
-		.into_iter()
-		.filter_map(|event| parse_eonet_event(event, window_from, window_to))
-		.collect())
+	if parsed.events.len() >= EONET_PAGE_LIMIT as usize {
+		return Err("EONET response reached the event limit; collect a shorter window".to_owned());
+	}
+
+	let mut observations = Vec::new();
+	for event in &parsed.events {
+		parse_eonet_event(event, window_from, window_to, &mut observations)?;
+	}
+	Ok(observations)
 }
 
 fn parse_eonet_event(
-	event: EonetEvent,
+	event: &EonetEvent,
 	window_from: DateTime<Utc>,
 	window_to: DateTime<Utc>,
-) -> Option<ParsedEonetEvent> {
+	observations: &mut Vec<ParsedEonetEvent>,
+) -> Result<(), String> {
 	if event.id.trim().is_empty() || event.title.trim().is_empty() {
-		return None;
+		return Err("EONET event is missing its ID or title".to_owned());
 	}
-
-	let kind = map_eonet_categories(&event.categories);
-	let mut parsed_fixes = Vec::new();
-
-	for geom in &event.geometry {
-		let Ok(dt) = DateTime::parse_from_rfc3339(&geom.date) else {
-			continue;
-		};
-		let ts = dt.with_timezone(&Utc);
-		let pt = extract_eonet_point(&geom.geom_type, &geom.coordinates);
-		parsed_fixes.push((
-			ts,
-			pt,
-			geom.magnitude_value.filter(|v| v.is_finite()),
-			geom.magnitude_unit.clone().filter(|s| !s.trim().is_empty()),
+	if event.geometry.is_empty() {
+		return Err(format!(
+			"EONET event {} has no dated observations",
+			event.id
 		));
 	}
 
-	let in_window: Vec<_> = parsed_fixes
-		.iter()
-		.filter(|(ts, ..)| *ts >= window_from && *ts <= window_to)
-		.collect();
+	for geom in &event.geometry {
+		let occurred_at = DateTime::parse_from_rfc3339(&geom.date)
+			.map_err(|error| {
+				format!(
+					"EONET event {} has an invalid observation time: {error}",
+					event.id
+				)
+			})?
+			.with_timezone(&Utc);
+		if occurred_at < window_from || occurred_at > window_to {
+			continue;
+		}
+		observations.push(observation(event, geom, occurred_at));
+	}
 
-	let chosen = if in_window.is_empty() {
-		parsed_fixes.iter().min_by_key(|(ts, ..)| *ts)
-	} else {
-		in_window.into_iter().max_by(|a, b| {
-			let mag_a = a.2.unwrap_or(f64::NEG_INFINITY);
-			let mag_b = b.2.unwrap_or(f64::NEG_INFINITY);
-			mag_a.total_cmp(&mag_b).then_with(|| b.0.cmp(&a.0))
-		})
-	};
+	Ok(())
+}
 
-	let (occurred_at, location, magnitude, magnitude_unit) = chosen.cloned()?;
-	let summary = build_eonet_summary(&event, magnitude, magnitude_unit.as_deref());
+fn observation(
+	event: &EonetEvent,
+	geom: &EonetGeometry,
+	occurred_at: DateTime<Utc>,
+) -> ParsedEonetEvent {
+	let location = extract_eonet_point(&geom.geom_type, &geom.coordinates);
+	let magnitude = geom.magnitude_value.filter(|value| value.is_finite());
+	let magnitude_unit = geom
+		.magnitude_unit
+		.as_deref()
+		.filter(|unit| !unit.trim().is_empty());
+	let summary = build_eonet_summary(event, magnitude, magnitude_unit);
 	let url = event
 		.sources
 		.iter()
 		.find_map(|s| s.url.clone().filter(|u| !u.trim().is_empty()))
-		.or(event.link)
+		.or_else(|| event.link.clone())
 		.map(|u| truncate_chars(&u, 1000));
 
 	let time_precision = if occurred_at.format("%H:%M:%S").to_string() == "00:00:00" {
 		TimePrecision::Day
-	} else {
+	} else if occurred_at.format("%M:%S").to_string() == "00:00" {
 		TimePrecision::Hour
+	} else {
+		TimePrecision::Second
 	};
 
-	Some(ParsedEonetEvent {
-		source_event_id: truncate_chars(&event.id, 160),
-		kind,
+	ParsedEonetEvent {
+		source_event_id: format!("{}@{occurred_at}", truncate_chars(&event.id, 110)),
+		kind: map_eonet_categories(&event.categories),
 		title: truncate_chars(&event.title, 400),
 		summary,
 		occurred_at,
@@ -216,8 +227,8 @@ fn parse_eonet_event(
 		place_label: Some(truncate_chars(&event.title, 300)),
 		url,
 		magnitude,
-		magnitude_unit: magnitude_unit.map(|u| truncate_chars(&u, 32)),
-	})
+		magnitude_unit: magnitude_unit.map(|u| truncate_chars(u, 32)),
+	}
 }
 
 fn build_eonet_summary(
@@ -239,11 +250,7 @@ fn build_eonet_summary(
 	}
 	if let Some(mag) = magnitude {
 		let unit = magnitude_unit.unwrap_or("");
-		parts.push(
-			format!("Peak reported value: {mag} {unit}")
-				.trim()
-				.to_owned(),
-		);
+		parts.push(format!("Observed value: {mag} {unit}").trim().to_owned());
 	}
 	if !src_labels.is_empty() {
 		parts.push(format!("Reported via: {}", src_labels.join(", ")));
@@ -282,11 +289,16 @@ fn extract_eonet_point(geom_type: &str, coords: &Value) -> Option<Geography<Poin
 		}
 		"Polygon" => {
 			let ring = coords.as_array()?.first()?.as_array()?;
-			let mut sum_lon = 0.0_f64;
+			let mut sum_sin = 0.0_f64;
+			let mut sum_cos = 0.0_f64;
 			let mut sum_lat = 0.0_f64;
 			let mut count = 0_usize;
 
-			for vertex in ring {
+			let mut vertices = ring.as_slice();
+			if vertices.len() > 1 && vertices.first() == vertices.last() {
+				vertices = &vertices[..vertices.len() - 1];
+			}
+			for vertex in vertices {
 				let Some(pair) = vertex.as_array() else {
 					continue;
 				};
@@ -296,17 +308,19 @@ fn extract_eonet_point(geom_type: &str, coords: &Value) -> Option<Geography<Poin
 				) else {
 					continue;
 				};
-				if lon.is_finite() && lat.is_finite() {
-					sum_lon += lon;
+				if valid_point(lon, lat).is_some() {
+					let (sin, cos) = lon.to_radians().sin_cos();
+					sum_sin += sin;
+					sum_cos += cos;
 					sum_lat += lat;
 					count += 1;
 				}
 			}
 
-			if count == 0 {
+			if count == 0 || sum_sin.hypot(sum_cos) < 1e-10 {
 				return None;
 			}
-			valid_point(sum_lon / count as f64, sum_lat / count as f64)
+			valid_point(sum_sin.atan2(sum_cos).to_degrees(), sum_lat / count as f64)
 		}
 		_ => None,
 	}

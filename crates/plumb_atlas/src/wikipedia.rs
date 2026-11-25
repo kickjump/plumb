@@ -190,6 +190,25 @@ pub fn build_coordinates_batch_url(api_url: &str, titles: &[String]) -> Result<S
 #[derive(Debug, Deserialize)]
 struct WikiQueryResponse {
 	query: Option<WikiQueryPayload>,
+	error: Option<serde_json::Value>,
+	#[serde(rename = "continue")]
+	continuation: Option<serde_json::Value>,
+}
+
+impl WikiQueryResponse {
+	fn complete_payload(self) -> Result<WikiQueryPayload, String> {
+		if let Some(error) = self.error {
+			return Err(format!("MediaWiki returned an API error: {error}"));
+		}
+		if self.continuation.is_some() {
+			return Err(
+				"MediaWiki response is capped and needs continuation; collect a smaller batch"
+					.to_owned(),
+			);
+		}
+		self.query
+			.ok_or_else(|| "MediaWiki response omitted its query payload".to_owned())
+	}
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,9 +276,7 @@ pub fn parse_wikitext_batch_response(
 ) -> Result<Vec<(NaiveDate, String)>, String> {
 	let resp: WikiQueryResponse = serde_json::from_slice(body)
 		.map_err(|e| format!("failed to parse Wikipedia revisions response: {e}"))?;
-	let Some(query) = resp.query else {
-		return Ok(Vec::new());
-	};
+	let query = resp.complete_payload()?;
 
 	let mut by_title: HashMap<String, String> = HashMap::new();
 	for page in query.pages {
@@ -303,9 +320,7 @@ pub fn parse_coordinates_batch_response(
 ) -> Result<HashMap<String, WikiPlaceCoord>, String> {
 	let resp: WikiQueryResponse = serde_json::from_slice(body)
 		.map_err(|e| format!("failed to parse Wikipedia coordinates response: {e}"))?;
-	let Some(query) = resp.query else {
-		return Ok(HashMap::new());
-	};
+	let query = resp.complete_payload()?;
 
 	let mut coords_by_canonical: HashMap<String, WikiPlaceCoord> = HashMap::new();
 
@@ -416,6 +431,21 @@ pub fn parse_portal_day_wikitext(date: NaiveDate, wikitext: &str) -> Vec<ParsedW
 	}
 
 	events
+}
+
+/// Checks that the current-events template and its listing format are recognizable.
+pub fn recognized_portal_day(wikitext: &str, events: &[ParsedWikipediaEvent]) -> bool {
+	wikitext.trim_start().starts_with("{{Current events")
+		&& (!events.is_empty()
+			|| wikitext.lines().all(|line| {
+				let line = line.trim();
+				line.is_empty()
+					|| line == "}}"
+					|| line.starts_with("{{Current events")
+					|| line.starts_with("<!--") && line.ends_with("-->")
+					|| extract_section_heading(line).is_some()
+					|| matches!(line, "|content=" | "|content =")
+			}))
 }
 
 type RawPortalBullet = (String, Vec<(String, Vec<String>)>, String);
@@ -574,53 +604,21 @@ pub fn attach_coordinates<S: std::hash::BuildHasher>(
 	coords: &HashMap<String, WikiPlaceCoord, S>,
 ) {
 	for ev in events {
-		let best = pick_best_coord(&ev.bullet_links, coords)
-			.or_else(|| pick_best_coord(&ev.context_links, coords));
-
-		let fallback_country = ev
+		let mut candidates = ev
 			.bullet_links
 			.iter()
-			.chain(ev.context_links.iter())
-			.filter_map(|link| coords.get(&canonical_wiki_key(link)))
-			.find_map(|c| c.country.clone());
-
-		if let Some(place) = best {
+			.filter_map(|link| coords.get(&canonical_wiki_key(link)));
+		if let Some(place) = candidates.next()
+			&& candidates.all(|other| other.title == place.title)
+		{
 			ev.location = Some(Geography(Point::new(place.lon, place.lat)));
 			ev.place_label = Some(truncate_chars(&place.title, 300));
 			ev.country = place
 				.country
-				.clone()
-				.or(fallback_country)
-				.map(|c| truncate_chars(&c, 120));
-		} else if let Some(country) = fallback_country {
-			ev.country = Some(truncate_chars(&country, 120));
+				.as_deref()
+				.map(|value| truncate_chars(value, 120));
 		}
 	}
-}
-
-fn pick_best_coord<'a, S: std::hash::BuildHasher>(
-	links: &[String],
-	coords: &'a HashMap<String, WikiPlaceCoord, S>,
-) -> Option<&'a WikiPlaceCoord> {
-	let mut best: Option<(u8, &'a WikiPlaceCoord)> = None;
-
-	for link in links {
-		let Some(coord) = coords.get(&canonical_wiki_key(link)) else {
-			continue;
-		};
-		let specificity = match coord.place_type.as_deref() {
-			Some("country") => 1,
-			Some("adm1st" | "adm2nd" | "state" | "region") | None => 2,
-			Some("city" | "landmark" | "airport" | "edu" | "railwaystation") => 4,
-			Some(_) => 3,
-		};
-
-		if best.is_none_or(|(best_spec, _)| specificity > best_spec) {
-			best = Some((specificity, coord));
-		}
-	}
-
-	best.map(|(_, coord)| coord)
 }
 
 fn is_plausible_place_link(title: &str) -> bool {
@@ -634,6 +632,12 @@ fn is_plausible_place_link(title: &str) -> bool {
 }
 
 fn extract_section_heading(trimmed: &str) -> Option<String> {
+	if trimmed.starts_with("==") && trimmed.ends_with("==") {
+		let heading = strip_wikitext(trimmed.trim_matches('=').trim());
+		if !heading.is_empty() && heading.len() <= 80 {
+			return Some(heading);
+		}
+	}
 	if let Some(inner) = trimmed
 		.strip_prefix("'''")
 		.and_then(|s| s.strip_suffix("'''"))

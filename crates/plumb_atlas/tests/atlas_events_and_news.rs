@@ -27,16 +27,12 @@ use leptoskit_axum::axum::routing::get;
 use leptoskit_db::Db;
 use leptoskit_rpc as rpc;
 use plumb_atlas::MIGRATIONS;
-use plumb_atlas::SERVICE;
 use plumb_atlas::context_ingest::ContextRuntime;
+use plumb_atlas::context_ingest::evaluate_news_coverage;
 use plumb_atlas::context_ingest::ingest_events_window;
 use plumb_atlas::context_ingest::ingest_news_window;
-use plumb_atlas::context_ingest::register_context_runtime;
-use plumb_atlas::context_ops::EnqueueEventsIngest;
-use plumb_atlas::context_ops::EnqueueNewsIngest;
 use plumb_atlas::context_ops::EventCountsByDay;
 use plumb_atlas::context_ops::EventsNearby;
-use plumb_atlas::context_ops::NewsForQuery;
 use plumb_atlas::context_ops::NewsSummary as NewsSummaryOp;
 use plumb_atlas::eonet::SOURCE_NASA_EONET;
 use plumb_atlas::events::CoverageStatus;
@@ -114,11 +110,90 @@ struct MockContextUpstream {
 #[derive(Debug, Deserialize)]
 struct WikiParams {
 	prop: Option<String>,
+	titles: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct GdeltParams {
 	query: Option<String>,
+	startdatetime: String,
+	enddatetime: String,
+}
+
+fn news_day(offset: i64) -> DateTime<Utc> {
+	(Utc::now().date_naive() - chrono::Duration::days(3 - offset))
+		.and_time(chrono::NaiveTime::MIN)
+		.and_utc()
+}
+
+fn news_day_end(offset: i64) -> DateTime<Utc> {
+	news_day(offset + 1) - chrono::Duration::seconds(1)
+}
+
+fn mock_portal_pages(titles: Option<&str>) -> String {
+	let mut payload: Value = serde_json::from_str(WIKI_PORTAL_FIXTURE).unwrap();
+	let pages = payload
+		.pointer_mut("/query/pages")
+		.unwrap()
+		.as_array_mut()
+		.unwrap();
+	for title in titles
+		.unwrap_or_default()
+		.split('|')
+		.map(|title| title.replace('_', " "))
+	{
+		if !pages.iter().any(|page| page["title"] == title) {
+			pages.push(json!({
+				"title": title,
+				"revisions": [{"slots": {"main": {"content": "{{Current events|content=\n}}"}}}]
+			}));
+		}
+	}
+	payload.to_string()
+}
+
+fn mock_gdelt_page(params: &GdeltParams) -> (StatusCode, String) {
+	let query = params.query.as_deref().unwrap_or_default();
+	if query.eq_ignore_ascii_case("nothinghere") {
+		return (StatusCode::OK, r#"{"articles":[]}"#.to_owned());
+	}
+	if query == "SecondFailure"
+		&& params
+			.startdatetime
+			.starts_with(&news_day(1).format("%Y%m%d").to_string())
+	{
+		return (StatusCode::TOO_MANY_REQUESTS, "test throttle".to_owned());
+	}
+	let payload: Value = serde_json::from_str(GDELT_FIXTURE).unwrap();
+	let day = &params.startdatetime[..8];
+	let observed_day = if day == news_day(0).format("%Y%m%d").to_string() {
+		"20261113"
+	} else {
+		"20261114"
+	};
+	let mut articles: Vec<_> = payload["articles"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter(|article| {
+			article["seendate"]
+				.as_str()
+				.unwrap()
+				.starts_with(observed_day)
+		})
+		.cloned()
+		.collect();
+	for article in &mut articles {
+		let timestamp = article["seendate"].as_str().unwrap();
+		article["seendate"] = json!(format!("{day}{}", &timestamp[8..]));
+	}
+	if query == "SplitFailure" && !params.enddatetime.ends_with("235959") {
+		return (StatusCode::TOO_MANY_REQUESTS, "test throttle".to_owned());
+	}
+	if matches!(query, "SplitFailure" | "Saturated") {
+		articles.resize(250, articles[0].clone());
+	}
+	(StatusCode::OK, json!({ "articles": articles }).to_string())
 }
 
 async fn start_mock_upstream() -> (SocketAddr, MockContextUpstream) {
@@ -177,7 +252,7 @@ async fn start_mock_upstream() -> (SocketAddr, MockContextUpstream) {
 							(
 								StatusCode::OK,
 								[(header::CONTENT_TYPE, "application/json")],
-								WIKI_PORTAL_FIXTURE,
+								mock_portal_pages(params.titles.as_deref()),
 							)
 								.into_response()
 						}
@@ -191,21 +266,8 @@ async fn start_mock_upstream() -> (SocketAddr, MockContextUpstream) {
 				|State(state): State<MockContextUpstream>, Query(params): Query<GdeltParams>| {
 					async move {
 						state.gdelt_hits.fetch_add(1, Ordering::SeqCst);
-						let body = if params
-							.query
-							.as_deref()
-							.is_some_and(|q| q.to_ascii_lowercase().contains("nothinghere"))
-						{
-							"{}"
-						} else {
-							GDELT_FIXTURE
-						};
-						(
-							StatusCode::OK,
-							[(header::CONTENT_TYPE, "application/json")],
-							body,
-						)
-							.into_response()
+						let (status, body) = mock_gdelt_page(&params);
+						(status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
 					}
 				},
 			),
@@ -308,6 +370,69 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 	}
 
 	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn normal_startup_and_ingestion_can_be_rolled_back() {
+	let temp = tempfile::tempdir().unwrap();
+	let (mock_addr, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(mock_addr, temp.path());
+	let db = test_db().await;
+	ingest_news_window(
+		&db,
+		&runtime,
+		"Starship",
+		news_day(0),
+		news_day_end(0),
+		true,
+	)
+	.await
+	.unwrap();
+	assert_eq!(db.rollback(MIGRATIONS, 1).await.unwrap().len(), 1);
+	assert_eq!(
+		plumb_atlas::schema::AtlasSource::query()
+			.count(&db)
+			.await
+			.unwrap(),
+		3
+	);
+	assert_eq!(
+		plumb_atlas::schema::AtlasCoverage::query()
+			.count(&db)
+			.await
+			.unwrap(),
+		0
+	);
+}
+
+#[tokio::test]
+async fn one_local_source_does_not_cover_a_larger_or_combined_query() {
+	let temp = tempfile::tempdir().unwrap();
+	let (mock_addr, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(mock_addr, temp.path());
+	let db = test_db().await;
+	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
+	let from = ts("2023-10-05T00:00:00Z");
+	let to = ts("2023-10-09T23:59:59Z");
+	let area = plumb_atlas::usgs::UsgsRadiusFilter {
+		lat: 31.4,
+		lon: 34.47,
+		radius_km: 10.0,
+	};
+	plumb_atlas::context_ingest::ingest_usgs_events(&db, &runtime, from, to, None, Some(area))
+		.await
+		.unwrap();
+	for (radius, source) in [(300, Some(SOURCE_USGS_EARTHQUAKES)), (10, None)] {
+		let (status, body) = rpc_post(
+			service_addr,
+			"event_counts_by_day",
+			json!({ "from": from, "to": to, "lat": 31.4, "lon": 34.47, "radius_km": radius, "source": source }),
+		)
+		.await;
+		assert_eq!(status, 200, "{body}");
+		let result: EventTimeline = serde_json::from_str(&body).unwrap();
+		assert_ne!(result.coverage.status, CoverageStatus::Collected);
+	}
 }
 
 #[test]
@@ -443,13 +568,13 @@ fn near_copy_grouping_merges_reprints_and_keeps_distinct_claims_separate() {
 	assert_eq!(are_near_copies(&items[0], &items[6]), None);
 
 	let groups = cluster_near_copies(&items);
-	// Expected groups:
-	// 1) items[0], items[1], items[2], items[6] (items[6] has exact normalized match to items[2]!)
-	// Wait: items[6] matches items[2]'s exact normalized title; test a distinct wording >48h apart too!
+	let mut reordered = items.clone();
+	reordered.reverse();
+	assert_eq!(groups, cluster_near_copies(&reordered));
 	assert!(
 		groups
 			.iter()
-			.any(|g| g.item_count >= 3 && g.distinct_publishers >= 3)
+			.any(|g| g.item_count == 3 && g.distinct_domains == 3)
 	);
 	// Flight 14, succeeds, and fails must each remain distinct singletons.
 	assert!(
@@ -521,7 +646,7 @@ async fn events_window_boundaries_antimeridian_pagination_and_coverage_honesty()
 		.expect("first events ingest");
 	assert_eq!(summary1.steps_executed, 3);
 	assert_eq!(summary1.by_source[SOURCE_USGS_EARTHQUAKES], 5);
-	assert_eq!(summary1.by_source[SOURCE_NASA_EONET], 3);
+	assert_eq!(summary1.by_source[SOURCE_NASA_EONET], 4);
 	assert!(summary1.by_source[SOURCE_WIKIPEDIA_CURRENT_EVENTS] >= 4);
 	let total_rows = AtlasEvent::query().count(&db).await.unwrap();
 	assert_eq!(total_rows, summary1.events_written);
@@ -598,7 +723,6 @@ async fn verify_antimeridian_and_coverage_edges(
 	let empty_collected: EventsPage = serde_json::from_str(&body).unwrap();
 	assert_eq!(empty_collected.items.len(), 0);
 	assert_eq!(empty_collected.coverage.status, CoverageStatus::Collected);
-	assert!(empty_collected.coverage.note.contains("no matching items"));
 
 	// Partial coverage: asking for 2023-10-05..2023-10-12 when only Oct 5..9 was collected.
 	let (status, body) = rpc_post(
@@ -633,16 +757,15 @@ async fn verify_gaza_area_pagination_and_timeline(
 			"radius_km": 300.0,
 			"from": from,
 			"to": to,
-			"limit": 2,
-			"offset": 0,
+			"limit": 1,
 		}),
 	)
 	.await;
 	assert_eq!(status, 200, "{body}");
 	let p1: EventsPage = serde_json::from_str(&body).unwrap();
-	assert_eq!(p1.items.len(), 2);
+	assert_eq!(p1.items.len(), 1);
 	assert!(p1.has_more);
-	assert_eq!(p1.next_offset, Some(2));
+	assert!(p1.next.is_some());
 
 	let (status, body) = rpc_post(
 		service_addr,
@@ -653,14 +776,14 @@ async fn verify_gaza_area_pagination_and_timeline(
 			"radius_km": 300.0,
 			"from": from,
 			"to": to,
-			"limit": 2,
-			"offset": 2,
+			"limit": 1,
+			"after": p1.next,
 		}),
 	)
 	.await;
 	assert_eq!(status, 200, "{body}");
 	let p2: EventsPage = serde_json::from_str(&body).unwrap();
-	assert_eq!(p2.items.len(), 2);
+	assert_eq!(p2.items.len(), 1);
 	for item in &p2.items {
 		assert!(
 			p1.items
@@ -684,14 +807,7 @@ async fn verify_gaza_area_pagination_and_timeline(
 	assert_eq!(status, 200, "{body}");
 	let timeline: EventTimeline = serde_json::from_str(&body).unwrap();
 	assert_eq!(timeline.coverage.status, CoverageStatus::Collected);
-	assert!(
-		timeline
-			.counts_by_kind
-			.get("armed_conflict")
-			.copied()
-			.unwrap_or(0)
-			>= 3
-	);
+	assert!(!timeline.counts_by_kind.contains_key("armed_conflict"));
 	assert_eq!(timeline.counts_by_kind.get("wildfire").copied(), Some(1));
 	assert_eq!(timeline.counts_by_kind.get("protest").copied(), Some(1));
 	assert!(
@@ -712,7 +828,7 @@ async fn verify_gaza_area_pagination_and_timeline(
 		source: None,
 		min_magnitude: None,
 		limit: Some(10),
-		offset: Some(0),
+		after: None,
 	};
 	let _ = EventCountsByDay {
 		from,
@@ -727,393 +843,277 @@ async fn verify_gaza_area_pagination_and_timeline(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn news_pull_through_caching_summary_and_coverage_honesty() {
-	let temp = tempfile::tempdir().expect("tempdir");
+async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() {
+	let temp = tempfile::tempdir().unwrap();
 	let (mock_addr, mock_state) = start_mock_upstream().await;
 	let runtime = mock_context_runtime(mock_addr, temp.path());
-	let rt_key = format!("news-test-{}", uuid::Uuid::new_v4());
-	register_context_runtime(rt_key.clone(), runtime);
-
 	let db = test_db().await;
 	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
-	let from = ts("2026-11-13T00:00:00Z");
-	let to = ts("2026-11-14T23:59:59Z");
+	let from = news_day(0);
+	let to = news_day_end(1);
+	let summary_args = json!({ "query": "Starship", "from": from, "to": to });
 
-	// 1. Summary before collection reports NotCollected.
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_summary",
-		json!({ "query": "Starship", "from": from, "to": to }),
-	)
-	.await;
+	let (status, body) = rpc_post(service_addr, "news_summary", summary_args.clone()).await;
 	assert_eq!(status, 200, "{body}");
-	let before_sum: NewsSummary = serde_json::from_str(&body).unwrap();
-	assert_eq!(before_sum.raw_item_count, 0);
-	assert_eq!(before_sum.coverage.status, CoverageStatus::NotCollected);
+	let before: NewsSummary = serde_json::from_str(&body).unwrap();
+	assert_eq!(before.raw_item_count, 0);
+	assert_eq!(before.coverage.status, CoverageStatus::NotCollected);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
 
-	// 2. First pull-through `news_for_query` fetches from mock GDELT (2 UTC day slices).
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": from,
-			"to": to,
-			"limit": 3,
-			"offset": 0,
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let first_page: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(first_page.fetched_from_upstream);
-	assert_eq!(first_page.items.len(), 3);
-	assert!(first_page.has_more);
-	assert_eq!(first_page.next_offset, Some(3));
-	assert_eq!(first_page.coverage.status, CoverageStatus::Collected);
-	assert!(
-		first_page
-			.epistemic_note
-			.contains("not that the reported event occurred")
-	);
-	let hits_after_first = mock_state.gdelt_hits.load(Ordering::SeqCst);
-	assert_eq!(hits_after_first, 2);
+	let collected = ingest_news_window(&db, &runtime, "Starship", from, to, true)
+		.await
+		.unwrap();
+	assert_eq!(collected.items_written, 6);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
+	let repeated = ingest_news_window(&db, &runtime, "Starship", from, to, true)
+		.await
+		.unwrap();
+	assert!(repeated.already_covered);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
 
-	// 3. Second call for the same query and window (page 2) makes ZERO network requests!
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "  starship  ",
-			"from": from,
-			"to": to,
-			"limit": 3,
-			"offset": 3,
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let second_page: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(!second_page.fetched_from_upstream);
-	assert_eq!(second_page.items.len(), 3);
-	assert!(!second_page.has_more);
-	assert_eq!(second_page.next_offset, None);
-	assert_eq!(
-		mock_state.gdelt_hits.load(Ordering::SeqCst),
-		hits_after_first
-	);
-
-	// 4. News summary shows raw count vs heuristic near-copy groups & distinct publishers.
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_summary",
-		json!({ "query": "Starship", "from": from, "to": to }),
-	)
-	.await;
+	let (status, body) = rpc_post(service_addr, "news_summary", summary_args).await;
 	assert_eq!(status, 200, "{body}");
 	let summary: NewsSummary = serde_json::from_str(&body).unwrap();
 	assert_eq!(summary.coverage.status, CoverageStatus::Collected);
 	assert_eq!(summary.raw_item_count, 6);
-	assert_eq!(summary.distinct_publisher_count, 6);
+	assert_eq!(summary.distinct_domain_count, 6);
 	assert_eq!(summary.distinct_group_count, 4);
 	assert!(summary.grouping_is_heuristic);
 	assert!(summary.grouping_caveat.contains("translated reprints"));
+	assert!(summary.epistemic_note.contains("GDELT index"));
+	assert!(
+		summary
+			.epistemic_note
+			.contains("Publication totals and times are unknown")
+	);
 	assert_eq!(summary.days.len(), 2);
 	assert_eq!(summary.groups[0].item_count, 3);
-	assert_eq!(summary.groups[0].distinct_publishers, 3);
-
-	// 5. Query that returns 0 articles records Collected (not NotCollected), and second call skips network.
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "nothinghere",
-			"from": from,
-			"to": from,
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let empty_1: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(empty_1.fetched_from_upstream);
-	assert_eq!(empty_1.items.len(), 0);
-	assert_eq!(empty_1.coverage.status, CoverageStatus::Collected);
-	let hits_after_empty = mock_state.gdelt_hits.load(Ordering::SeqCst);
+	assert_eq!(summary.groups[0].distinct_domains, 3);
 
 	let (status, body) = rpc_post(
 		service_addr,
-		"news_for_query",
-		json!({
-			"query": "nothinghere",
-			"from": from,
-			"to": from,
-			"runtime_key": rt_key,
-		}),
+		"stored_news_for_query",
+		json!({ "query": "Starship", "from": from, "to": to, "limit": 3 }),
 	)
 	.await;
 	assert_eq!(status, 200, "{body}");
-	let empty_2: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(!empty_2.fetched_from_upstream);
-	assert_eq!(empty_2.coverage.status, CoverageStatus::Collected);
-	assert_eq!(
-		mock_state.gdelt_hits.load(Ordering::SeqCst),
-		hits_after_empty
+	let first: NewsPage = serde_json::from_str(&body).unwrap();
+	assert!(first.has_more);
+	assert!(first.items.iter().all(|item| item.published_at.is_none()));
+	insert_link(&db, "https://new.test/after-page-one", to).await;
+
+	let (status, body) = rpc_post(
+		service_addr,
+		"stored_news_for_query",
+		json!({ "query": "  starship  ", "from": from, "to": to, "limit": 3, "after": first.next }),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let second: NewsPage = serde_json::from_str(&body).unwrap();
+	assert_eq!(second.items.len(), 3);
+	assert!(!second.has_more);
+	assert!(
+		first
+			.items
+			.iter()
+			.all(|item| second.items.iter().all(|other| item.url != other.url))
 	);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
 
-	// 6. Verify built-in sources catalogue contains all four new sources.
+	let _ = NewsSummaryOp {
+		query: "Starship".to_owned(),
+		from,
+		to,
+	};
 	let (status, body) = rpc_post(service_addr, "list_sources", json!({})).await;
 	assert_eq!(status, 200, "{body}");
-	let all_sources: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
+	let sources: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
 	for expected in [
 		SOURCE_GDELT_DOC,
 		SOURCE_WIKIPEDIA_CURRENT_EVENTS,
 		SOURCE_USGS_EARTHQUAKES,
 		SOURCE_NASA_EONET,
 	] {
-		assert!(
-			all_sources.iter().any(|s| s.slug == expected),
-			"missing built-in source {expected}"
-		);
+		assert!(sources.iter().any(|source| source.slug == expected));
 	}
-
-	let _ = NewsForQuery {
-		query: "Starship".to_owned(),
-		from,
-		to,
-		limit: None,
-		offset: None,
-		runtime_key: None,
-	};
-	let _ = NewsSummaryOp {
-		query: "Starship".to_owned(),
-		from,
-		to,
-	};
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn events_and_news_background_jobs_resume_after_midway_failure() {
-	let temp = tempfile::tempdir().expect("tempdir");
-	let (mock_addr, mock_state) = start_mock_upstream().await;
-	let runtime = mock_context_runtime(mock_addr, temp.path());
-	let rt_key = format!("job-resume-{}", uuid::Uuid::new_v4());
-	register_context_runtime(rt_key.clone(), runtime.clone());
+async fn insert_link(db: &Db, url: &str, first_seen_at: DateTime<Utc>) {
+	use plumb_atlas::context_ingest::upsert_news_item;
+	use plumb_atlas::events::UpsertNewsItemParams;
+	use plumb_atlas::ingest::ensure_builtin_source;
 
-	let db = test_db().await;
-	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
-
-	// 1. Events background job: crash inside step 2 (`events_source_nasa-eonet`) after USGS completed.
-	let (status, body) = rpc_post(
-		service_addr,
-		"enqueue_events_ingest",
-		json!({
-			"from": "2023-10-07T00:00:00Z",
-			"to": "2023-10-08T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-
-	let jobs = rpc::testing::TestJobs::new(&db).service(Some(SERVICE));
-	jobs.kill_in_step("events_source_nasa-eonet");
-	jobs.run_jobs_until_idle().await;
-
-	assert_eq!(mock_state.usgs_hits.load(Ordering::SeqCst), 1);
-	let rows = jobs.all().await;
-	assert_eq!(rows.len(), 1);
-	assert_ne!(format!("{:?}", rows[0].state), "Done");
-
-	jobs.advance(Duration::from_secs(65)).await;
-	jobs.run_jobs_until_idle().await;
-
-	let rows = jobs.all().await;
-	assert_eq!(format!("{:?}", rows[0].state), "Done");
-	// USGS checkpoint was skipped on resume (still 1 hit!), while EONET & Wikipedia completed.
-	assert_eq!(mock_state.usgs_hits.load(Ordering::SeqCst), 1);
-	assert_eq!(mock_state.eonet_hits.load(Ordering::SeqCst), 1);
-	assert_eq!(mock_state.wiki_portal_hits.load(Ordering::SeqCst), 1);
-	assert!(AtlasEvent::query().count(&db).await.unwrap() >= 12);
-
-	// 2. News background job: 3-day window, crash inside slice 1 after slice 0 checkpoints.
-	let (status, body) = rpc_post(
-		service_addr,
-		"enqueue_news_ingest",
-		json!({
-			"query": "Starship",
-			"from": "2026-11-13T00:00:00Z",
-			"to": "2026-11-15T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-
-	jobs.kill_in_step("gdelt_slice_1_20261114000000_20261114235959");
-	jobs.run_jobs_until_idle().await;
-	let hits_at_crash = mock_state.gdelt_hits.load(Ordering::SeqCst);
-	assert!(
-		(1..=2).contains(&hits_at_crash),
-		"expected slice 0 done and slice 2 not yet started at crash, got {hits_at_crash} hits"
-	);
-	let jobs_at_crash = jobs.all().await;
-	assert_eq!(jobs_at_crash.len(), 2);
-	assert!(
-		jobs_at_crash
-			.iter()
-			.any(|j| format!("{:?}", j.state) != "Done"),
-		"news job must not be Done immediately after midway crash"
-	);
-	// Atomic publication: no half-finished news rows are visible before the final publish step.
-	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
-
-	jobs.advance(Duration::from_secs(65)).await;
-	jobs.run_jobs_until_idle().await;
-
-	let all_jobs = jobs.all().await;
-	assert_eq!(all_jobs.len(), 2);
-	assert!(all_jobs.iter().all(|j| format!("{:?}", j.state) == "Done"));
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 3);
-	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 6);
-
-	// Idempotent direct re-collection leaves exact same count.
-	let re = ingest_news_window(
-		&db,
-		&runtime,
-		"Starship",
-		ts("2026-11-13T00:00:00Z"),
-		ts("2026-11-15T23:59:59Z"),
-		true,
+	let source = ensure_builtin_source(db, SOURCE_GDELT_DOC).await.unwrap();
+	upsert_news_item(
+		db,
+		source.id,
+		&source.slug,
+		"starship",
+		UpsertNewsItemParams {
+			url: url.to_owned(),
+			title: "Another indexed Starship link".to_owned(),
+			excerpt: None,
+			publisher: "new.test".to_owned(),
+			publisher_country: None,
+			language: None,
+			published_at: None,
+			first_seen_at,
+			fetched_at: Utc::now(),
+			mentioned_places: vec![],
+		},
 	)
 	.await
-	.expect("idempotent skip");
-	assert!(re.already_covered);
-	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 6);
-
-	let _ = EnqueueEventsIngest {
-		from: ts("2023-10-07T00:00:00Z"),
-		to: ts("2023-10-08T23:59:59Z"),
-		lat: None,
-		lon: None,
-		radius_km: None,
-		min_magnitude: None,
-		sources: None,
-		runtime_key: None,
-	};
-	let _ = EnqueueNewsIngest {
-		query: "Starship".to_owned(),
-		from: ts("2026-11-13T00:00:00Z"),
-		to: ts("2026-11-14T23:59:59Z"),
-		runtime_key: None,
-	};
+	.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn news_pull_through_enforces_bounds_and_cooldown() {
-	let temp = tempfile::tempdir().expect("tempdir");
-	let (mock_addr, mock_state) = start_mock_upstream().await;
-	let runtime = mock_context_runtime(mock_addr, temp.path());
-	let rt_key = format!("news-bounds-{}", uuid::Uuid::new_v4());
-	register_context_runtime(rt_key.clone(), runtime);
+#[tokio::test]
+async fn gdelt_failed_primary_or_child_slice_and_terminal_caps_never_publish_coverage() {
+	for (query, to_offset, error, attempts) in [
+		("SecondFailure", 1, "HTTP 429", 2),
+		("SplitFailure", 0, "HTTP 429", 2),
+		("Saturated", 0, "record limit", 5),
+	] {
+		let temp = tempfile::tempdir().unwrap();
+		let (mock_addr, mock_state) = start_mock_upstream().await;
+		let runtime = mock_context_runtime(mock_addr, temp.path());
+		let db = test_db().await;
+		let from = news_day(0);
+		let to = news_day_end(to_offset);
 
+		let result = ingest_news_window(&db, &runtime, query, from, to, true)
+			.await
+			.unwrap_err();
+		assert!(result.contains(error), "{query}: {result}");
+		assert_eq!(
+			mock_state.gdelt_hits.load(Ordering::SeqCst),
+			attempts,
+			"{query}"
+		);
+		assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
+		assert_eq!(
+			evaluate_news_coverage(&db, query, from, to)
+				.await
+				.unwrap()
+				.status,
+			CoverageStatus::NotCollected
+		);
+	}
+}
+
+#[tokio::test]
+async fn gdelt_empty_in_range_is_collected_and_force_refetches_it() {
+	let temp = tempfile::tempdir().unwrap();
+	let (address, state) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(address, temp.path());
 	let db = test_db().await;
-	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
 
-	// 1. Oversized query (> 120 chars) rejected before touching upstream.
-	let long_query = "a".repeat(121);
-	let (status, _body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": long_query,
-			"from": "2026-11-13T00:00:00Z",
-			"to": "2026-11-14T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_ne!(status, 200);
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+	let old = news_day(-100);
+	let error = ingest_news_window(&db, &runtime, "nothinghere", old, old, true)
+		.await
+		.unwrap_err();
+	assert!(error.contains("rolling index window"));
+	assert_eq!(
+		evaluate_news_coverage(&db, "nothinghere", old, old)
+			.await
+			.unwrap()
+			.status,
+		CoverageStatus::NotCollected
+	);
+	let future = news_day(5);
+	assert!(
+		ingest_news_window(&db, &runtime, "nothinghere", future, future, true)
+			.await
+			.is_err()
+	);
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 1);
 
-	// 2. Oversized pull-through window (> 14 days) rejected before touching upstream.
-	let (status, _body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": "2026-10-01T00:00:00Z",
-			"to": "2026-11-15T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_ne!(status, 200);
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+	let day = news_day(0);
+	ingest_news_window(&db, &runtime, "nothinghere", day, day, true)
+		.await
+		.unwrap();
+	assert_eq!(
+		evaluate_news_coverage(&db, "nothinghere", day, day)
+			.await
+			.unwrap()
+			.status,
+		CoverageStatus::Collected
+	);
+	ingest_news_window(&db, &runtime, "nothinghere", day, day, true)
+		.await
+		.unwrap();
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 2);
+	ingest_news_window(&db, &runtime, "nothinghere", day, day, false)
+		.await
+		.unwrap();
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 3);
+}
 
-	// 3. Oversized pagination offset (> 10,000) rejected before touching upstream.
-	let (status, _body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": "2026-11-13T00:00:00Z",
-			"to": "2026-11-14T23:59:59Z",
-			"offset": 10_001,
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_ne!(status, 200);
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+#[tokio::test]
+async fn eonet_later_window_preserves_the_earlier_observation() {
+	use plumb_atlas::context_ingest::ingest_eonet_events;
+	use plumb_atlas::context_ingest::stored_events;
 
-	// 4. Valid 2-day pull-through fetch succeeds and commits rows + coverage atomically.
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": "2026-11-13T00:00:00Z",
-			"to": "2026-11-14T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let fetched_hits = mock_state.gdelt_hits.load(Ordering::SeqCst);
-	assert_eq!(fetched_hits, 2);
+	let temp = tempfile::tempdir().unwrap();
+	let (address, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(address, temp.path());
+	let db = test_db().await;
+	for from in [ts("2023-10-08T00:00:00Z"), ts("2023-10-09T00:00:00Z")] {
+		let to = from + chrono::Duration::seconds(86_399);
+		assert_eq!(
+			ingest_eonet_events(&db, &runtime, from, to).await.unwrap(),
+			1
+		);
+	}
+	let observations = stored_events()
+		.order_by(|row| row.occurred_at.asc())
+		.all(&db)
+		.await
+		.unwrap();
+	assert_eq!(observations.len(), 2);
+	assert_eq!(observations[0].magnitude, Some(35.0));
+	assert_eq!(observations[1].magnitude, Some(55.0));
+}
 
-	// 5. Repeat of the covered window serves from SQLite with 0 upstream hits (not blocked by cooldown).
-	let (status, body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": "2026-11-13T00:00:00Z",
-			"to": "2026-11-14T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let cached: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(!cached.fetched_from_upstream);
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), fetched_hits);
+#[tokio::test]
+async fn redirect_to_a_different_host_never_sends_the_query() {
+	use leptoskit_axum::axum::http::HeaderMap;
+	use leptoskit_axum::axum::response::Redirect;
 
-	// 6. Immediate uncollected window for the SAME query is blocked by the 300s cooldown with 0 hits.
-	let (status, _body) = rpc_post(
-		service_addr,
-		"news_for_query",
-		json!({
-			"query": "Starship",
-			"from": "2026-11-15T00:00:00Z",
-			"to": "2026-11-16T23:59:59Z",
-			"runtime_key": rt_key,
-		}),
-	)
-	.await;
-	assert_ne!(status, 200);
-	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), fetched_hits);
+	let count = Arc::new(AtomicUsize::new(0));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let redirect = format!("http://localhost:{}/target", address.port());
+	let router = Router::new()
+		.route(
+			"/query",
+			get(move |headers: HeaderMap| {
+				async move {
+					assert_eq!(headers[header::USER_AGENT], "map-data-client/1.0");
+					Redirect::temporary(&redirect)
+				}
+			}),
+		)
+		.route(
+			"/target",
+			get({
+				let count = Arc::clone(&count);
+				move || {
+					async move {
+						count.fetch_add(1, Ordering::SeqCst);
+						"should never receive a request"
+					}
+				}
+			}),
+		);
+	let server =
+		tokio::spawn(async move { leptoskit_axum::axum::serve(listener, router).await.unwrap() });
+	let temp = tempfile::tempdir().unwrap();
+	let http = test_http(temp.path());
+	assert!(
+		http.get_cached(&format!("http://{address}/query?topic=example"))
+			.await
+			.is_err()
+	);
+	assert_eq!(count.load(Ordering::SeqCst), 0);
+	server.abort();
 }

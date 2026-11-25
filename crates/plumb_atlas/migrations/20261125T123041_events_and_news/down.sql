@@ -2,9 +2,9 @@
 -- dialect: sqlite
 -- leptoskit: foreign-keys-off
 --
--- may fail: fails if existing rows in `atlas_sources` break `atlas_sources_kind_values`
 -- loses data: every row in `atlas_events` is deleted
 -- loses data: every row in `atlas_news_items` is deleted
+-- loses data: event and news source coverage records are deleted
 
 DROP TRIGGER "rtree_atlas_events_location_insert";
 
@@ -15,6 +15,14 @@ DROP TRIGGER "rtree_atlas_events_location_delete";
 DROP TABLE "rtree_atlas_events_location";
 
 DROP TABLE "rtree_atlas_events_location_rows";
+
+DROP TABLE "atlas_events";
+
+DROP TABLE "atlas_news_items";
+
+DELETE FROM "atlas_coverage" WHERE "source_id" IN (
+	SELECT "id" FROM "atlas_sources" WHERE "kind" IN ('events', 'news')
+);
 
 CREATE TABLE "_leptoskit_rebuild_atlas_sources" (
 	"id" BLOB NOT NULL CHECK (length("id") = 16),
@@ -39,7 +47,7 @@ CREATE TABLE "_leptoskit_rebuild_atlas_sources" (
 	CONSTRAINT "atlas_sources_kind_values" CHECK ("kind" IN ('vector', 'terrain', 'imagery'))
 ) STRICT;
 
-INSERT INTO "_leptoskit_rebuild_atlas_sources" ("id", "slug", "name", "publisher", "licence", "attribution_text", "terms_summary", "url", "kind", "created_at", "updated_at") SELECT "id", "slug", "name", "publisher", "licence", "attribution_text", "terms_summary", "url", "kind", "created_at", "updated_at" FROM "atlas_sources";
+INSERT INTO "_leptoskit_rebuild_atlas_sources" ("id", "slug", "name", "publisher", "licence", "attribution_text", "terms_summary", "url", "kind", "created_at", "updated_at") SELECT "id", "slug", "name", "publisher", "licence", "attribution_text", "terms_summary", "url", "kind", "created_at", "updated_at" FROM "atlas_sources" WHERE "kind" IN ('vector', 'terrain', 'imagery');
 
 DROP TABLE "atlas_sources";
 
@@ -48,7 +56,3 @@ ALTER TABLE "_leptoskit_rebuild_atlas_sources" RENAME TO "atlas_sources";
 CREATE UNIQUE INDEX "atlas_sources_slug_key" ON "atlas_sources" ("slug");
 
 CREATE INDEX "atlas_sources_kind_idx" ON "atlas_sources" ("kind");
-
-DROP TABLE "atlas_events";
-
-DROP TABLE "atlas_news_items";

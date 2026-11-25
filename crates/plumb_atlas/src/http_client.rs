@@ -190,6 +190,21 @@ impl PoliteHttpClient {
 
 		let client = Client::builder()
 			.user_agent(ATLAS_USER_AGENT)
+			.referer(false)
+			.redirect(reqwest::redirect::Policy::custom(|attempt| {
+				if attempt.previous().len() >= 10 {
+					return attempt.error("too many atlas redirects");
+				}
+				if attempt.previous().first().is_some_and(|first| {
+					first.scheme() == attempt.url().scheme()
+						&& first.host_str() == attempt.url().host_str()
+						&& first.port_or_known_default() == attempt.url().port_or_known_default()
+				}) {
+					attempt.follow()
+				} else {
+					attempt.error("atlas redirect changed origin")
+				}
+			}))
 			.connect_timeout(Duration::from_secs(15))
 			.timeout(config.request_timeout)
 			.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
@@ -215,7 +230,14 @@ impl PoliteHttpClient {
 	pub fn with_defaults() -> Result<Self, HttpError> {
 		let client = Self::new(HttpClientConfig::default_config()?)?;
 		// GDELT DOC 2.0 asks callers to limit requests to at most one every 5 seconds.
-		client.set_host_min_interval("api.gdeltproject.org", Duration::from_millis(6_200));
+		for host in [
+			"api.gdeltproject.org",
+			"earthquake.usgs.gov",
+			"eonet.gsfc.nasa.gov",
+			"en.wikipedia.org",
+		] {
+			client.set_host_min_interval(host, Duration::from_secs(10));
+		}
 		Ok(client)
 	}
 
@@ -245,7 +267,8 @@ impl PoliteHttpClient {
 	/// Returns [`HttpError`] on invalid URL, cache I/O failure, non-2xx status,
 	/// or exhausted retries.
 	pub async fn get_cached(&self, url: &str) -> Result<CachedHttpResponse, HttpError> {
-		self.fetch_cached(Method::GET, url, None, None, None).await
+		self.fetch_cached(Method::GET, url, None, None, None, true)
+			.await
 	}
 
 	/// Fetches a `GET` URL while enforcing an upper bound (`max_bytes`) on the
@@ -261,7 +284,21 @@ impl PoliteHttpClient {
 		url: &str,
 		max_bytes: usize,
 	) -> Result<CachedHttpResponse, HttpError> {
-		self.fetch_cached(Method::GET, url, None, None, Some(max_bytes))
+		self.fetch_cached(Method::GET, url, None, None, Some(max_bytes), true)
+			.await
+	}
+
+	/// Refreshes a bounded GET response from the upstream server and replaces the raw cache entry.
+	///
+	/// # Errors
+	///
+	/// Returns an error on HTTP failure, an oversized body, or a failed cache write.
+	pub async fn get_fresh_bounded(
+		&self,
+		url: &str,
+		max_bytes: usize,
+	) -> Result<CachedHttpResponse, HttpError> {
+		self.fetch_cached(Method::GET, url, None, None, Some(max_bytes), false)
 			.await
 	}
 
@@ -282,6 +319,7 @@ impl PoliteHttpClient {
 			Some("application/x-www-form-urlencoded"),
 			Some(form_body.as_bytes()),
 			None,
+			true,
 		)
 		.await
 	}
@@ -309,6 +347,7 @@ impl PoliteHttpClient {
 		content_type: Option<&str>,
 		body: Option<&[u8]>,
 		max_bytes: Option<usize>,
+		reuse_cache: bool,
 	) -> Result<CachedHttpResponse, HttpError> {
 		let parsed = reqwest::Url::parse(url).map_err(|_| HttpError::InvalidUrl(url.to_owned()))?;
 		let host = parsed
@@ -319,7 +358,8 @@ impl PoliteHttpClient {
 		let key = cache_key(method.as_str(), url, body.unwrap_or(&[]));
 		let (body_path, meta_path) = self.cache_paths(&host, &key);
 
-		if let Some(hit) = read_cache_entry(&body_path, &meta_path).await?
+		if reuse_cache
+			&& let Some(hit) = read_cache_entry(&body_path, &meta_path).await?
 			&& max_bytes.is_none_or(|limit| hit.body.len() <= limit)
 		{
 			return Ok(hit);
@@ -333,7 +373,8 @@ impl PoliteHttpClient {
 
 		// Re-check disk cache after acquiring the per-host permit in case a
 		// sibling task just finished downloading the exact same request.
-		if let Some(hit) = read_cache_entry(&body_path, &meta_path).await?
+		if reuse_cache
+			&& let Some(hit) = read_cache_entry(&body_path, &meta_path).await?
 			&& max_bytes.is_none_or(|limit| hit.body.len() <= limit)
 		{
 			return Ok(hit);
@@ -609,8 +650,7 @@ fn cache_key(method: &str, url: &str, body: &[u8]) -> String {
 fn is_retryable_status(status: StatusCode) -> bool {
 	matches!(
 		status,
-		StatusCode::TOO_MANY_REQUESTS
-			| StatusCode::INTERNAL_SERVER_ERROR
+		StatusCode::INTERNAL_SERVER_ERROR
 			| StatusCode::BAD_GATEWAY
 			| StatusCode::SERVICE_UNAVAILABLE
 			| StatusCode::GATEWAY_TIMEOUT

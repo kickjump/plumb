@@ -4,12 +4,9 @@
 //!
 //! # Usage policy & limits (verified live)
 //!
-//! - GDELT DOC 2.0 enforces at most **one request every 5 seconds** (HTTP 429
-//!   otherwise); [`crate::http_client::PoliteHttpClient::with_defaults`]
-//!   paces requests to `api.gdeltproject.org` at 6.2 seconds.
+//! - The atlas spaces requests by at least ten seconds and stops on HTTP 429.
 //! - Each `ArtList` response returns at most **250 articles** (`maxrecords=250`).
-//!   We slice multi-day windows by UTC day (and split any saturated day once
-//!   into 12-hour halves) so larger windows are not silently truncated at 250.
+//!   The collector splits saturated slices or reports that coverage is incomplete.
 //! - GDELT DOC 2.0 covers a rolling ~3-month search window; older queries return
 //!   empty sets.
 //! - We store only article URL, title, publisher domain, country, language, and
@@ -21,7 +18,6 @@ use chrono::NaiveDateTime;
 use chrono::Utc;
 use serde::Deserialize;
 
-use crate::events::normalize_news_title_for_publisher;
 use crate::events::normalize_publisher;
 use crate::events::truncate_chars;
 use crate::types::SourceRecord;
@@ -76,8 +72,6 @@ pub struct ParsedGdeltArticle {
 	pub url: String,
 	/// Article headline/title.
 	pub title: String,
-	/// Normalized title for near-copy grouping.
-	pub normalized_title: String,
 	/// Publisher domain (lowercased, `www.` stripped).
 	pub publisher: String,
 	/// Publisher's source country when reported by GDELT.
@@ -99,7 +93,11 @@ pub fn plan_gdelt_day_slices(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Gdel
 	}
 
 	let mut slices = Vec::new();
-	let mut cursor = from;
+	let mut cursor = DateTime::from_timestamp(from.timestamp(), 0).unwrap_or(from);
+	if cursor < from {
+		cursor += Duration::seconds(1);
+	}
+	let to = DateTime::from_timestamp(to.timestamp(), 0).unwrap_or(to);
 
 	while cursor <= to {
 		let day_end = cursor
@@ -193,7 +191,6 @@ pub fn build_gdelt_artlist_url(
 
 #[derive(Debug, Deserialize)]
 struct GdeltArtListResponse {
-	#[serde(default)]
 	articles: Vec<GdeltArticleRaw>,
 }
 
@@ -202,7 +199,6 @@ struct GdeltArticleRaw {
 	url: Option<String>,
 	title: Option<String>,
 	seendate: Option<String>,
-	domain: Option<String>,
 	language: Option<String>,
 	sourcecountry: Option<String>,
 }
@@ -218,7 +214,7 @@ pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, 
 		.map_err(|e| format!("GDELT response was not valid UTF-8: {e}"))?
 		.trim();
 
-	if text.is_empty() || text == "{}" {
+	if text == "{}" {
 		return Ok(Vec::new());
 	}
 
@@ -234,10 +230,15 @@ pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, 
 			.url
 			.as_deref()
 			.map(str::trim)
-			.filter(|u| !u.is_empty())
-			.map(|u| truncate_chars(u, 1200))
+			.filter(|u| u.chars().count() <= 1200)
+			.filter(|u| {
+				reqwest::Url::parse(u).is_ok_and(|url| {
+					matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+				})
+			})
+			.map(str::to_owned)
 		else {
-			continue;
+			return Err("GDELT article has an invalid or oversized URL".to_owned());
 		};
 
 		let Some(title) = raw
@@ -245,28 +246,19 @@ pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, 
 			.as_deref()
 			.map(str::trim)
 			.filter(|t| !t.is_empty())
-			.map(|t| truncate_chars(t, 600))
+			.map(str::to_owned)
 		else {
-			continue;
+			return Err("GDELT article is missing a title".to_owned());
 		};
 
 		let Some(first_seen_at) = raw.seendate.as_deref().and_then(parse_gdelt_seendate) else {
-			continue;
+			return Err("GDELT article has no usable first-seen timestamp".to_owned());
 		};
 
-		let publisher = raw
-			.domain
-			.as_deref()
-			.map(normalize_publisher)
-			.filter(|d| !d.is_empty())
-			.or_else(|| {
-				reqwest::Url::parse(&url)
-					.ok()
-					.and_then(|u| u.host_str().map(normalize_publisher))
-			})
+		let publisher = reqwest::Url::parse(&url)
+			.ok()
+			.and_then(|url| url.host_str().map(normalize_publisher))
 			.unwrap_or_else(|| "unknown".to_owned());
-
-		let normalized_title = normalize_news_title_for_publisher(&title, Some(&publisher));
 
 		let publisher_country = raw
 			.sourcecountry
@@ -285,7 +277,6 @@ pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, 
 		out.push(ParsedGdeltArticle {
 			url,
 			title,
-			normalized_title: truncate_chars(&normalized_title, 600),
 			publisher: truncate_chars(&publisher, 200),
 			publisher_country,
 			language,

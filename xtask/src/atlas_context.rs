@@ -1,7 +1,6 @@
 //! CLI subcommands for world events and news coverage under `cargo xtask atlas`.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -21,18 +20,21 @@ use plumb_atlas::context_ingest::event_row_to_record;
 use plumb_atlas::context_ingest::ingest_events_window;
 use plumb_atlas::context_ingest::ingest_news_window;
 use plumb_atlas::context_ingest::news_row_to_record;
-use plumb_atlas::events::CoverageStatus;
+use plumb_atlas::context_ingest::read_news_summary;
+use plumb_atlas::context_ingest::resolve_event_source_slug;
+use plumb_atlas::context_ingest::stored_events;
+use plumb_atlas::context_ingest::stored_gdelt_links;
+use plumb_atlas::context_ingest::validate_news_query;
 use plumb_atlas::events::EVENT_QUERY_DEFAULT_LIMIT;
 use plumb_atlas::events::EVENT_QUERY_MAX_LIMIT;
+use plumb_atlas::events::EVENT_SOURCE_NOTE;
 use plumb_atlas::events::EventKind;
 use plumb_atlas::events::NEWS_EPISTEMIC_NOTE;
 use plumb_atlas::events::NEWS_QUERY_DEFAULT_LIMIT;
 use plumb_atlas::events::NEWS_QUERY_MAX_LIMIT;
-use plumb_atlas::events::normalize_query_key;
-use plumb_atlas::events::summarize_news_items;
-use plumb_atlas::ingest::load_sources_by_slugs;
+use plumb_atlas::events::WindowCoverage;
+use plumb_atlas::events::validate_context_window;
 use plumb_atlas::schema::AtlasEvent;
-use plumb_atlas::schema::AtlasNewsItem;
 use plumb_atlas::usgs::UsgsRadiusFilter;
 
 /// Dispatches event and news subcommands. Returns `Ok(true)` if handled.
@@ -60,6 +62,8 @@ async fn cmd_collect_events(
 ) -> Result<(), String> {
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let area = parse_optional_area(flags)?;
 	let min_magnitude = parse_optional_f64(flags, "min-mag")?;
 	let sources = flags.get("sources").map(|raw| {
@@ -106,9 +110,14 @@ async fn cmd_events(
 ) -> Result<(), String> {
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let area = parse_optional_area(flags)?;
 	let min_magnitude = parse_optional_f64(flags, "min-mag")?;
-	let source_filter = flags.get("source").cloned();
+	let source_filter = flags
+		.get("source")
+		.map(|source| resolve_event_source_slug(source))
+		.transpose()?;
 	let kinds = parse_optional_kinds(flags)?;
 	let limit = parse_optional_u32(flags, "limit")?
 		.unwrap_or(EVENT_QUERY_DEFAULT_LIMIT)
@@ -121,6 +130,8 @@ async fn cmd_events(
 		.filter(|k| !k.is_empty())
 		.map(|list| list.iter().map(|k| k.as_str().to_owned()).collect());
 
+	let coverage =
+		evaluate_events_coverage(db, from, to, area, source_filter, min_magnitude).await?;
 	let started = Instant::now();
 	let mut rows_with_dist = query_events_rows(
 		db,
@@ -128,7 +139,7 @@ async fn cmd_events(
 		to,
 		area,
 		kind_strings.as_deref(),
-		source_filter.as_deref(),
+		source_filter,
 		min_magnitude,
 	)
 	.await?;
@@ -153,17 +164,6 @@ async fn cmd_events(
 		*by_source.entry(row.source_slug.clone()).or_default() += 1;
 	}
 
-	let coverage = evaluate_events_coverage(
-		db,
-		from,
-		to,
-		area.map(|a| (a.lat, a.lon)),
-		source_filter.as_deref(),
-		min_magnitude,
-		total_matched,
-	)
-	.await?;
-
 	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
 	println!(
 		"events ({} .. {}): total={total_matched}, coverage={:?}, query_ms={query_ms:.2}, db_bytes={db_bytes}",
@@ -171,7 +171,7 @@ async fn cmd_events(
 		to.to_rfc3339(),
 		coverage.status,
 	);
-	println!("  coverage_note: {}", coverage.note);
+	print_coverage(&coverage);
 	print_counts("by_kind", &by_kind);
 	print_counts("by_source", &by_source);
 
@@ -208,7 +208,7 @@ async fn query_events_rows(
 	if let Some(filter) = area {
 		let here = Geography(Point::new(filter.lon, filter.lat));
 		let radius_m = filter.radius_km * 1_000.0;
-		let rows = AtlasEvent::query()
+		let rows = stored_events()
 			.filter(|row| {
 				let mut expr = row.location.within_distance(&here, Meters(radius_m))
 					& row.occurred_at.gte(from)
@@ -235,7 +235,7 @@ async fn query_events_rows(
 			.map(|(row, dist)| (row, Some(dist.0 / 1_000.0)))
 			.collect())
 	} else {
-		let rows = AtlasEvent::query()
+		let rows = stored_events()
 			.filter(|row| {
 				let mut expr = row.occurred_at.gte(from) & row.occurred_at.lte(to);
 				if let Some(ref ks) = ks_owned {
@@ -280,15 +280,27 @@ fn print_event_row(row: AtlasEvent, dist_km: Option<f64>) -> Result<(), String> 
 		.as_deref()
 		.map_or_else(String::new, |p| format!(" | {p}"));
 	println!(
-		"    [{}] {} ({}){} {} {} — {}",
-		ev.occurred_at.format("%Y-%m-%d %H:%M:%SZ"),
+		"    [{} {:?}, {:?}] {} ({}, point {:?}){} {} {} — {}",
+		ev.indexed_at.to_rfc3339(),
+		ev.time_basis,
+		ev.time_precision,
 		ev.kind,
 		ev.source_slug,
+		ev.point_basis,
 		dist_str,
 		mag_str,
 		place_str,
 		ev.title,
 	);
+	if let Some(attribution) = ev.attribution {
+		println!(
+			"      {} · {} · {} · {}",
+			attribution.credit,
+			attribution.source_page,
+			attribution.licence_url,
+			attribution.changes,
+		);
+	}
 	Ok(())
 }
 
@@ -299,17 +311,24 @@ async fn cmd_event_timeline(
 ) -> Result<(), String> {
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let area = parse_optional_area(flags)?;
 	let min_magnitude = parse_optional_f64(flags, "min-mag")?;
-	let source_filter = flags.get("source").cloned();
+	let source_filter = flags
+		.get("source")
+		.map(|source| resolve_event_source_slug(source))
+		.transpose()?;
 	let kinds = parse_optional_kinds(flags)?;
 	let kind_strings: Option<Vec<String>> = kinds
 		.as_ref()
 		.filter(|k| !k.is_empty())
 		.map(|list| list.iter().map(|k| k.as_str().to_owned()).collect());
 
+	let coverage =
+		evaluate_events_coverage(db, from, to, area, source_filter, min_magnitude).await?;
 	let started = Instant::now();
-	let rows = AtlasEvent::query()
+	let rows = stored_events()
 		.filter(|row| {
 			let mut expr = row.occurred_at.gte(from) & row.occurred_at.lte(to);
 			if let Some(filter) = area {
@@ -322,8 +341,8 @@ async fn cmd_event_timeline(
 			if let Some(ref ks) = kind_strings {
 				expr = expr & row.kind.in_list(ks.clone());
 			}
-			if let Some(ref src) = source_filter {
-				expr = expr & row.source_slug.eq(src.clone());
+			if let Some(src) = source_filter {
+				expr = expr & row.source_slug.eq(src.to_owned());
 			}
 			if let Some(mag) = min_magnitude {
 				expr = expr & row.magnitude.gte(mag);
@@ -339,6 +358,7 @@ async fn cmd_event_timeline(
 	let mut by_day: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
 	let mut by_kind: BTreeMap<String, u64> = BTreeMap::new();
 	let mut by_source: BTreeMap<String, u64> = BTreeMap::new();
+	let mut by_kind_and_source: BTreeMap<String, u64> = BTreeMap::new();
 	for row in &rows {
 		let day = row.occurred_at.format("%Y-%m-%d").to_string();
 		*by_day
@@ -348,18 +368,10 @@ async fn cmd_event_timeline(
 			.or_default() += 1;
 		*by_kind.entry(row.kind.clone()).or_default() += 1;
 		*by_source.entry(row.source_slug.clone()).or_default() += 1;
+		*by_kind_and_source
+			.entry(format!("{} / {}", row.kind, row.source_slug))
+			.or_default() += 1;
 	}
-
-	let coverage = evaluate_events_coverage(
-		db,
-		from,
-		to,
-		area.map(|a| (a.lat, a.lon)),
-		source_filter.as_deref(),
-		min_magnitude,
-		rows.len(),
-	)
-	.await?;
 
 	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
 	println!(
@@ -369,7 +381,9 @@ async fn cmd_event_timeline(
 		rows.len(),
 		coverage.status,
 	);
-	println!("  coverage_note: {}", coverage.note);
+	print_coverage(&coverage);
+	println!("  {EVENT_SOURCE_NOTE}");
+	print_counts("by_kind_and_source", &by_kind_and_source);
 	println!("  by_day:");
 	for (day, counts) in by_day {
 		let total: u64 = counts.values().sum();
@@ -395,6 +409,8 @@ async fn cmd_collect_news(
 	let query = require_flag(flags, "query")?;
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let force = parse_bool_flag(flags, "force");
 
 	let runtime = ContextRuntime::new_default()?;
@@ -417,72 +433,46 @@ async fn cmd_collect_news(
 }
 
 async fn cmd_news(db: &Db, db_path: &Path, flags: &BTreeMap<String, String>) -> Result<(), String> {
-	let query = require_flag(flags, "query")?;
+	let query_key = validate_news_query(require_flag(flags, "query")?)?;
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let limit = parse_optional_u32(flags, "limit")?
 		.unwrap_or(NEWS_QUERY_DEFAULT_LIMIT)
 		.clamp(1, NEWS_QUERY_MAX_LIMIT);
 	let offset = parse_optional_u32(flags, "offset")?.unwrap_or(0);
-	let no_fetch = parse_bool_flag(flags, "no-fetch");
-
-	let query_key = normalize_query_key(query);
-	let mut fetched = false;
-	let mut network_requests = 0_u64;
-
-	if !no_fetch {
-		let cov = evaluate_news_coverage(db, &query_key, from, to, 0).await?;
-		if cov.status != CoverageStatus::Collected {
-			let runtime = ContextRuntime::new_default()?;
-			let _ = ingest_news_window(db, &runtime, query, from, to, true).await?;
-			network_requests = runtime.http.network_request_count();
-			fetched = true;
-		}
-	}
 
 	let started = Instant::now();
-	let mut rows = AtlasNewsItem::query()
-		.filter(|row| {
-			row.query_key.eq(query_key.clone())
-				& ((row.published_at.is_not_null()
-					& row.published_at.gte(from)
-					& row.published_at.lte(to))
-					| (row.published_at.is_null()
-						& row.first_seen_at.gte(from)
-						& row.first_seen_at.lte(to)))
-		})
+	let coverage = evaluate_news_coverage(db, &query_key, from, to).await?;
+	let mut rows = stored_gdelt_links(&query_key, from, to)
 		.order_by(|row| row.first_seen_at.desc())
-		.order_by(|row| row.url.asc())
+		.order_by(|row| row.item_key.asc())
 		.limit(u64::from(limit) + 1)
 		.offset(u64::from(offset))
 		.all(db)
 		.await
-		.map_err(|e| format!("news query failed: {e}"))?;
+		.map_err(|error| format!("news query failed: {error}"))?;
 	let query_ms = started.elapsed().as_secs_f64() * 1000.0;
 
 	let has_more = rows.len() > limit as usize;
 	rows.truncate(limit as usize);
-
-	let coverage = evaluate_news_coverage(db, &query_key, from, to, rows.len()).await?;
-	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
-
+	let db_bytes = fs::metadata(db_path).map_or(0, |metadata| metadata.len());
 	println!(
-		"news query=`{query_key}` ({} .. {}): showing={}, has_more={has_more}, fetched_from_upstream={fetched}, network_requests={network_requests}, coverage={:?}, query_ms={query_ms:.2}, db_bytes={db_bytes}",
+		"news query=`{query_key}` ({} .. {}): indexed_links_shown={}, has_more={has_more}, coverage={:?}, query_ms={query_ms:.2}, db_bytes={db_bytes}",
 		from.to_rfc3339(),
 		to.to_rfc3339(),
 		rows.len(),
 		coverage.status,
 	);
-	println!("  note: {NEWS_EPISTEMIC_NOTE}");
-	println!("  coverage_note: {}", coverage.note);
+	println!("  {NEWS_EPISTEMIC_NOTE}");
+	print_coverage(&coverage);
 
 	for row in rows {
 		let item = news_row_to_record(row);
 		println!(
-			"  [{}] {} ({}, {}) — {}\n    {}",
-			item.published_at
-				.unwrap_or(item.first_seen_at)
-				.format("%Y-%m-%d %H:%M:%SZ"),
+			"  [first seen {}] {} ({}, {}) — {}\n    {}",
+			item.first_seen_at.to_rfc3339(),
 			item.publisher,
 			item.publisher_country.as_deref().unwrap_or("-"),
 			item.language.as_deref().unwrap_or("-"),
@@ -490,7 +480,6 @@ async fn cmd_news(db: &Db, db_path: &Path, flags: &BTreeMap<String, String>) -> 
 			item.url,
 		);
 	}
-
 	Ok(())
 }
 
@@ -499,140 +488,72 @@ async fn cmd_news_summary(
 	db_path: &Path,
 	flags: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-	let query = require_flag(flags, "query")?;
+	let query_key = validate_news_query(require_flag(flags, "query")?)?;
 	let from = parse_timestamp_start(require_flag(flags, "from")?)?;
 	let to = parse_timestamp_end(require_flag(flags, "to")?)?;
+	validate_context_window(from, to)?;
+
 	let top = parse_optional_u32(flags, "top")?.unwrap_or(10) as usize;
-	let no_fetch = parse_bool_flag(flags, "no-fetch");
-
-	let query_key = normalize_query_key(query);
-	let (fetched, network_requests) =
-		ensure_news_collected(db, query, &query_key, from, to, no_fetch).await?;
-
 	let started = Instant::now();
-	let rows = AtlasNewsItem::query()
-		.filter(|row| {
-			row.query_key.eq(query_key.clone())
-				& ((row.published_at.is_not_null()
-					& row.published_at.gte(from)
-					& row.published_at.lte(to))
-					| (row.published_at.is_null()
-						& row.first_seen_at.gte(from)
-						& row.first_seen_at.lte(to)))
-		})
-		.order_by(|row| row.first_seen_at.asc())
-		.all(db)
-		.await
-		.map_err(|e| format!("news summary query failed: {e}"))?;
-
-	let mut slugs = BTreeSet::new();
-	let items: Vec<_> = rows
-		.into_iter()
-		.map(|r| {
-			slugs.insert(r.source_slug.clone());
-			news_row_to_record(r)
-		})
-		.collect();
-
-	let slug_list: Vec<String> = slugs.into_iter().collect();
-	let sources = load_sources_by_slugs(db, &slug_list)
-		.await?
-		.into_values()
-		.collect();
-	let coverage = evaluate_news_coverage(db, &query_key, from, to, items.len()).await?;
-	let summary = summarize_news_items(&query_key, from, to, &items, sources, coverage);
+	let summary = read_news_summary(db, &query_key, from, to).await?;
 	let query_ms = started.elapsed().as_secs_f64() * 1000.0;
-	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
+	let db_bytes = fs::metadata(db_path).map_or(0, |metadata| metadata.len());
 
-	print_news_summary(
-		&summary,
-		from,
-		to,
-		top,
-		fetched,
-		network_requests,
-		query_ms,
-		db_bytes,
-	);
-	Ok(())
-}
-
-async fn ensure_news_collected(
-	db: &Db,
-	query: &str,
-	query_key: &str,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	no_fetch: bool,
-) -> Result<(bool, u64), String> {
-	if no_fetch {
-		return Ok((false, 0));
-	}
-	let cov = evaluate_news_coverage(db, query_key, from, to, 0).await?;
-	if cov.status == CoverageStatus::Collected {
-		return Ok((false, 0));
-	}
-	let runtime = ContextRuntime::new_default()?;
-	let _ = ingest_news_window(db, &runtime, query, from, to, true).await?;
-	Ok((true, runtime.http.network_request_count()))
-}
-
-#[expect(
-	clippy::too_many_arguments,
-	reason = "CLI display helper prints summary metrics alongside timing and DB size"
-)]
-fn print_news_summary(
-	summary: &plumb_atlas::events::NewsSummary,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	top: usize,
-	fetched: bool,
-	network_requests: u64,
-	query_ms: f64,
-	db_bytes: u64,
-) {
 	println!(
-		"news-summary query=`{}` ({} .. {}): raw_items={}, distinct_publishers={}, near_copy_groups={} (heuristic={}), fetched_from_upstream={fetched}, network_requests={network_requests}, coverage={:?}, query_ms={query_ms:.2}, db_bytes={db_bytes}",
+		"news-summary query=`{}` ({} .. {}): indexed_links={}, distinct_indexed_domains={}, unknown_domain_items={}, headline_clusters={}, summarized_links={}, coverage={:?}, query_ms={query_ms:.2}, db_bytes={db_bytes}",
 		summary.query,
 		from.to_rfc3339(),
 		to.to_rfc3339(),
 		summary.raw_item_count,
-		summary.distinct_publisher_count,
+		summary.distinct_domain_count,
+		summary.unknown_domain_items,
 		summary.distinct_group_count,
-		summary.grouping_is_heuristic,
+		summary.summarized_item_count,
 		summary.coverage.status,
 	);
-	println!("  epistemic_note: {}", summary.epistemic_note);
-	println!("  grouping_caveat: {}", summary.grouping_caveat);
-	println!("  coverage_note: {}", summary.coverage.note);
-
-	println!("  items_per_day:");
-	for day in &summary.days {
+	println!("  {}", summary.epistemic_note);
+	println!("  {}", summary.grouping_caveat);
+	if summary.summarized_item_count < summary.raw_item_count {
 		println!(
-			"    {}: {} item(s), {} distinct publisher(s)",
-			day.date, day.item_count, day.distinct_publishers
+			"  Domain, daily and headline breakdowns use the first {} indexed links.",
+			summary.summarized_item_count
 		);
 	}
-
-	println!("  top_{top}_most_reprinted_titles:");
-	let reprinted: Vec<_> = summary
+	print_coverage(&summary.coverage);
+	println!("  Indexed links by first-seen UTC date");
+	for day in &summary.days {
+		println!(
+			"    {}: {} links, {} distinct indexed domains",
+			day.date, day.item_count, day.distinct_domains
+		);
+	}
+	println!("  Largest headline clusters");
+	for group in summary
 		.groups
 		.iter()
-		.filter(|g| g.item_count > 1)
+		.filter(|group| group.item_count > 1)
 		.take(top)
-		.collect();
-	if reprinted.is_empty() {
-		println!("    (none with >1 item)");
-	} else {
-		for (idx, group) in reprinted.into_iter().enumerate() {
-			println!(
-				"    {}. [{} items, {} publishers, {}] {}",
-				idx + 1,
-				group.item_count,
-				group.distinct_publishers,
-				group.match_reason,
-				group.canonical_title,
-			);
+	{
+		println!(
+			"    [{} links, {} domains, {}] {}",
+			group.item_count, group.distinct_domains, group.match_reason, group.canonical_title
+		);
+	}
+	Ok(())
+}
+
+fn print_coverage(coverage: &WindowCoverage) {
+	println!("  {}", coverage.note);
+	for (source, status) in &coverage.by_source {
+		println!("    {source}: {status:?}");
+	}
+	for entry in coverage
+		.entries
+		.iter()
+		.filter(|entry| entry.status != "complete")
+	{
+		if let Some(notes) = &entry.notes {
+			println!("    {}: {notes}", entry.source_slug);
 		}
 	}
 }
@@ -709,7 +630,10 @@ fn parse_optional_kinds(
 
 fn parse_timestamp_start(raw: &str) -> Result<DateTime<Utc>, String> {
 	if raw.eq_ignore_ascii_case("now") || raw.eq_ignore_ascii_case("today") {
-		return Ok(Utc::now());
+		return Ok(
+			DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
+				.expect("current UTC time has a millisecond representation"),
+		);
 	}
 	if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
 		return Ok(dt.with_timezone(&Utc));
@@ -726,13 +650,16 @@ fn parse_timestamp_start(raw: &str) -> Result<DateTime<Utc>, String> {
 
 fn parse_timestamp_end(raw: &str) -> Result<DateTime<Utc>, String> {
 	if raw.eq_ignore_ascii_case("now") || raw.eq_ignore_ascii_case("today") {
-		return Ok(Utc::now());
+		return Ok(
+			DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
+				.expect("current UTC time has a millisecond representation"),
+		);
 	}
 	if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
 		return Ok(dt.with_timezone(&Utc));
 	}
 	if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
-		&& let Some(ndt) = date.and_hms_opt(23, 59, 59)
+		&& let Some(ndt) = date.and_hms_milli_opt(23, 59, 59, 999)
 	{
 		return Ok(ndt.and_utc());
 	}

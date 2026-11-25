@@ -23,42 +23,19 @@ pub const EVENT_QUERY_DEFAULT_LIMIT: u32 = 100;
 /// Hard upper bound on events returned in a single page.
 pub const EVENT_QUERY_MAX_LIMIT: u32 = 1_000;
 
-/// Maximum pagination offset accepted by event queries.
-pub const EVENT_QUERY_MAX_OFFSET: u32 = 10_000;
-
 /// Default maximum news items returned per page.
 pub const NEWS_QUERY_DEFAULT_LIMIT: u32 = 100;
 
 /// Hard upper bound on news items returned in a single page.
 pub const NEWS_QUERY_MAX_LIMIT: u32 = 1_000;
 
-/// Maximum pagination offset accepted by news queries.
-pub const NEWS_QUERY_MAX_OFFSET: u32 = 10_000;
-
 /// Maximum allowed length (in Unicode scalar values) of a news search query.
 pub const NEWS_QUERY_MAX_CHARS: usize = 120;
 
-/// Maximum inclusive time span (in days) that an anonymous pull-through
-/// `news_for_query` request may fetch from upstream in one call.
-pub const NEWS_PULL_THROUGH_MAX_WINDOW_DAYS: i64 = 14;
+/// Maximum number of rows used for summary breakdowns and headline grouping.
+pub const NEWS_SUMMARY_MAX_ROWS: u64 = 2_000;
 
-/// Maximum upstream HTTP pages (UTC day slices plus any saturation splits)
-/// fetched in one pull-through `news_for_query` call.
-pub const NEWS_PULL_THROUGH_MAX_UPSTREAM_PAGES: usize = 20;
-
-/// Maximum news items persisted in one pull-through batch.
-pub const NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL: usize = 5_000;
-
-/// Minimum cooldown (in seconds) before an uncollected window for the same
-/// normalized query key may trigger another upstream pull-through fetch.
-pub const NEWS_REFETCH_COOLDOWN_SECS: i64 = 300;
-
-/// Maximum concurrent upstream pull-through news fetches allowed per service instance.
-pub const NEWS_PULL_THROUGH_MAX_CONCURRENT: usize = 2;
-
-/// Maximum total rows allowed in `atlas_news_items` before new pull-through
-/// fetches are rejected to bound database growth.
-pub const NEWS_CACHE_MAX_ITEMS: u64 = 50_000;
+const MAX_GROUP_ANCHORS: usize = 64;
 
 /// Maximum upstream HTTP response size (bytes) accepted for one news API page (4 MiB).
 pub const NEWS_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -67,11 +44,31 @@ pub const NEWS_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_NEWS_EXCERPT_CHARS: usize = 400;
 
 /// Standard epistemic notice attached to news queries and summaries.
-pub const NEWS_EPISTEMIC_NOTE: &str = "Publication evidence only: a news item is evidence that a publisher printed a claim, not that the reported event occurred.";
+pub const NEWS_EPISTEMIC_NOTE: &str = "Counts are unique links returned by the GDELT index for this query. Publication totals and times are unknown. First seen records when the index found a link. These records establish neither event occurrence nor independent reporting. Coverage gaps can omit matching links.";
 
 /// Standard explanation of the heuristic near-copy grouping and its blind spots.
-pub const NEWS_GROUPING_CAVEAT: &str = "Heuristic near-copy grouping (exact normalised title match, or >=78% significant-token overlap within 48 hours with matching numbers and non-conflicting outcome terms). It catches direct wire reprints and minor headline tweaks, but can miss translated reprints, heavily rewritten stories drawn from the same wire source, or distinct developments that reuse a generic headline.";
+pub const NEWS_GROUPING_CAVEAT: &str = "Headline clusters are heuristic. Each item is compared with up to 64 recent cluster anchors within 48 hours using title, significant words, numbers and outcome terms. It can miss translated reprints and rewritten wire stories, and can merge distinct developments with similar headlines.";
 
+/// Calendar and point meanings for combined event queries.
+pub const EVENT_SOURCE_NOTE: &str = "USGS records earthquake origin times and epicentres. EONET records each dated observation and its representative hazard point. Wikipedia records UTC listing days and, when unambiguous, linked-article coordinates as place hints.";
+
+/// Checks the inclusive time bounds used by atlas storage and queries.
+///
+/// # Errors
+///
+/// Returns an error for reversed bounds or precision finer than SQLite stores.
+pub fn validate_context_window(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<(), &'static str> {
+	if to < from {
+		return Err("window end must be at or after its start");
+	}
+	if [from, to]
+		.iter()
+		.any(|timestamp| !timestamp.timestamp_subsec_nanos().is_multiple_of(1_000_000))
+	{
+		return Err("atlas windows accept timestamps at millisecond precision");
+	}
+	Ok(())
+}
 /// Classification of a dated world event stored in `atlas_events`.
 #[derive(
 	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -234,6 +231,45 @@ pub struct WindowCoverage {
 	pub note: String,
 	/// Matching coverage ledger records considered when computing `status`.
 	pub entries: Vec<CoverageEntry>,
+	/// Scope and date coverage for each catalogue considered.
+	pub by_source: BTreeMap<String, CoverageStatus>,
+}
+
+/// Meaning of the timestamp at which an event record is indexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventTimeBasis {
+	/// Reported earthquake origin time.
+	OriginTime,
+	/// Timestamp of a source observation.
+	Observation,
+	/// UTC date of the Wikipedia listing.
+	PortalListing,
+}
+
+/// Meaning of the coordinate used to index an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventPointBasis {
+	/// Reported earthquake epicentre.
+	Epicentre,
+	/// Representative point for a hazard observation.
+	HazardPoint,
+	/// Coordinate of a linked article, useful as a location hint.
+	LinkedArticle,
+}
+
+/// Licence and attribution for adapted Wikipedia listing text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EventAttribution {
+	/// Daily page with the contributing authors in its history.
+	pub source_page: String,
+	/// Human-readable attribution.
+	pub credit: String,
+	/// Licence under which the adapted listing is released.
+	pub licence_url: String,
+	/// Changes made when preparing the text.
+	pub changes: String,
 }
 
 /// One dated, optionally located event stored in `atlas_events`.
@@ -249,13 +285,17 @@ pub struct EventRecord {
 	pub title: String,
 	/// Short plain-text summary.
 	pub summary: String,
-	/// When the event occurred (UTC).
-	pub occurred_at: DateTime<Utc>,
-	/// Precision of `occurred_at`.
+	/// Origin, observation or listing timestamp (UTC), as specified by `time_basis`.
+	pub indexed_at: DateTime<Utc>,
+	/// What the indexed timestamp represents.
+	pub time_basis: EventTimeBasis,
+	/// Precision of `indexed_at`.
 	pub time_precision: TimePrecision,
-	/// WGS 84 latitude in degrees, when the event has a known point location.
+	/// What the indexed point represents, when a point is available.
+	pub point_basis: Option<EventPointBasis>,
+	/// WGS 84 latitude, interpreted according to `point_basis`.
 	pub lat: Option<f64>,
-	/// WGS 84 longitude in degrees, when the event has a known point location.
+	/// WGS 84 longitude, interpreted according to `point_basis`.
 	pub lon: Option<f64>,
 	/// Human-readable place label (for example `48 km SE of Madang, Papua New Guinea`).
 	pub place_label: Option<String>,
@@ -263,6 +303,8 @@ pub struct EventRecord {
 	pub country: Option<String>,
 	/// Link to the source record or reference article.
 	pub url: Option<String>,
+	/// Attribution for text adapted from Wikipedia.
+	pub attribution: Option<EventAttribution>,
 	/// Numeric magnitude when applicable (for example earthquake magnitude or wind speed).
 	pub magnitude: Option<f64>,
 	/// Unit for `magnitude` (for example `mag` or `kts`).
@@ -280,6 +322,26 @@ pub struct NearbyEvent {
 	pub distance_km: f64,
 }
 
+/// Position after the last event in a distance-ordered page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EventCursor {
+	/// Exact geodesic distance used for ordering.
+	pub distance_m: f64,
+	/// Indexed time used to break distance ties.
+	pub indexed_at: DateTime<Utc>,
+	/// Stable tie-breaker for events at the same distance and time.
+	pub event_key: String,
+}
+
+/// Position after the last indexed link in a news page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NewsCursor {
+	/// First-seen time in the index.
+	pub first_seen_at: DateTime<Utc>,
+	/// Stable tie-breaker for links indexed together.
+	pub item_key: String,
+}
+
 /// Bounded, paginated response for nearby event queries.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EventsPage {
@@ -287,16 +349,16 @@ pub struct EventsPage {
 	pub items: Vec<NearbyEvent>,
 	/// Page size applied.
 	pub limit: u32,
-	/// Offset applied.
-	pub offset: u32,
 	/// Whether more matching events exist after this page.
 	pub has_more: bool,
-	/// Offset for the next page when `has_more` is true.
-	pub next_offset: Option<u32>,
+	/// Continue a page at this sort position.
+	pub next: Option<EventCursor>,
 	/// Distinct sources represented on this page, with licence attribution.
 	pub sources: Vec<SourceRecord>,
 	/// Honest coverage status for the queried window and location.
 	pub coverage: WindowCoverage,
+	/// What the source timestamps and points represent.
+	pub source_note: String,
 }
 
 /// Event counts for one UTC calendar day, broken down by kind.
@@ -329,6 +391,8 @@ pub struct EventTimeline {
 	pub sources: Vec<SourceRecord>,
 	/// Honest coverage status for the queried window.
 	pub coverage: WindowCoverage,
+	/// What the source timestamps and points represent.
+	pub source_note: String,
 }
 
 /// One stored news article reference (link, metadata, and at most a short excerpt;
@@ -382,14 +446,10 @@ pub struct NewsPage {
 	pub items: Vec<NewsItemRecord>,
 	/// Page size applied.
 	pub limit: u32,
-	/// Offset applied.
-	pub offset: u32,
 	/// Whether more items exist past this page.
 	pub has_more: bool,
-	/// Offset for the next page when `has_more` is true.
-	pub next_offset: Option<u32>,
-	/// Whether this call fetched fresh results from upstream (false on cache hit).
-	pub fetched_from_upstream: bool,
+	/// Continue a page at this sort position.
+	pub next: Option<NewsCursor>,
 	/// Distinct sources represented in this page, for licence attribution.
 	pub sources: Vec<SourceRecord>,
 	/// Honest coverage status for this query and window.
@@ -405,8 +465,8 @@ pub struct NewsDayCount {
 	pub date: String,
 	/// Raw article count on this day.
 	pub item_count: u64,
-	/// Distinct publishers on this day.
-	pub distinct_publishers: u64,
+	/// Distinct indexed domains on this day.
+	pub distinct_domains: u64,
 }
 
 /// A heuristic cluster of near-identical news items (such as wire reprints).
@@ -418,10 +478,10 @@ pub struct NewsGroup {
 	pub normalized_title: String,
 	/// Total raw articles grouped together.
 	pub item_count: u64,
-	/// Distinct publishers carrying this near-copy cluster.
-	pub distinct_publishers: u64,
-	/// Sorted distinct publisher names in this group.
-	pub publishers: Vec<String>,
+	/// Distinct indexed domains in this headline cluster.
+	pub distinct_domains: u64,
+	/// Sorted indexed domain names in this group.
+	pub domains: Vec<String>,
 	/// Earliest timestamp in the group.
 	pub first_seen_at: DateTime<Utc>,
 	/// Latest timestamp in the group.
@@ -446,8 +506,12 @@ pub struct NewsSummary {
 	pub to: DateTime<Utc>,
 	/// Total stored articles matching the query and window.
 	pub raw_item_count: u64,
-	/// Number of distinct publishers across those articles.
-	pub distinct_publisher_count: u64,
+	/// Number of distinct indexed domains in the summarized subset.
+	pub distinct_domain_count: u64,
+	/// Number of items without a usable domain in the summarized subset.
+	pub unknown_domain_items: u64,
+	/// Number of stored links used for the domain, day and cluster breakdowns.
+	pub summarized_item_count: u64,
 	/// Heuristic count of distinct near-copy story groups.
 	pub distinct_group_count: u64,
 	/// Always `true`, marking `distinct_group_count` and `groups` as heuristic.
@@ -823,6 +887,12 @@ fn outcome_polarity(tokens: &BTreeSet<&str>) -> (bool, bool) {
 ///   (at least 4 significant tokens each), with identical numeric tokens and
 ///   non-conflicting outcome polarity.
 pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'static str> {
+	if (a.first_seen_at - b.first_seen_at).abs() > Duration::hours(48)
+		|| a.title.ends_with('…')
+		|| b.title.ends_with('…')
+	{
+		return None;
+	}
 	let norm_a = if a.normalized_title.is_empty() {
 		normalize_news_title_for_publisher(&a.title, Some(&a.publisher))
 	} else {
@@ -834,19 +904,7 @@ pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'stati
 		b.normalized_title.clone()
 	};
 
-	if norm_a.is_empty() || norm_b.is_empty() {
-		return None;
-	}
-
-	if norm_a == norm_b {
-		return Some("exact_normalized_title");
-	}
-
-	let time_a = a.published_at.unwrap_or(a.first_seen_at);
-	let time_b = b.published_at.unwrap_or(b.first_seen_at);
-	let delta = (time_a - time_b).abs();
-
-	if delta > Duration::hours(48) {
+	if !norm_a.chars().any(char::is_alphabetic) || !norm_b.chars().any(char::is_alphabetic) {
 		return None;
 	}
 
@@ -856,12 +914,15 @@ pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'stati
 	if toks_a.len() < 4 || toks_b.len() < 4 {
 		return None;
 	}
+	if norm_a == norm_b {
+		return Some("exact_normalized_title");
+	}
 
 	// Never merge headlines with different numbers (e.g. "Flight 14" vs "Flight 15").
 	let nums_a = numeric_tokens(&norm_a);
 	let nums_b = numeric_tokens(&norm_b);
 
-	if !nums_a.is_empty() && !nums_b.is_empty() && nums_a != nums_b {
+	if nums_a != nums_b {
 		return None;
 	}
 
@@ -869,7 +930,7 @@ pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'stati
 	let (pos_a, neg_a) = outcome_polarity(&toks_a);
 	let (pos_b, neg_b) = outcome_polarity(&toks_b);
 
-	if (pos_a && neg_b && !neg_a) || (neg_a && pos_b && !pos_a) {
+	if neg_a != neg_b || ((neg_a || neg_b) && pos_a != pos_b) {
 		return None;
 	}
 
@@ -900,52 +961,30 @@ struct MutableGroup<'a> {
 pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 	let mut ordered: Vec<&NewsItemRecord> = items.iter().collect();
 	ordered.sort_by(|a, b| {
-		let ta = a.published_at.unwrap_or(a.first_seen_at);
-		let tb = b.published_at.unwrap_or(b.first_seen_at);
-		ta.cmp(&tb).then_with(|| a.url.cmp(&b.url))
+		a.first_seen_at
+			.cmp(&b.first_seen_at)
+			.then_with(|| a.url.cmp(&b.url))
+			.then_with(|| a.title.cmp(&b.title))
+			.then_with(|| a.normalized_title.cmp(&b.normalized_title))
+			.then_with(|| a.publisher.cmp(&b.publisher))
 	});
 
 	let mut groups: Vec<MutableGroup<'_>> = Vec::new();
-	let mut exact_index: BTreeMap<String, usize> = BTreeMap::new();
 
 	for item in ordered {
-		let norm = if item.normalized_title.is_empty() {
-			normalize_news_title_for_publisher(&item.title, Some(&item.publisher))
+		let matched = groups
+			.iter_mut()
+			.rev()
+			.take(MAX_GROUP_ANCHORS)
+			.take_while(|group| {
+				item.first_seen_at - group.anchor.first_seen_at <= Duration::hours(48)
+			})
+			.find_map(|group| are_near_copies(group.anchor, item).map(|reason| (group, reason)));
+
+		if let Some((group, reason)) = matched {
+			group.items.push(item);
+			group.had_fuzzy_match |= reason == "near_title_and_time";
 		} else {
-			item.normalized_title.clone()
-		};
-
-		if !norm.is_empty()
-			&& let Some(&group_idx) = exact_index.get(&norm)
-		{
-			groups[group_idx].items.push(item);
-			continue;
-		}
-
-		let mut matched_idx = None;
-		let mut matched_reason = "";
-
-		for (idx, group) in groups.iter().enumerate() {
-			if let Some(reason) = are_near_copies(group.anchor, item) {
-				matched_idx = Some(idx);
-				matched_reason = reason;
-				break;
-			}
-		}
-
-		if let Some(idx) = matched_idx {
-			groups[idx].items.push(item);
-			if matched_reason == "near_title_and_time" {
-				groups[idx].had_fuzzy_match = true;
-			}
-			if !norm.is_empty() {
-				exact_index.entry(norm).or_insert(idx);
-			}
-		} else {
-			let idx = groups.len();
-			if !norm.is_empty() {
-				exact_index.insert(norm, idx);
-			}
 			groups.push(MutableGroup {
 				anchor: item,
 				items: vec![item],
@@ -959,7 +998,7 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 	result.sort_by(|a, b| {
 		b.item_count
 			.cmp(&a.item_count)
-			.then_with(|| b.distinct_publishers.cmp(&a.distinct_publishers))
+			.then_with(|| b.distinct_domains.cmp(&a.distinct_domains))
 			.then_with(|| a.canonical_title.cmp(&b.canonical_title))
 	});
 
@@ -967,14 +1006,16 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 }
 
 fn finalize_news_group(g: &MutableGroup<'_>) -> NewsGroup {
-	let mut publishers = BTreeSet::new();
+	let mut domains = BTreeSet::new();
 	let mut sample_urls = Vec::new();
-	let mut first_seen = g.anchor.published_at.unwrap_or(g.anchor.first_seen_at);
+	let mut first_seen = g.anchor.first_seen_at;
 	let mut last_seen = first_seen;
 
 	for item in &g.items {
-		publishers.insert(item.publisher.clone());
-		let ts = item.published_at.unwrap_or(item.first_seen_at);
+		if item.publisher != "unknown" {
+			domains.insert(item.publisher.clone());
+		}
+		let ts = item.first_seen_at;
 		if ts < first_seen {
 			first_seen = ts;
 		}
@@ -1004,8 +1045,8 @@ fn finalize_news_group(g: &MutableGroup<'_>) -> NewsGroup {
 		canonical_title: g.anchor.title.clone(),
 		normalized_title,
 		item_count: g.items.len() as u64,
-		distinct_publishers: publishers.len() as u64,
-		publishers: publishers.into_iter().collect(),
+		distinct_domains: domains.len() as u64,
+		domains: domains.into_iter().collect(),
 		first_seen_at: first_seen,
 		last_seen_at: last_seen,
 		sample_urls,
@@ -1019,22 +1060,24 @@ pub fn summarize_news_items(
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
 	items: &[NewsItemRecord],
+	raw_item_count: u64,
 	sources: Vec<SourceRecord>,
 	coverage: WindowCoverage,
 ) -> NewsSummary {
-	let mut all_publishers = BTreeSet::new();
+	let mut all_domains = BTreeSet::new();
+	let mut unknown_domain_items = 0;
 	let mut per_day: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
 
 	for item in items {
-		all_publishers.insert(item.publisher.clone());
-		let day = item
-			.published_at
-			.unwrap_or(item.first_seen_at)
-			.format("%Y-%m-%d")
-			.to_string();
+		let day = item.first_seen_at.format("%Y-%m-%d").to_string();
 		let entry = per_day.entry(day).or_default();
 		entry.0 += 1;
-		entry.1.insert(item.publisher.clone());
+		if item.publisher == "unknown" {
+			unknown_domain_items += 1;
+		} else {
+			all_domains.insert(item.publisher.clone());
+			entry.1.insert(item.publisher.clone());
+		}
 	}
 
 	let days = per_day
@@ -1043,7 +1086,7 @@ pub fn summarize_news_items(
 			NewsDayCount {
 				date,
 				item_count,
-				distinct_publishers: pubs.len() as u64,
+				distinct_domains: pubs.len() as u64,
 			}
 		})
 		.collect();
@@ -1056,8 +1099,10 @@ pub fn summarize_news_items(
 		query: normalize_query_key(query),
 		from,
 		to,
-		raw_item_count: items.len() as u64,
-		distinct_publisher_count: all_publishers.len() as u64,
+		raw_item_count: raw_item_count.max(items.len() as u64),
+		distinct_domain_count: all_domains.len() as u64,
+		unknown_domain_items,
+		summarized_item_count: items.len() as u64,
 		distinct_group_count,
 		grouping_is_heuristic: true,
 		grouping_caveat: NEWS_GROUPING_CAVEAT.to_owned(),
@@ -1075,7 +1120,6 @@ pub fn evaluate_window_coverage(
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
 	entries: Vec<CoverageEntry>,
-	matched_item_count: usize,
 ) -> WindowCoverage {
 	let mut complete_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
 	let mut has_partial_overlap = false;
@@ -1105,6 +1149,7 @@ pub fn evaluate_window_coverage(
 				to.format("%Y-%m-%d"),
 			),
 			entries,
+			by_source: BTreeMap::new(),
 		};
 	}
 
@@ -1113,8 +1158,13 @@ pub fn evaluate_window_coverage(
 
 	for (start, end) in complete_spans {
 		if let Some(last) = merged.last_mut() {
-			// Allow 1-second adjacency across consecutive day boundaries (23:59:59 -> 00:00:00).
-			if start <= last.1 + Duration::seconds(1) {
+			// Inclusive SQLite timestamps have millisecond resolution.
+			if start
+				<= last
+					.1
+					.checked_add_signed(Duration::milliseconds(1))
+					.unwrap_or(last.1)
+			{
 				if end > last.1 {
 					last.1 = end;
 				}
@@ -1127,26 +1177,11 @@ pub fn evaluate_window_coverage(
 	let fully_covered = merged.iter().any(|&(s, e)| s <= from && e >= to);
 
 	if fully_covered {
-		let note = if matched_item_count == 0 {
-			format!(
-				"Collected {} to {} ({} coverage record(s)); no matching items were recorded for this filter.",
-				from.format("%Y-%m-%d"),
-				to.format("%Y-%m-%d"),
-				entries.len(),
-			)
-		} else {
-			format!(
-				"Collected {} to {} ({} coverage record(s)).",
-				from.format("%Y-%m-%d"),
-				to.format("%Y-%m-%d"),
-				entries.len(),
-			)
-		};
-
 		WindowCoverage {
 			status: CoverageStatus::Collected,
-			note,
+			note: "The requested catalogue window was collected.".to_owned(),
 			entries,
+			by_source: BTreeMap::new(),
 		}
 	} else {
 		WindowCoverage {
@@ -1157,6 +1192,7 @@ pub fn evaluate_window_coverage(
 				to.format("%Y-%m-%d"),
 			),
 			entries,
+			by_source: BTreeMap::new(),
 		}
 	}
 }

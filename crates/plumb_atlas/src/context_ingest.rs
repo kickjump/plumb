@@ -1,14 +1,12 @@
-//! Ingestion, idempotent storage, coverage ledger bookkeeping, and pull-through
-//! caching for world events (`atlas_events`) and news items (`atlas_news_items`).
+//! Deliberate collection, storage and coverage for world events and indexed news.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::Mutex;
-use std::sync::OnceLock;
 
 use chrono::DateTime;
+use chrono::Duration;
 use chrono::Utc;
 use leptoskit_db::Connection;
 use leptoskit_db::Db;
@@ -21,22 +19,25 @@ use sha2::Digest;
 use sha2::Sha256;
 
 use crate::eonet::DEFAULT_EONET_URL;
+use crate::eonet::EONET_PAGE_LIMIT;
 use crate::eonet::SOURCE_NASA_EONET;
 use crate::eonet::build_eonet_query_url;
 use crate::eonet::eonet_source_record;
 use crate::eonet::parse_eonet_json;
 use crate::events::CoverageStatus;
+use crate::events::EventAttribution;
 use crate::events::EventCollectSummary;
 use crate::events::EventKind;
+use crate::events::EventPointBasis;
 use crate::events::EventRecord;
+use crate::events::EventTimeBasis;
 use crate::events::MAX_NEWS_EXCERPT_CHARS;
-use crate::events::NEWS_CACHE_MAX_ITEMS;
 use crate::events::NEWS_MAX_RESPONSE_BYTES;
-use crate::events::NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL;
 use crate::events::NEWS_QUERY_MAX_CHARS;
-use crate::events::NEWS_REFETCH_COOLDOWN_SECS;
+use crate::events::NEWS_SUMMARY_MAX_ROWS;
 use crate::events::NewsCollectSummary;
 use crate::events::NewsItemRecord;
+use crate::events::NewsSummary;
 use crate::events::TimePrecision;
 pub use crate::events::UpsertNewsItemParams;
 use crate::events::WindowCoverage;
@@ -44,12 +45,12 @@ use crate::events::evaluate_window_coverage;
 use crate::events::normalize_news_title_for_publisher;
 use crate::events::normalize_publisher;
 use crate::events::normalize_query_key;
+use crate::events::summarize_news_items;
 use crate::events::truncate_chars;
+use crate::events::validate_context_window;
 use crate::events::world_bbox;
 use crate::gdelt::DEFAULT_GDELT_URL;
 use crate::gdelt::GDELT_MAX_RECORDS;
-use crate::gdelt::GdeltSlice;
-use crate::gdelt::ParsedGdeltArticle;
 use crate::gdelt::SOURCE_GDELT_DOC;
 use crate::gdelt::build_gdelt_artlist_url;
 use crate::gdelt::gdelt_source_record;
@@ -58,6 +59,7 @@ use crate::gdelt::plan_gdelt_day_slices;
 use crate::gdelt::split_slice_in_half;
 use crate::http_client::PoliteHttpClient;
 use crate::ingest::ensure_builtin_source;
+use crate::ingest::load_sources_by_slugs;
 use crate::ingest::record_coverage;
 use crate::schema::AtlasCoverage;
 use crate::schema::AtlasEvent;
@@ -88,22 +90,24 @@ use crate::wikipedia::parse_coordinates_batch_response;
 use crate::wikipedia::parse_portal_day_wikitext;
 use crate::wikipedia::parse_wikitext_batch_response;
 use crate::wikipedia::portal_page_title;
+use crate::wikipedia::portal_page_url;
+use crate::wikipedia::recognized_portal_day;
 use crate::wikipedia::wikipedia_source_record;
 
 /// Coverage layer prefix for all event collections.
-pub const LAYER_EVENTS_PREFIX: &str = "events/";
+pub const LAYER_EVENTS_PREFIX: &str = "events/v2/";
 
 /// Coverage layer for unfiltered USGS earthquake collections.
-pub const LAYER_EVENTS_USGS: &str = "events/usgs-earthquakes";
+pub const LAYER_EVENTS_USGS: &str = "events/v2/usgs-earthquakes";
 
 /// Coverage layer for NASA EONET natural event collections.
-pub const LAYER_EVENTS_EONET: &str = "events/nasa-eonet";
+pub const LAYER_EVENTS_EONET: &str = "events/v2/nasa-eonet";
 
 /// Coverage layer for Wikipedia Current Events collections.
-pub const LAYER_EVENTS_WIKIPEDIA: &str = "events/wikipedia-current-events";
+pub const LAYER_EVENTS_WIKIPEDIA: &str = "events/v2/wikipedia-current-events";
 
 /// Coverage layer prefix for GDELT news query collections.
-pub const LAYER_NEWS_GDELT_PREFIX: &str = "news/gdelt:";
+pub const LAYER_NEWS_GDELT_PREFIX: &str = "news/gdelt/v2:";
 
 /// Runtime endpoints and HTTP client for event and news source adapters.
 #[derive(Clone)]
@@ -148,25 +152,6 @@ impl ContextRuntime {
 	}
 }
 
-static CONTEXT_TEST_RUNTIMES: OnceLock<Mutex<HashMap<String, ContextRuntime>>> = OnceLock::new();
-
-/// Registers an in-process [`ContextRuntime`] under a key for background-job and action tests.
-pub fn register_context_runtime(key: impl Into<String>, runtime: ContextRuntime) {
-	let map = CONTEXT_TEST_RUNTIMES.get_or_init(|| Mutex::new(HashMap::new()));
-	map.lock()
-		.unwrap_or_else(std::sync::PoisonError::into_inner)
-		.insert(key.into(), runtime);
-}
-
-/// Looks up a previously registered [`ContextRuntime`] by key.
-pub fn lookup_context_runtime(key: &str) -> Option<ContextRuntime> {
-	let map = CONTEXT_TEST_RUNTIMES.get_or_init(|| Mutex::new(HashMap::new()));
-	map.lock()
-		.unwrap_or_else(std::sync::PoisonError::into_inner)
-		.get(key)
-		.cloned()
-}
-
 /// Built-in source catalogue entries for events and news adapters.
 pub fn context_builtin_sources() -> Vec<SourceRecord> {
 	vec![
@@ -179,14 +164,16 @@ pub fn context_builtin_sources() -> Vec<SourceRecord> {
 
 /// Returns the deterministic `event_key` for idempotent upserts into `atlas_events`.
 pub fn event_key(source_slug: &str, source_event_id: &str) -> String {
-	truncate_chars(&format!("{source_slug}|{source_event_id}"), 255)
+	truncate_chars(&format!("v2|{source_slug}|{source_event_id}"), 255)
 }
 
 /// Returns the deterministic `item_key` for idempotent upserts into `atlas_news_items`.
 pub fn news_item_key(source_slug: &str, query_key: &str, url: &str) -> String {
-	let hash = hex::encode(Sha256::digest(url.as_bytes()));
-	let short_query = truncate_chars(query_key, 100);
-	format!("{source_slug}|{short_query}|{}", &hash[..32])
+	let mut hash = Sha256::new();
+	hash.update(query_key.as_bytes());
+	hash.update(b"\0");
+	hash.update(url.as_bytes());
+	format!("{source_slug}|v2|{}", hex::encode(hash.finalize()))
 }
 
 /// Returns the coverage ledger layer string for a GDELT news query.
@@ -195,12 +182,41 @@ pub fn news_coverage_layer(query: &str) -> String {
 	truncate_chars(&format!("{LAYER_NEWS_GDELT_PREFIX}{norm}"), 160)
 }
 
+/// Event observations collected with the current provenance and coverage rules.
+pub fn stored_events() -> leptoskit_db::Query<AtlasEvent> {
+	AtlasEvent::query()
+		.filter(|row| row.event_key.gte("v2|".to_owned()) & row.event_key.lt("v2}".to_owned()))
+}
+
+/// GDELT links collected with the current coverage rules, indexed by first seen.
+pub fn stored_gdelt_links(
+	query: &str,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+) -> leptoskit_db::Query<AtlasNewsItem> {
+	AtlasNewsItem::query().filter(|row| {
+		row.query_key.eq(query.to_owned())
+			& row.first_seen_at.gte(from)
+			& row.first_seen_at.lte(to)
+			& row.item_key.gte("gdelt-doc-2|v2|".to_owned())
+			& row.item_key.lt("gdelt-doc-2|v2}".to_owned())
+	})
+}
+
 /// Returns the coverage ledger layer string for a USGS earthquake collection.
-pub fn usgs_coverage_layer(min_magnitude: Option<f64>) -> String {
-	match min_magnitude {
-		Some(mag) => format!("{LAYER_EVENTS_USGS}:min_mag={mag:.1}"),
-		None => LAYER_EVENTS_USGS.to_owned(),
+pub fn usgs_coverage_layer(min_magnitude: Option<f64>, area: Option<UsgsRadiusFilter>) -> String {
+	let mut layer = LAYER_EVENTS_USGS.to_owned();
+	if let Some(mag) = min_magnitude {
+		layer.push_str(&format!(":min_mag={mag}"));
 	}
+	if let Some(area) = area {
+		layer.push_str(&format!(":area={}", radius_key(area)));
+	}
+	layer
+}
+
+fn radius_key(area: UsgsRadiusFilter) -> String {
+	format!("{:.6},{:.6},{:.3}", area.lat, area.lon, area.radius_km)
 }
 
 /// Conservative WGS 84 bounding box enclosing a search circle around `(lat, lon)`.
@@ -371,6 +387,21 @@ pub fn event_row_to_record(row: AtlasEvent) -> Result<EventRecord, String> {
 		Some(Geography(pt)) => (Some(pt.y()), Some(pt.x())),
 		None => (None, None),
 	};
+	let (time_basis, point_basis, attribution) = match row.source_slug.as_str() {
+		SOURCE_USGS_EARTHQUAKES => (EventTimeBasis::OriginTime, EventPointBasis::Epicentre, None),
+		SOURCE_NASA_EONET => (EventTimeBasis::Observation, EventPointBasis::HazardPoint, None),
+		SOURCE_WIKIPEDIA_CURRENT_EVENTS => (
+			EventTimeBasis::PortalListing,
+			EventPointBasis::LinkedArticle,
+			Some(EventAttribution {
+				source_page: portal_page_url(row.occurred_at.date_naive()),
+				credit: "Wikipedia contributors via Portal:Current events".to_owned(),
+				licence_url: "https://creativecommons.org/licenses/by-sa/4.0/".to_owned(),
+				changes: "Atlas removed wiki markup, shortened text and may add the topic to the headline. The adapted text is available under CC BY-SA 4.0.".to_owned(),
+			}),
+		),
+		_ => return Err(format!("unknown event source {}", row.source_slug)),
+	};
 
 	Ok(EventRecord {
 		source_slug: row.source_slug,
@@ -378,13 +409,16 @@ pub fn event_row_to_record(row: AtlasEvent) -> Result<EventRecord, String> {
 		kind,
 		title: row.title,
 		summary: row.summary,
-		occurred_at: row.occurred_at,
+		indexed_at: row.occurred_at,
+		time_basis,
 		time_precision,
+		point_basis: lat.map(|_| point_basis),
 		lat,
 		lon,
 		place_label: row.place_label,
 		country: row.country,
 		url: row.url,
+		attribution,
 		magnitude: row.magnitude,
 		magnitude_unit: row.magnitude_unit,
 		fetched_at: row.fetched_at,
@@ -441,53 +475,102 @@ pub async fn evaluate_events_coverage(
 	db: &impl Read,
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
-	point: Option<(f64, f64)>,
+	area: Option<UsgsRadiusFilter>,
 	source_filter: Option<&str>,
 	min_magnitude: Option<f64>,
-	matched_item_count: usize,
 ) -> Result<WindowCoverage, String> {
 	let rows = AtlasCoverage::query()
+		.filter(|row| {
+			row.layer.gte(LAYER_EVENTS_PREFIX.to_owned())
+				& row.layer.lt("events/v20".to_owned())
+				& row.time_start.lte(to)
+				& row.time_end.gte(from)
+		})
 		.order_by(|row| row.collected_at.desc())
 		.all(db)
 		.await
 		.map_err(|e| format!("failed to query event coverage: {e}"))?;
 
-	let mut matching = Vec::new();
-
+	let mut coverage = WindowCoverage {
+		status: CoverageStatus::NotCollected,
+		note: String::new(),
+		entries: Vec::new(),
+		by_source: BTreeMap::new(),
+	};
+	let mut by_source = BTreeMap::<String, Vec<CoverageEntry>>::new();
 	for row in rows {
-		if !row.layer.starts_with(LAYER_EVENTS_PREFIX) {
-			continue;
+		if scope_covers(&row.layer, area, min_magnitude) {
+			by_source
+				.entry(row.source_slug.clone())
+				.or_default()
+				.push(coverage_row_to_entry(row));
 		}
-		if let Some(src) = source_filter
-			&& row.source_slug != src
-		{
-			continue;
-		}
-		if let Some((lat, lon)) = point
-			&& !(row.west <= lon && row.east >= lon && row.south <= lat && row.north >= lat)
-		{
-			continue;
-		}
-		// Ensure magnitude-filtered USGS collections do not falsely claim unfiltered coverage.
-		if let Some(min_mag_str) = row.layer.strip_prefix("events/usgs-earthquakes:min_mag=") {
-			let Ok(collected_min) = min_mag_str.parse::<f64>() else {
-				continue;
-			};
-			match min_magnitude {
-				Some(requested_min) if collected_min <= requested_min + 1e-6 => {}
-				_ => continue,
-			}
-		}
-
-		matching.push(coverage_row_to_entry(row));
 	}
+	let requested = source_filter.map_or_else(|| ALL_EVENT_SOURCES.to_vec(), |slug| vec![slug]);
+	for slug in requested {
+		let matching = by_source.remove(slug).unwrap_or_default();
+		let state = evaluate_window_coverage(from, to, matching);
+		coverage.by_source.insert(slug.to_owned(), state.status);
+		coverage.entries.extend(state.entries);
+	}
+	if coverage
+		.by_source
+		.values()
+		.all(|state| *state == CoverageStatus::Collected)
+	{
+		coverage.status = CoverageStatus::Collected;
+		coverage.note = "All requested catalogues were collected for this scope.".to_owned();
+	} else if coverage
+		.by_source
+		.values()
+		.all(|state| *state == CoverageStatus::NotCollected)
+	{
+		coverage.note = "Nothing has been collected for this scope.".to_owned();
+	} else {
+		coverage.status = CoverageStatus::Partial;
+		coverage.note =
+			"Some requested catalogue coverage is missing. See each source's state.".to_owned();
+	}
+	Ok(coverage)
+}
 
-	Ok(evaluate_window_coverage(
-		from,
-		to,
-		matching,
-		matched_item_count,
-	))
+fn scope_covers(layer: &str, area: Option<UsgsRadiusFilter>, min_magnitude: Option<f64>) -> bool {
+	let Some(scope) = layer.strip_prefix(LAYER_EVENTS_USGS) else {
+		return matches!(layer, LAYER_EVENTS_EONET | LAYER_EVENTS_WIKIPEDIA);
+	};
+	for constraint in scope.split(':').filter(|part| !part.is_empty()) {
+		if let Some(mag) = constraint.strip_prefix("min_mag=") {
+			if !mag
+				.parse::<f64>()
+				.ok()
+				.zip(min_magnitude)
+				.is_some_and(|(collected, requested)| collected <= requested)
+			{
+				return false;
+			}
+		} else if let Some(key) = constraint.strip_prefix("area=") {
+			if !area
+				.is_some_and(|requested| exact_usgs_area(requested) && radius_key(requested) == key)
+			{
+				return false;
+			}
+		} else {
+			return false;
+		}
+	}
+	true
+}
+
+fn exact_usgs_area(area: UsgsRadiusFilter) -> bool {
+	fn exact(value: f64, decimals: usize) -> bool {
+		format!("{value:.decimals$}").parse::<f64>() == Ok(value)
+	}
+	(-90.0..=90.0).contains(&area.lat)
+		&& (-180.0..=180.0).contains(&area.lon)
+		&& (0.1..=20_001.6).contains(&area.radius_km)
+		&& exact(area.lat, 6)
+		&& exact(area.lon, 6)
+		&& exact(area.radius_km, 3)
 }
 
 /// Evaluates news coverage for `(query, from, to)`.
@@ -500,22 +583,59 @@ pub async fn evaluate_news_coverage(
 	query: &str,
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
-	matched_item_count: usize,
 ) -> Result<WindowCoverage, String> {
 	let layer = news_coverage_layer(query);
 	let rows = AtlasCoverage::query()
-		.filter(|row| row.layer.eq(layer.clone()))
+		.filter(|row| row.layer.eq(layer.clone()) & row.time_start.lte(to) & row.time_end.gte(from))
 		.order_by(|row| row.collected_at.desc())
 		.all(db)
 		.await
 		.map_err(|e| format!("failed to query news coverage: {e}"))?;
 
 	let entries: Vec<CoverageEntry> = rows.into_iter().map(coverage_row_to_entry).collect();
-	Ok(evaluate_window_coverage(
+	let mut coverage = evaluate_window_coverage(from, to, entries);
+	coverage
+		.by_source
+		.insert(SOURCE_GDELT_DOC.to_owned(), coverage.status);
+	Ok(coverage)
+}
+
+/// Returns indexed link counts and bounded headline and domain breakdowns.
+///
+/// # Errors
+///
+/// Returns an error if the database cannot be queried.
+pub async fn read_news_summary(
+	db: &impl Read,
+	query_key: &str,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+) -> Result<NewsSummary, String> {
+	// Read coverage first. A concurrent publication may add observations
+	// after this read but cannot make old empty results appear collected.
+	let coverage = evaluate_news_coverage(db, query_key, from, to).await?;
+	let total = stored_gdelt_links(query_key, from, to)
+		.count(db)
+		.await
+		.map_err(|error| error.to_string())?;
+	let rows = stored_gdelt_links(query_key, from, to)
+		.order_by(|row| row.first_seen_at.asc())
+		.order_by(|row| row.item_key.asc())
+		.limit(NEWS_SUMMARY_MAX_ROWS)
+		.all(db)
+		.await
+		.map_err(|error| error.to_string())?;
+	let items: Vec<_> = rows.into_iter().map(news_row_to_record).collect();
+	let sources = load_sources_by_slugs(db, &[SOURCE_GDELT_DOC.to_owned()]).await?;
+
+	Ok(summarize_news_items(
+		query_key,
 		from,
 		to,
-		entries,
-		matched_item_count,
+		&items,
+		total,
+		sources.into_values().collect(),
+		coverage,
 	))
 }
 
@@ -542,44 +662,6 @@ pub fn validate_news_query(raw: &str) -> Result<String, String> {
 	Ok(key)
 }
 
-/// Checks database capacity and per-query re-fetch cooldown before an anonymous
-/// pull-through news fetch may contact upstream.
-///
-/// # Errors
-///
-/// Returns an error if the stored news cache is at capacity or the same
-/// normalized query was fetched within [`NEWS_REFETCH_COOLDOWN_SECS`].
-pub async fn check_news_pull_through_guard(db: &impl Read, query_key: &str) -> Result<(), String> {
-	let stored_items = AtlasNewsItem::query()
-		.count(db)
-		.await
-		.map_err(|e| format!("failed to count stored news items: {e}"))?;
-	if stored_items >= NEWS_CACHE_MAX_ITEMS {
-		return Err(format!(
-			"atlas news cache is full (limit {NEWS_CACHE_MAX_ITEMS} items)"
-		));
-	}
-
-	let layer = news_coverage_layer(query_key);
-	if let Some(latest) = AtlasCoverage::query()
-		.filter(|row| row.layer.eq(layer))
-		.order_by(|row| row.collected_at.desc())
-		.first(db)
-		.await
-		.map_err(|e| format!("failed to check news cooldown: {e}"))?
-	{
-		let elapsed_secs = (Utc::now() - latest.collected_at).num_seconds();
-		if (0..NEWS_REFETCH_COOLDOWN_SECS).contains(&elapsed_secs) {
-			let remaining = NEWS_REFETCH_COOLDOWN_SECS - elapsed_secs;
-			return Err(format!(
-				"news query `{query_key}` was fetched recently; wait {remaining}s before fetching an uncollected window"
-			));
-		}
-	}
-
-	Ok(())
-}
-
 /// Collects earthquakes from USGS FDSNWS for `[from, to]` (with optional
 /// `min_magnitude` and `area` filter), then publishes all events and the
 /// completed coverage record atomically in one transaction.
@@ -595,9 +677,17 @@ pub async fn ingest_usgs_events(
 	min_magnitude: Option<f64>,
 	area: Option<UsgsRadiusFilter>,
 ) -> Result<u64, String> {
+	validate_context_window(from, to)?;
+	if area.is_some_and(|area| !exact_usgs_area(area)) {
+		return Err("USGS area requires coordinates to six decimals and a radius of 0.1–20,001.6 km to three decimals".to_owned());
+	}
+	if min_magnitude.is_some_and(|magnitude| !magnitude.is_finite()) {
+		return Err("USGS minimum magnitude must be finite".to_owned());
+	}
 	let mut offset = 1_u32;
 	let mut batches: Vec<(Vec<crate::usgs::ParsedUsgsEvent>, DateTime<Utc>)> = Vec::new();
 	let mut earliest: Option<DateTime<Utc>> = None;
+	let mut seen = BTreeSet::new();
 
 	loop {
 		let url = build_usgs_query_url(
@@ -614,10 +704,20 @@ pub async fn ingest_usgs_events(
 			.get_cached(&url)
 			.await
 			.map_err(|e| format!("USGS request failed: {e}"))?;
-		let parsed = parse_usgs_geojson(&resp.body)?;
+		let parsed = match resp.status {
+			200 => parse_usgs_geojson(&resp.body)?,
+			204 => Vec::new(),
+			status => return Err(format!("Unexpected USGS HTTP status {status}")),
+		};
 		let page_len = parsed.len();
 
 		for ev in &parsed {
+			if !seen.insert(ev.source_event_id.clone()) {
+				return Err(
+					"USGS result changed or repeated during pagination; collect a shorter window"
+						.to_owned(),
+				);
+			}
 			earliest = Some(earliest.map_or(ev.occurred_at, |p| p.min(ev.occurred_at)));
 		}
 		batches.push((parsed, resp.fetched_at));
@@ -625,7 +725,9 @@ pub async fn ingest_usgs_events(
 		if page_len < USGS_MAX_PAGE_LIMIT as usize {
 			break;
 		}
-		offset = offset.saturating_add(USGS_MAX_PAGE_LIMIT);
+		offset = offset
+			.checked_add(USGS_MAX_PAGE_LIMIT)
+			.ok_or_else(|| "USGS offset overflow; collect a shorter window".to_owned())?;
 	}
 
 	let source = ensure_builtin_source(db, SOURCE_USGS_EARTHQUAKES).await?;
@@ -663,7 +765,7 @@ pub async fn ingest_usgs_events(
 	let bbox = area.map_or_else(world_bbox, |a| {
 		bbox_for_radius_km(a.lat, a.lon, a.radius_km)
 	});
-	let layer = usgs_coverage_layer(min_magnitude);
+	let layer = usgs_coverage_layer(min_magnitude, area);
 	let note = usgs_coverage_note(min_magnitude, area, total_written);
 
 	record_coverage(
@@ -721,12 +823,16 @@ pub async fn ingest_eonet_events(
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
 ) -> Result<u64, String> {
-	let url = build_eonet_query_url(&runtime.eonet_url, from, to, 1_000)?;
+	validate_context_window(from, to)?;
+	let url = build_eonet_query_url(&runtime.eonet_url, from, to, EONET_PAGE_LIMIT)?;
 	let resp = runtime
 		.http
 		.get_cached(&url)
 		.await
 		.map_err(|e| format!("NASA EONET request failed: {e}"))?;
+	if resp.status != 200 {
+		return Err(format!("Unexpected EONET HTTP status {}", resp.status));
+	}
 	let parsed = parse_eonet_json(&resp.body, from, to)?;
 	let fetched_at = resp.fetched_at;
 	let earliest = parsed.iter().map(|e| e.occurred_at).min();
@@ -794,10 +900,12 @@ pub async fn ingest_wikipedia_events(
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
 ) -> Result<u64, String> {
+	validate_context_window(from, to)?;
 	let source = ensure_builtin_source(db, SOURCE_WIKIPEDIA_CURRENT_EVENTS).await?;
 	let days = dates_in_window(from, to);
 	let mut all_events = Vec::new();
-	let mut latest_fetch = Utc::now();
+	let mut fetched_days = BTreeMap::new();
+	let mut gaps = Vec::new();
 
 	for day_chunk in days.chunks(crate::wikipedia::WIKIPEDIA_BATCH_SIZE) {
 		let titles: Vec<String> = day_chunk.iter().map(|&d| portal_page_title(d)).collect();
@@ -807,11 +915,29 @@ pub async fn ingest_wikipedia_events(
 			.get_cached(&url)
 			.await
 			.map_err(|e| format!("Wikipedia portal request failed: {e}"))?;
-		latest_fetch = resp.fetched_at;
+		if resp.status != 200 {
+			return Err(format!(
+				"Unexpected Wikipedia portal HTTP status {}",
+				resp.status
+			));
+		}
 		let pages = parse_wikitext_batch_response(&resp.body, day_chunk)?;
 
-		for (date, wikitext) in pages {
-			all_events.extend(parse_portal_day_wikitext(date, &wikitext));
+		for &date in day_chunk {
+			let Some((_, wikitext)) = pages.iter().find(|(page_date, _)| *page_date == date) else {
+				gaps.push(format!("{date}: daily revision missing or redirected"));
+				continue;
+			};
+			let events = parse_portal_day_wikitext(date, wikitext);
+			if !recognized_portal_day(wikitext, &events) {
+				gaps.push(format!("{date}: unrecognized daily listing"));
+				continue;
+			}
+			if date >= resp.fetched_at.date_naive() {
+				gaps.push(format!("{date}: fetched before the listing day closed"));
+			}
+			fetched_days.insert(date, resp.fetched_at);
+			all_events.extend(events);
 		}
 	}
 
@@ -826,6 +952,12 @@ pub async fn ingest_wikipedia_events(
 			.get_cached(&url)
 			.await
 			.map_err(|e| format!("Wikipedia coordinates request failed: {e}"))?;
+		if resp.status != 200 {
+			return Err(format!(
+				"Unexpected Wikipedia GeoData HTTP status {}",
+				resp.status
+			));
+		}
 		let parsed_coords = parse_coordinates_batch_response(&resp.body)?;
 		coords.extend(parsed_coords);
 	}
@@ -836,6 +968,19 @@ pub async fn ingest_wikipedia_events(
 	let earliest = all_events.iter().map(|e| e.occurred_at).min();
 	let tx = db.begin().await.map_err(|e| e.to_string())?;
 	let mut written = 0_u64;
+
+	for date in fetched_days.keys() {
+		let midnight = date.and_time(chrono::NaiveTime::MIN).and_utc();
+		AtlasEvent::query()
+			.filter(|row| {
+				row.source_slug
+					.eq(SOURCE_WIKIPEDIA_CURRENT_EVENTS.to_owned())
+					& row.occurred_at.eq(midnight)
+			})
+			.delete(&tx)
+			.await
+			.map_err(|error| format!("failed to replace Wikipedia listings for {date}: {error}"))?;
+	}
 
 	for ev in all_events {
 		upsert_event(
@@ -855,7 +1000,7 @@ pub async fn ingest_wikipedia_events(
 				url: ev.url,
 				magnitude: None,
 				magnitude_unit: None,
-				fetched_at: latest_fetch,
+				fetched_at: fetched_days[&ev.occurred_at.date_naive()],
 			},
 		)
 		.await
@@ -871,11 +1016,12 @@ pub async fn ingest_wikipedia_events(
 		Some(from),
 		Some(to),
 		earliest,
-		"complete",
+		if gaps.is_empty() { "complete" } else { "partial" },
 		written as i64,
 		Some(format!(
-			"Wikipedia Portal:Current events (CC BY-SA 4.0) across {} day(s); {written} events stored ({located_count} geocoded via Wikipedia GeoData).",
+			"Wikipedia Portal:Current events (CC BY-SA 4.0) across {} day(s); {written} listings stored ({located_count} with linked-article coordinates). {}",
 			days.len(),
+			truncate_chars(&gaps.join("; "), 1500),
 		)),
 	)
 	.await?;
@@ -927,9 +1073,7 @@ pub async fn ingest_events_window(
 	min_magnitude: Option<f64>,
 	sources: Option<&[String]>,
 ) -> Result<EventCollectSummary, String> {
-	if to < from {
-		return Err("`to` must not precede `from`".to_owned());
-	}
+	validate_context_window(from, to)?;
 
 	let slugs: Vec<&'static str> = match sources {
 		Some(list) if !list.is_empty() => {
@@ -970,289 +1114,164 @@ pub async fn ingest_events_window(
 	})
 }
 
-/// Fetches one GDELT DOC 2.0 slice (and splits it once into two halves if the
-/// slice saturates at 250 records and `max_pages` permits), returning
-/// deduplicated articles, fetch timestamp, and upstream page count.
+/// Collects a complete, in-retention GDELT window and publishes it atomically.
+///
+/// With `reuse`, previously collected coverage and successful raw responses
+/// can satisfy the request. A forced collection fetches fresh responses.
 ///
 /// # Errors
 ///
-/// Returns an error if any GDELT HTTP request exceeds [`NEWS_MAX_RESPONSE_BYTES`]
-/// or fails, or if JSON decoding fails.
-pub async fn fetch_gdelt_slice_articles_bounded(
-	runtime: &ContextRuntime,
-	query: &str,
-	slice: GdeltSlice,
-	max_pages: Option<usize>,
-) -> Result<(Vec<ParsedGdeltArticle>, DateTime<Utc>, usize), String> {
-	if max_pages == Some(0) {
-		return Ok((Vec::new(), Utc::now(), 0));
-	}
-
-	let url = build_gdelt_artlist_url(
-		&runtime.gdelt_url,
-		query,
-		slice.start,
-		slice.end,
-		GDELT_MAX_RECORDS,
-	)?;
-	let resp = runtime
-		.http
-		.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-		.await
-		.map_err(|e| format!("GDELT request failed: {e}"))?;
-	let mut articles = parse_gdelt_artlist_json(&resp.body)?;
-	let mut fetches = 1_usize;
-	let mut fetched_at = resp.fetched_at;
-
-	let can_split = max_pages.is_none_or(|budget| budget.saturating_sub(fetches) >= 2);
-	// If a full day saturated at 250 records, split once into 12-hour halves for better recall.
-	if can_split
-		&& articles.len() >= GDELT_MAX_RECORDS as usize
-		&& let Some((left, right)) = split_slice_in_half(slice)
-	{
-		let mut seen_urls: BTreeSet<String> = articles.iter().map(|a| a.url.clone()).collect();
-		for half in [left, right] {
-			let half_url = build_gdelt_artlist_url(
-				&runtime.gdelt_url,
-				query,
-				half.start,
-				half.end,
-				GDELT_MAX_RECORDS,
-			)?;
-			if let Ok(half_resp) = runtime
-				.http
-				.get_cached_bounded(&half_url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-			{
-				fetches += 1;
-				fetched_at = half_resp.fetched_at;
-				if let Ok(half_articles) = parse_gdelt_artlist_json(&half_resp.body) {
-					for art in half_articles {
-						if seen_urls.insert(art.url.clone()) {
-							articles.push(art);
-						}
-					}
-				}
-			}
-		}
-	}
-
-	Ok((articles, fetched_at, fetches))
-}
-
-/// Fetches one GDELT DOC 2.0 slice without an extra page cap.
-///
-/// # Errors
-///
-/// Returns an error if any GDELT HTTP request or JSON decode fails.
-pub async fn fetch_gdelt_slice_articles(
-	runtime: &ContextRuntime,
-	query: &str,
-	slice: GdeltSlice,
-) -> Result<(Vec<ParsedGdeltArticle>, DateTime<Utc>, usize), String> {
-	fetch_gdelt_slice_articles_bounded(runtime, query, slice, None).await
-}
-
-/// Fetches GDELT DOC 2.0 articles across `[from, to]` by UTC day slice while
-/// respecting optional caps on total upstream HTTP pages (`max_pages`) and
-/// collected items (`max_items`).
-///
-/// # Errors
-///
-/// Returns an error if the query is invalid, `to < from`, the slice count
-/// exceeds `max_pages`, or GDELT fails.
-pub async fn fetch_gdelt_window_articles_bounded(
-	runtime: &ContextRuntime,
-	query: &str,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	max_pages: Option<usize>,
-	max_items: Option<usize>,
-) -> Result<(Vec<UpsertNewsItemParams>, usize), String> {
-	if to < from {
-		return Err("`to` must not precede `from`".to_owned());
-	}
-	let _ = validate_news_query(query)?;
-
-	let slices = plan_gdelt_day_slices(from, to);
-	if let Some(cap) = max_pages
-		&& slices.len() > cap
-	{
-		return Err(format!(
-			"news fetch requires {} UTC day slices, exceeding the pull-through limit of {cap} pages",
-			slices.len()
-		));
-	}
-
-	let mut seen_urls = BTreeSet::new();
-	let mut items = Vec::new();
-	let mut total_fetches = 0_usize;
-
-	for (idx, slice) in slices.iter().enumerate() {
-		let remaining_slices_after = slices.len().saturating_sub(idx + 1);
-		let slice_budget = max_pages.map(|cap| {
-			cap.saturating_sub(total_fetches)
-				.saturating_sub(remaining_slices_after)
-		});
-		let (articles, fetched_at, fetches) =
-			fetch_gdelt_slice_articles_bounded(runtime, query, *slice, slice_budget).await?;
-		total_fetches += fetches;
-
-		for art in articles {
-			if max_items.is_some_and(|cap| items.len() >= cap) {
-				break;
-			}
-			if !seen_urls.insert(art.url.clone()) {
-				continue;
-			}
-			items.push(UpsertNewsItemParams {
-				url: art.url,
-				title: art.title,
-				excerpt: None,
-				publisher: art.publisher,
-				publisher_country: art.publisher_country,
-				language: art.language,
-				published_at: None,
-				first_seen_at: art.first_seen_at,
-				mentioned_places: art.mentioned_places,
-				fetched_at,
-			});
-		}
-	}
-
-	Ok((items, total_fetches))
-}
-
-/// Fetches all GDELT DOC 2.0 articles across `[from, to]` by UTC day slice,
-/// without writing to the database.
-///
-/// # Errors
-///
-/// Returns an error if the query is invalid, `to < from`, or GDELT fails.
-pub async fn fetch_gdelt_window_articles(
-	runtime: &ContextRuntime,
-	query: &str,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-) -> Result<(Vec<UpsertNewsItemParams>, usize), String> {
-	fetch_gdelt_window_articles_bounded(runtime, query, from, to, None, None).await
-}
-
-/// Collects news items for `(query, from, to)` from GDELT DOC 2.0, skipping
-/// upstream fetches when `skip_if_covered` is true and the coverage ledger
-/// already marks the full window complete. Publishes all items and the
-/// completed coverage record atomically in one database transaction.
-///
-/// # Errors
-///
-/// Returns an error on validation, HTTP, parse, or database failure.
+/// Returns an error without publishing the window if any slice fails, is
+/// out of retention when indexed, or remains saturated after subdivision.
 pub async fn ingest_news_window(
 	db: &Db,
 	runtime: &ContextRuntime,
 	query: &str,
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
-	skip_if_covered: bool,
+	reuse: bool,
 ) -> Result<NewsCollectSummary, String> {
-	if to < from {
-		return Err("`to` must not precede `from`".to_owned());
+	validate_context_window(from, to)?;
+	if to >= Utc::now() {
+		return Err("GDELT collection requires an elapsed, ordered time window".to_owned());
 	}
 	let query_key = validate_news_query(query)?;
+	if reuse
+		&& evaluate_news_coverage(db, &query_key, from, to)
+			.await?
+			.status
+			== CoverageStatus::Collected
+	{
+		return Ok(NewsCollectSummary {
+			query_key,
+			items_written: 0,
+			slices_executed: 0,
+			already_covered: true,
+		});
+	}
 
-	if skip_if_covered {
-		let cov = evaluate_news_coverage(db, &query_key, from, to, 0).await?;
-		if cov.status == CoverageStatus::Collected {
-			return Ok(NewsCollectSummary {
-				query_key,
-				items_written: 0,
-				slices_executed: 0,
-				already_covered: true,
-			});
+	let mut pending = plan_gdelt_day_slices(from, to);
+	if pending.is_empty() {
+		return Err("GDELT collection requires at least one whole UTC second".to_owned());
+	}
+	pending.reverse();
+	let mut slices_executed = 0;
+	let mut articles = BTreeMap::new();
+
+	while let Some(slice) = pending.pop() {
+		let url = build_gdelt_artlist_url(
+			&runtime.gdelt_url,
+			query.trim(),
+			slice.start,
+			slice.end,
+			GDELT_MAX_RECORDS,
+		)?;
+		let response = if reuse {
+			runtime
+				.http
+				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
+				.await
+		} else {
+			runtime
+				.http
+				.get_fresh_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
+				.await
+		}
+		.map_err(|error| {
+			format!(
+				"GDELT slice {} through {} failed: {error}",
+				slice.start, slice.end
+			)
+		})?;
+		if response.status != 200 {
+			return Err(format!(
+				"Unexpected GDELT HTTP status {} for {}",
+				response.status, slice.start
+			));
+		}
+
+		if slice.start < response.fetched_at - Duration::days(90) {
+			return Err(format!(
+				"GDELT slice {} is outside the rolling index window at fetch time",
+				slice.start
+			));
+		}
+		if slice.end >= response.fetched_at {
+			return Err(format!(
+				"GDELT slice ending {} was fetched before it closed; refresh it with --force",
+				slice.end
+			));
+		}
+
+		slices_executed += 1;
+		let parsed = parse_gdelt_artlist_json(&response.body)?;
+		if parsed.len() >= GDELT_MAX_RECORDS as usize {
+			let Some((left, right)) = split_slice_in_half(slice) else {
+				return Err(format!(
+					"GDELT slice {} through {} still reached the record limit; collection was not published",
+					slice.start, slice.end
+				));
+			};
+			pending.push(right);
+			pending.push(left);
+			continue;
+		}
+
+		for article in parsed {
+			if article.first_seen_at < slice.start || article.first_seen_at > slice.end {
+				return Err(format!(
+					"GDELT returned an article outside the requested slice starting {}",
+					slice.start
+				));
+			}
+			articles
+				.entry(article.url.clone())
+				.or_insert((article, response.fetched_at));
 		}
 	}
 
-	let (items, slices_executed) = fetch_gdelt_window_articles(runtime, query, from, to).await?;
-	let tx = db.begin().await.map_err(|e| e.to_string())?;
-	let total_written =
-		persist_news_batch_in_tx(&tx, &query_key, from, to, items, slices_executed).await?;
-	tx.commit().await.map_err(|e| e.to_string())?;
-
-	Ok(NewsCollectSummary {
-		query_key,
-		items_written: total_written,
-		slices_executed,
-		already_covered: false,
-	})
-}
-
-/// Persists a pre-fetched pull-through news batch inside an existing
-/// transaction while enforcing the per-call item limit and global news cache
-/// budget so anonymous callers cannot grow the database without bound.
-///
-/// # Errors
-///
-/// Returns an error if validation fails, the cache budget is exceeded, or the
-/// database write fails.
-pub async fn persist_pull_through_news_batch_in_tx(
-	conn: &impl Connection,
-	query: &str,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	items: Vec<UpsertNewsItemParams>,
-	slices_executed: usize,
-) -> Result<u64, String> {
-	if to < from {
-		return Err("`to` must not precede `from`".to_owned());
-	}
-	let query_key = validate_news_query(query)?;
-	if items.len() > NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL {
-		return Err(format!(
-			"news batch exceeds pull-through limit of {NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL} items"
-		));
-	}
-	let stored_items = AtlasNewsItem::query()
-		.count(conn)
+	let tx = db.begin().await.map_err(|error| error.to_string())?;
+	let source = ensure_builtin_source(&tx, SOURCE_GDELT_DOC).await?;
+	AtlasNewsItem::query()
+		.filter(|row| {
+			row.query_key.eq(query_key.clone())
+				& row.first_seen_at.gte(from)
+				& row.first_seen_at.lte(to)
+		})
+		.delete(&tx)
 		.await
-		.map_err(|e| format!("failed to count stored news items: {e}"))?;
-	if stored_items.saturating_add(items.len() as u64) > NEWS_CACHE_MAX_ITEMS {
-		return Err(format!(
-			"atlas news cache is full (limit {NEWS_CACHE_MAX_ITEMS} items)"
-		));
-	}
+		.map_err(|error| format!("failed to replace prior GDELT items: {error}"))?;
 
-	persist_news_batch_in_tx(conn, &query_key, from, to, items, slices_executed).await
-}
-
-/// Persists a pre-fetched news batch and records coverage inside an existing
-/// transaction.
-///
-/// # Errors
-///
-/// Returns an error if validation fails or the database write fails.
-pub async fn persist_news_batch_in_tx(
-	conn: &impl Connection,
-	query: &str,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	items: Vec<UpsertNewsItemParams>,
-	slices_executed: usize,
-) -> Result<u64, String> {
-	let query_key = validate_news_query(query)?;
-	let source = ensure_builtin_source(conn, SOURCE_GDELT_DOC).await?;
-	let mut earliest: Option<DateTime<Utc>> = None;
-	let mut written = 0_u64;
-
-	for item in items {
-		let ts = item.published_at.unwrap_or(item.first_seen_at);
-		earliest = Some(earliest.map_or(ts, |p| p.min(ts)));
-		upsert_news_item(conn, source.id, &source.slug, &query_key, item)
-			.await
-			.map_err(|e| format!("failed to upsert news item: {e}"))?;
-		written += 1;
+	let earliest = articles
+		.values()
+		.map(|(article, _)| article.first_seen_at)
+		.min();
+	let written = articles.len() as u64;
+	for (article, fetched_at) in articles.into_values() {
+		upsert_news_item(
+			&tx,
+			source.id,
+			&source.slug,
+			&query_key,
+			UpsertNewsItemParams {
+				url: article.url,
+				title: article.title,
+				excerpt: None,
+				publisher: article.publisher,
+				publisher_country: article.publisher_country,
+				language: article.language,
+				published_at: None,
+				first_seen_at: article.first_seen_at,
+				mentioned_places: article.mentioned_places,
+				fetched_at,
+			},
+		)
+		.await
+		.map_err(|error| format!("failed to store GDELT article: {error}"))?;
 	}
 
 	record_coverage(
-		conn,
+		&tx,
 		&source,
 		&news_coverage_layer(&query_key),
 		world_bbox(),
@@ -1262,10 +1281,16 @@ pub async fn persist_news_batch_in_tx(
 		"complete",
 		written as i64,
 		Some(format!(
-			"GDELT DOC 2.0 fetch for `{query_key}` across {slices_executed} page(s); {written} item(s) stored (metadata and links only, never full text)."
+			"GDELT DOC indexed results across {slices_executed} responses; {written} unique URLs."
 		)),
 	)
 	.await?;
+	tx.commit().await.map_err(|error| error.to_string())?;
 
-	Ok(written)
+	Ok(NewsCollectSummary {
+		query_key,
+		items_written: written,
+		slices_executed,
+		already_covered: false,
+	})
 }

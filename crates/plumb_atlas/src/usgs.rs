@@ -96,11 +96,11 @@ pub fn build_usgs_query_url(
 		("format".to_owned(), "geojson".to_owned()),
 		(
 			"starttime".to_owned(),
-			from.format("%Y-%m-%dT%H:%M:%S").to_string(),
+			from.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),
 		),
 		(
 			"endtime".to_owned(),
-			to.format("%Y-%m-%dT%H:%M:%S").to_string(),
+			to.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),
 		),
 		("orderby".to_owned(), "time".to_owned()),
 		(
@@ -111,7 +111,15 @@ pub fn build_usgs_query_url(
 	];
 
 	if let Some(mag) = min_magnitude {
-		params.push(("minmagnitude".to_owned(), format!("{mag:.2}")));
+		let formatted = format!("{mag:.2}");
+		params.push((
+			"minmagnitude".to_owned(),
+			if formatted.parse::<f64>() == Ok(mag) {
+				formatted
+			} else {
+				mag.to_string()
+			},
+		));
 	}
 
 	if let Some(filter) = area {
@@ -130,7 +138,6 @@ pub fn build_usgs_query_url(
 
 #[derive(Debug, Deserialize)]
 struct UsgsResponse {
-	#[serde(default)]
 	features: Vec<UsgsFeature>,
 }
 
@@ -168,11 +175,14 @@ struct UsgsGeometry {
 pub fn parse_usgs_geojson(body: &[u8]) -> Result<Vec<ParsedUsgsEvent>, String> {
 	let parsed: UsgsResponse = serde_json::from_slice(body)
 		.map_err(|e| format!("failed to parse USGS GeoJSON response: {e}"))?;
-	Ok(parsed
+	parsed
 		.features
 		.into_iter()
-		.filter_map(parse_usgs_feature)
-		.collect())
+		.map(|feature| {
+			parse_usgs_feature(feature)
+				.ok_or_else(|| "USGS feature has no usable ID or origin timestamp".to_owned())
+		})
+		.collect()
 }
 
 fn parse_usgs_feature(feature: UsgsFeature) -> Option<ParsedUsgsEvent> {
