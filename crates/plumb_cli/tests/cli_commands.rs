@@ -136,7 +136,7 @@ fn check_evaluate_break_point_and_robustness_carry_honest_outputs() {
 		assert_eq!(value["inputs"]["distance"], 3000.0);
 		assert_eq!(value["defaulted"], serde_json::json!([]));
 		assert_eq!(value["example"], false);
-		assert_ne!(value["assumptions"].as_array().unwrap().as_slice(), []);
+		assert_ne!(value["assumptions"].as_array().unwrap().len(), 0);
 
 		match args[0] {
 			"evaluate" => {

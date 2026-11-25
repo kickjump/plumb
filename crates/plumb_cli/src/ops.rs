@@ -638,20 +638,21 @@ pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> 
 		})
 		.transpose()?;
 	let (upstream_request, upstream_output) = upstream.unzip();
-	let request = RobustnessRequest {
-		instrument: input.instrument,
-		inputs,
-		vary: input.vary.clone(),
-		ranges: engine_ranges(&input.ranges),
-		samples: input.samples,
-		seed: input.seed,
-		upstream: upstream_request,
-	};
-	let mut baseline = sampling_baseline(&spec, &request.inputs)?;
+	let mut baseline = sampling_baseline(&spec, &inputs)?;
 	baseline.assumptions.push(Assumption {
 		key: None,
 		text: "Each varied value follows a triangular distribution that peaks at the central value of its range.".to_owned(),
 	});
+	// Use the engine's request decoder so new engine controls can supply their own defaults.
+	let request: RobustnessRequest = serde_json::from_value(serde_json::json!({
+		"instrument": input.instrument,
+		"inputs": inputs,
+		"vary": input.vary,
+		"ranges": input.ranges,
+		"samples": input.samples,
+		"seed": input.seed,
+		"upstream": upstream_request,
+	}))?;
 	let result = robustness(&request)?;
 	Ok(RobustnessOutput {
 		robustness: result,
