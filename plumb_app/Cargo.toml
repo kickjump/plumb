@@ -16,7 +16,7 @@ web = [
   "leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen",
   "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:serde_json", "dep:wasm-bindgen-futures", "dep:web-sys",
 ]
-native = ["leptoskit/guest", "dep:any_spawner", "dep:futures", "dep:plumb_engine_native"]
+native = ["leptoskit/guest", "dep:any_spawner", "dep:futures", "dep:plumb_engine_native", "dep:serde_json"]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]
 macos = ["native", "leptoskit/macos"]

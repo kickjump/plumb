@@ -6,6 +6,7 @@ use leptoskit::rpc::FnError;
 use plumb_engine::Verdict;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
+#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 use plumb_shared::case::bundled_cases;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
@@ -36,8 +37,21 @@ pub(super) fn load<T: Clone + Send + Sync + 'static>(
 	}
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 fn local_cases() -> Vec<CaseDocument> {
 	bundled_cases().unwrap_or_default()
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "native"))]
+fn local_cases() -> Vec<CaseDocument> {
+	// These compile-time fixtures are validated by the shared crate's tests.
+	// Its full validator evaluates every physics claim, which belongs on the
+	// host. Decode the trusted files here and let each plugin call check its inputs.
+	plumb_shared::case::BUNDLED_CASES
+		.iter()
+		.map(|json| serde_json::from_str(json))
+		.collect::<Result<Vec<_>, _>>()
+		.unwrap_or_default()
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "native")))]
