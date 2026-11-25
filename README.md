@@ -87,6 +87,87 @@ or 600 signed-in calls per caller. Tighter limits on `ask_question` and
 `answer_question` would help curb public spam. A lower cap on case-list calls
 would limit expensive batches of physics evaluations if needed.
 
+### CLI and MCP server
+
+`crates/plumb_cli` builds the `plumb` binary, exposing one shared set of
+operations from the terminal and over MCP (Model Context Protocol, stdio).
+Pass `--json` to any CLI command to print the exact JSON object returned in
+`structuredContent` by the matching MCP tool.
+
+Build the binary:
+
+```bash
+cargo build --release -p plumb_cli
+```
+
+Commands:
+
+```bash
+# Discover instruments and inspect their SI inputs, ranges, and limits
+plumb instruments list
+plumb instruments describe sound.arrival
+
+# Run physics checks (every output includes stated assumptions and model limits)
+plumb check evaluate sound.arrival -i distance=3000 -i delay=8.7 -i air_temperature=288.15
+plumb check break-point sound.arrival --key delay -i distance=3000 -i delay=8.7
+plumb check robustness sound.arrival -i distance=3000 -i delay=8.7 --samples 500 --seed 1
+
+# Work with case documents (pass `-` to read from stdin)
+plumb cases validate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases evaluate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases bundled
+plumb cases schema
+plumb cases new --slug draft-case --title "Draft case" --instrument sound.arrival -o draft.json
+
+# Optional: query a Plumb server (offline unless `--server` or `PLUMB_SERVER_URL` is set)
+PLUMB_SERVER_URL=https://plumb.example PLUMB_SERVER_TOKEN=... plumb server list-cases
+PLUMB_SERVER_URL=https://plumb.example plumb server get-case harbour-sound
+
+# Run the MCP server over stdio (completely offline unless a server URL is configured)
+plumb mcp
+```
+
+`plumb` makes no outbound network requests unless you configure a server address
+with `--server` or `PLUMB_SERVER_URL`. Bearer tokens are read only from
+`PLUMB_SERVER_TOKEN`, never from a command-line flag.
+
+#### Adding `plumb` to an MCP client
+
+Build `plumb` once (or install it onto `PATH`), then register `plumb mcp` as a
+stdio MCP server. Your agent uses its own browsing tools to read sources and
+calls Plumb for calibrated physics checks, case validation, resources
+(`plumb://instruments`, `plumb://schema/case`, `plumb://cases`), and the
+`investigate` prompt.
+
+Claude Code:
+
+```bash
+claude mcp add --transport stdio plumb -- /path/to/plumb mcp
+```
+
+Codex:
+
+```bash
+codex mcp add plumb -- /path/to/plumb mcp
+```
+
+Generic MCP client JSON (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "plumb": {
+      "command": "/path/to/plumb",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+To also expose `server_list_public_cases` and `server_get_case` in MCP, set
+`PLUMB_SERVER_URL` (and optionally `PLUMB_SERVER_TOKEN`) in the server's `env`
+block.
+
 ### Local sign-in
 
 Set `AUTH_ENCRYPTION_KEYS` through a local Monosecret provider or in the ignored `.env`. Generate a development key once from the workspace root using Bash:

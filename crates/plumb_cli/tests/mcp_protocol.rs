@@ -1,0 +1,375 @@
+//! Protocol-level MCP tests spawning the `plumb mcp` binary over stdio and talking to it
+//! through the official `rmcp` client SDK.
+
+use std::path::PathBuf;
+use std::process::Command as StdCommand;
+
+use plumb_cli::mcp::RESOURCE_BUNDLED_CASES_URI;
+use plumb_cli::mcp::RESOURCE_CASE_SCHEMA_URI;
+use plumb_cli::mcp::RESOURCE_INSTRUMENTS_URI;
+use plumb_cli::prompt::INVESTIGATE_ARG_SUBJECT;
+use plumb_cli::prompt::INVESTIGATE_PROMPT_NAME;
+use plumb_engine::Finding;
+use plumb_engine::Verdict;
+use plumb_engine::catalogue;
+use plumb_shared::case::CaseDocument;
+use plumb_shared::records::CaseSummary;
+use plumb_shared::records::Page;
+use plumb_shared::records::VerdictCounts;
+use rmcp::ClientLifecycleMode;
+use rmcp::ClientServiceExt as _;
+use rmcp::RoleClient;
+use rmcp::ServiceExt;
+use rmcp::model::CallToolRequestParams;
+use rmcp::model::ContentBlock;
+use rmcp::model::GetPromptRequestParams;
+use rmcp::model::ProtocolVersion;
+use rmcp::model::ReadResourceRequestParams;
+use rmcp::model::ResourceContents;
+use rmcp::service::RunningService;
+use rmcp::transport::TokioChildProcess;
+use serde_json::json;
+use tokio::io::AsyncReadExt as _;
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpListener;
+use tokio::process::Command as TokioCommand;
+
+fn fixture_path() -> PathBuf {
+	PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+		.join("../../plumb_shared/tests/fixtures/harbour-sound.json")
+}
+
+fn json_object(value: &serde_json::Value) -> rmcp::model::JsonObject {
+	value.as_object().cloned().expect("expected JSON object")
+}
+
+fn spawn_plumb_mcp(server_url: Option<&str>, token: Option<&str>) -> TokioCommand {
+	let mut cmd = TokioCommand::new(env!("CARGO_BIN_EXE_plumb"));
+	cmd.env_remove("PLUMB_SERVER_URL");
+	cmd.env_remove("PLUMB_SERVER_TOKEN");
+	if let Some(url) = server_url {
+		cmd.args(["--server", url]);
+	}
+	if let Some(secret) = token {
+		cmd.env("PLUMB_SERVER_TOKEN", secret);
+	}
+	cmd.arg("mcp");
+	cmd
+}
+
+async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()>) {
+	let eval_res = client
+		.call_tool(
+			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
+				{
+					"instrument": "sound.arrival",
+					"inputs": {
+						"distance": 3000.0,
+						"delay": 8.7,
+						"air_temperature": 288.15
+					}
+				}
+			))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(eval_res.is_error, Some(false));
+	assert_ne!(eval_res.content.len(), 0);
+	let structured = eval_res
+		.structured_content
+		.clone()
+		.expect("structuredContent on evaluate_instrument");
+	let finding: Finding = serde_json::from_value(structured.clone()).unwrap();
+	assert_eq!(finding.verdict, Verdict::Holds);
+	assert_ne!(finding.assumptions.len(), 0);
+	assert_ne!(finding.limits.len(), 0);
+
+	let cli_out = StdCommand::new(env!("CARGO_BIN_EXE_plumb"))
+		.args([
+			"check",
+			"evaluate",
+			"sound.arrival",
+			"-i",
+			"distance=3000",
+			"-i",
+			"delay=8.7",
+			"-i",
+			"air_temperature=288.15",
+			"--json",
+		])
+		.output()
+		.unwrap();
+	assert!(cli_out.status.success());
+	let cli_json: serde_json::Value = serde_json::from_slice(&cli_out.stdout).unwrap();
+	assert_eq!(structured, cli_json);
+
+	let fixture_str = fixture_path().to_str().unwrap().to_owned();
+	let valid_res = client
+		.call_tool(
+			CallToolRequestParams::new("validate_case")
+				.with_arguments(json_object(&json!({ "path": fixture_str }))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(valid_res.is_error, Some(false));
+	assert_eq!(
+		valid_res.structured_content.as_ref().unwrap()["valid"],
+		json!(true)
+	);
+
+	let bad_doc = std::fs::read_to_string(fixture_path())
+		.unwrap()
+		.replace("https://example.test/field-notes", "file:///local.html");
+	let invalid_res = client
+		.call_tool(
+			CallToolRequestParams::new("validate_case")
+				.with_arguments(json_object(&json!({ "json": bad_doc }))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(invalid_res.is_error, Some(false));
+	let invalid_struct = invalid_res.structured_content.as_ref().unwrap();
+	assert_eq!(invalid_struct["valid"], json!(false));
+	assert_eq!(invalid_struct["error"]["field"], json!("sources[0].url"));
+
+	let rob_res = client
+		.call_tool(
+			CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(&json!(
+				{
+					"instrument": "sound.arrival",
+					"inputs": { "distance": 3000.0, "delay": 8.7 },
+					"samples": 40,
+					"seed": 11
+				}
+			))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(rob_res.is_error, Some(false));
+	let rob_struct = rob_res.structured_content.as_ref().unwrap();
+	assert!(
+		rob_struct["meaning"]
+			.as_str()
+			.unwrap()
+			.contains("not the probability that the event happened")
+	);
+}
+
+async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClient, ()>) {
+	let out_of_range = client
+		.call_tool(
+			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
+				{
+					"instrument": "sound.arrival",
+					"inputs": { "distance": -10.0 }
+				}
+			))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(out_of_range.is_error, Some(true));
+
+	let unknown_inst = client
+		.call_tool(
+			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
+				{
+					"instrument": "sound.impossible",
+					"inputs": {}
+				}
+			))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(unknown_inst.is_error, Some(true));
+
+	let missing_source = client
+		.call_tool(
+			CallToolRequestParams::new("validate_case").with_arguments(json_object(&json!({}))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(missing_source.is_error, Some(true));
+
+	let resources = client.list_resources(None).await.unwrap();
+	let uris: Vec<&str> = resources.resources.iter().map(|r| r.uri.as_str()).collect();
+	assert!(uris.contains(&RESOURCE_INSTRUMENTS_URI));
+	assert!(uris.contains(&RESOURCE_CASE_SCHEMA_URI));
+	assert!(uris.contains(&RESOURCE_BUNDLED_CASES_URI));
+
+	let inst_res = client
+		.read_resource(ReadResourceRequestParams::new(RESOURCE_INSTRUMENTS_URI))
+		.await
+		.unwrap();
+	assert_eq!(inst_res.contents.len(), 1);
+	let ResourceContents::TextResourceContents { text, .. } = &inst_res.contents[0] else {
+		panic!("expected text resource contents");
+	};
+	let specs: Vec<plumb_engine::InstrumentSpec> = serde_json::from_str(text).unwrap();
+	assert_eq!(specs.len(), catalogue().len());
+
+	let schema_res = client
+		.read_resource(ReadResourceRequestParams::new(RESOURCE_CASE_SCHEMA_URI))
+		.await
+		.unwrap();
+	assert_eq!(schema_res.contents.len(), 1);
+
+	let missing_res = client
+		.read_resource(ReadResourceRequestParams::new("plumb://cases/no-such-case"))
+		.await;
+	assert!(missing_res.is_err());
+
+	let prompts = client.list_prompts(None).await.unwrap();
+	assert!(
+		prompts
+			.prompts
+			.iter()
+			.any(|p| p.name == INVESTIGATE_PROMPT_NAME)
+	);
+
+	let prompt_res = client
+		.get_prompt(
+			GetPromptRequestParams::new(INVESTIGATE_PROMPT_NAME).with_arguments(json_object(
+				&json!({
+					INVESTIGATE_ARG_SUBJECT: "Did the ferry signal cross 3 km of harbour water in 8.7 seconds?"
+				}),
+			)),
+		)
+		.await
+		.unwrap();
+	assert_eq!(prompt_res.messages.len(), 1);
+	let ContentBlock::Text(prompt_text) = &prompt_res.messages[0].content else {
+		panic!("expected text prompt message");
+	};
+	assert!(prompt_text.text.contains("8.7 seconds"));
+	assert!(prompt_text.text.contains("validate_case"));
+
+	let bad_prompt = client
+		.get_prompt(GetPromptRequestParams::new(INVESTIGATE_PROMPT_NAME))
+		.await;
+	assert!(bad_prompt.is_err());
+}
+
+#[tokio::test]
+async fn mcp_protocol_offline_tools_resources_prompt_and_bad_inputs() {
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+
+	let peer = client.peer_info().expect("peer info after handshake");
+	assert_eq!(
+		peer.server_info.as_ref().map(|info| info.name.as_str()),
+		Some("plumb")
+	);
+	assert!(peer.capabilities.tools.is_some());
+	assert!(peer.capabilities.resources.is_some());
+	assert!(peer.capabilities.prompts.is_some());
+
+	let tools = client.list_tools(None).await.unwrap();
+	let tool_names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
+	for expected in [
+		"list_instruments",
+		"describe_instrument",
+		"evaluate_instrument",
+		"find_break_point",
+		"estimate_robustness",
+		"validate_case",
+		"evaluate_case",
+		"list_bundled_cases",
+		"get_case_schema",
+		"create_case_skeleton",
+	] {
+		assert!(
+			tool_names.contains(&expected),
+			"missing tool {expected} in {tool_names:?}"
+		);
+	}
+	assert!(!tool_names.contains(&"server_list_public_cases"));
+	assert!(!tool_names.contains(&"server_get_case"));
+
+	assert_eval_and_validation_tools(&client).await;
+	assert_bad_inputs_resources_and_prompt(&client).await;
+
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_exposes_server_tools_only_when_server_configured() {
+	let raw = std::fs::read_to_string(fixture_path()).unwrap();
+	let document = CaseDocument::from_json(&raw).unwrap();
+	let page = Page {
+		items: vec![CaseSummary {
+			slug: document.slug.clone(),
+			title: document.title.clone(),
+			summary: document.summary.clone(),
+			place: document.place.clone(),
+			time: document.time,
+			illustrative: document.illustrative,
+			public: true,
+			verdicts: VerdictCounts {
+				holds: 1,
+				strained: 0,
+				breaks: 0,
+				cant_tell: 1,
+			},
+		}],
+		next_offset: None,
+	};
+	let page_json = serde_json::to_string(&page).unwrap();
+
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let mock_task = tokio::spawn(async move {
+		let (mut stream, _) = listener.accept().await.unwrap();
+		let mut buf = vec![0_u8; 8192];
+		let n = stream.read(&mut buf).await.unwrap();
+		let req = String::from_utf8_lossy(&buf[..n]);
+		assert!(req.starts_with("POST /rpc/list_public_cases "));
+		let response = format!(
+			"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+			page_json.len(),
+			page_json
+		);
+		stream.write_all(response.as_bytes()).await.unwrap();
+	});
+
+	let url = format!("http://{addr}");
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(Some(&url), Some("tok-1"))).unwrap();
+	let client = ().serve(transport).await.unwrap();
+
+	let tools = client.list_tools(None).await.unwrap();
+	let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
+	assert!(names.contains(&"server_list_public_cases"));
+	assert!(names.contains(&"server_get_case"));
+
+	let listed = client
+		.call_tool(
+			CallToolRequestParams::new("server_list_public_cases")
+				.with_arguments(json_object(&json!({ "limit": 5 }))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(listed.is_error, Some(false));
+	let returned: Page<CaseSummary> =
+		serde_json::from_value(listed.structured_content.unwrap()).unwrap();
+	assert_eq!(returned, page);
+
+	client.cancel().await.unwrap();
+	mock_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_supports_initialize_handshake_for_2025_11_25_clients() {
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	let client = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize).await.unwrap();
+
+	let peer = client.peer_info().expect("peer info after initialize");
+	assert_eq!(peer.protocol_version, ProtocolVersion::V_2025_11_25);
+	assert_eq!(
+		peer.server_info.as_ref().map(|info| info.name.as_str()),
+		Some("plumb")
+	);
+
+	let tools = client.list_tools(None).await.unwrap();
+	assert_eq!(tools.tools.len(), 10);
+
+	client.cancel().await.unwrap();
+}
