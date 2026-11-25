@@ -25,8 +25,8 @@ pub const CASE_JSON_LIMIT: usize = 256 * 1024;
 pub enum CaseDecodeError {
 	/// The document's format is newer than this build supports.
 	#[error(
-		"case format version {0} needs a newer reader (supports through {})",
-		CASE_VERSION
+		"case format version {0} needs a newer reader (supports through {supported})",
+		supported = CASE_VERSION
 	)]
 	NewerVersion(u16),
 	/// The wire data was invalid.
@@ -72,9 +72,6 @@ impl CaseDocument {
 		check_size(json.len())?;
 		let header: Header = serde_json::from_str(json)
 			.map_err(|error| InvalidField::new("document", error.to_string()))?;
-		if header.version > CASE_VERSION {
-			return Err(CaseDecodeError::NewerVersion(header.version));
-		}
 		check_version(header.version)?;
 		if header.version == 1 && header.has_extensions {
 			return Err(InvalidField::new(
@@ -137,15 +134,16 @@ fn check_size(bytes: usize) -> Result {
 	Ok(())
 }
 
-pub(super) fn check_version(version: u16) -> Result {
+pub(super) fn check_version(version: u16) -> std::result::Result<(), CaseDecodeError> {
 	if version > CASE_VERSION {
-		return Err(CaseDecodeError::NewerVersion(version).into());
+		return Err(CaseDecodeError::NewerVersion(version));
 	}
 	if version < MIN_CASE_VERSION {
 		return Err(InvalidField::new(
 			"version",
 			format!("oldest supported case format is {MIN_CASE_VERSION}"),
-		));
+		)
+		.into());
 	}
 	Ok(())
 }
