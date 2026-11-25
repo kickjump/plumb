@@ -233,7 +233,7 @@ async fn collect_tiles(
 						println!(
 							"  Features {first} to {last}: stored {} versions",
 							result.versions_written
-						)
+						);
 					}
 					Err(error) => println!("  Features {first} to {last} unavailable: {error}"),
 				}
@@ -307,7 +307,7 @@ async fn collect_photos(db: &Db, runtime: &AtlasRuntime, site: &Site, now: DateT
 			};
 			match collect_ground(db, &runtime.http, &request).await {
 				Ok(result) if result.captures.is_empty() => {
-					println!("  Ground {from} to {to}: no usable cut-out")
+					println!("  Ground {from} to {to}: no usable cut-out");
 				}
 				Ok(result) => {
 					for capture in result.captures {
