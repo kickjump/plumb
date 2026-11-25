@@ -25,12 +25,16 @@
 //! * for walking, running and cycling on a route that loses no more than 1 m of height per km (the
 //!   World Athletics limit for a record course), the slowest world record set over a duration no
 //!   longer than the time left for moving, plus [`RECORD_HEADROOM`]: someone who held a speed for
-//!   the whole journey held it for that record's time too, so nobody has averaged more for so long. The records come from the record tables of `motion.travel`
+//!   the whole journey has averaged more over that record's time than anyone has, near enough (the
+//!   record curve only falls with time). The records come from the record tables of `motion.travel`
 //!   ([`crate::instruments::motion_travel::MODES`]), and only the rows that are records count, not the
 //!   rows that table estimates. A walker uses the running records where no walking record is short
 //!   enough;
-//! * for walking, running and cycling on a route that loses more height, or for a time shorter than
-//!   any record, the fastest anyone has ridden a bicycle ([`FASTEST_BICYCLE`], paced behind a car):
+//!   For a time shorter than any record, the shortest record bounds a route at least that record's
+//!   distance long (with the shortest plausible path): the route's first stretch is a standing-start
+//!   run of that distance, done in less than the record;
+//! * for walking, running and cycling on a route that loses more height, or that is shorter in time
+//!   and distance than any record, the fastest anyone has ridden a bicycle ([`FASTEST_BICYCLE`], paced behind a car):
 //!   downhill a person can beat every record set on the flat, so the records do not bound them;
 //! * for a car, van or lorry, the land speed record ([`LAND_SPEED_RECORD`]): no record of the
 //!   fastest average over a journey of a given length exists for vehicles (the Cannonball Run
@@ -147,30 +151,49 @@ const PEOPLE: [((f64, f64, f64), f64); 3] = [
 	((3.5, 5.0, 6.5), 9.0),
 ];
 
-/// The ceiling a people mode's (1 to 3) records set for a journey of `duration` seconds, m/s: the
-/// slowest record set over a time no longer than `duration` (whoever holds a speed for longer has
-/// held it for that record's time too), plus [`RECORD_HEADROOM`]; `None` if no record is that
-/// short. Only records count, never the estimated rows of the table, and records are never
-/// interpolated between.
-fn record_ceiling(mode: usize, duration: f64) -> Option<f64> {
+/// The ceiling a people mode's (1 to 3) records set for a journey of `duration` seconds over a
+/// route at least `length` metres long, m/s, plus [`RECORD_HEADROOM`]:
+///
+/// * the slowest record set over a time no longer than `duration`: nobody has averaged more over
+///   that record's time, and the record curve only falls with time;
+/// * for a journey shorter than every record, the shortest record if the route is at least that
+///   record's distance: the route's first stretch is a run of that distance from a standing start,
+///   and it took less than the record. A route that long and that quick needs more than the
+///   record's average speed, so the record bounds it;
+/// * otherwise `None`.
+///
+/// Only records count, never the estimated rows of the table, and records are never interpolated
+/// between.
+fn record_ceiling(mode: usize, duration: f64, length: f64) -> Option<f64> {
 	let rows = &MODES[mode - 1].ceiling[RECORD_ROWS[mode - 1].clone()];
-	rows.iter()
+	let slowest = rows
+		.iter()
 		.filter(|&&(t, _)| t <= duration)
 		.map(|&(_, v)| v)
-		.reduce(f64::min)
-		.map(|v| v * RECORD_HEADROOM)
+		.reduce(f64::min);
+	let shortest = rows
+		.iter()
+		.min_by(|a, b| a.0.total_cmp(&b.0))
+		.filter(|&&(t, v)| t * v <= length)
+		.map(|&(_, v)| v);
+	slowest.or(shortest).map(|v| v * RECORD_HEADROOM)
 }
 
 /// The speeds for a mode (1 to 3 people, 4 and 5 vehicles) on a road type (1 to 3) over a journey of
-/// `duration` seconds on a route that loses `drop` metres of height per metre of its length.
-pub fn speeds(mode: usize, road: usize, duration: f64, drop: f64) -> Speeds {
+/// `duration` seconds on a route at least `length` metres long that loses `drop` metres of height
+/// per metre of its length.
+pub fn speeds(mode: usize, road: usize, duration: f64, length: f64, drop: f64) -> Speeds {
 	if mode <= 3 {
 		let (typical, credible) = PEOPLE[mode - 1];
 		let record = (drop <= RECORD_COURSE_DROP)
 			.then(|| {
-				record_ceiling(mode, duration)
+				record_ceiling(mode, duration, length)
 					// No walking record is that short: nobody walks faster than the running records.
-					.or_else(|| (mode == 1).then(|| record_ceiling(2, duration)).flatten())
+					.or_else(|| {
+						(mode == 1)
+							.then(|| record_ceiling(2, duration, length))
+							.flatten()
+					})
 			})
 			.flatten();
 		let (ceiling, ceiling_kind) = record.map_or((FASTEST_BICYCLE, Ceiling::Bicycle), |v| {
@@ -192,11 +215,11 @@ pub fn speeds(mode: usize, road: usize, duration: f64, drop: f64) -> Speeds {
 	}
 }
 
-/// What sets the ceiling, as a phrase that finishes "the fastest ...".
+/// What sets the ceiling, as a noun phrase.
 fn ceiling_words(kind: Ceiling) -> &'static str {
 	match kind {
 		Ceiling::Record => {
-			"the slowest world record for this kind of traveller over as long as this or less, on a course that loses no more than 1 m of height per km, with 1% of headroom"
+			"a world record for this kind of traveller on a course that loses no more than 1 m of height per km, with 1% of headroom: the slowest set over as long as this or less or, for a journey quicker than every record, the shortest record, which the route's first stretch would have beaten"
 		}
 		Ceiling::Bicycle => {
 			"the fastest anyone has ever ridden a bicycle (paced behind a car), which bounds a person whatever the slope, where no record does"
@@ -322,7 +345,6 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		String::new()
 	};
 	let required = length / moving;
-	let s = speeds(mode, road, moving, height_lost / length);
 	let sp = spec();
 	// The best case takes the shortest path the plausible range of the tolerance allows.
 	let tolerance_best = sp
@@ -331,6 +353,13 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		.find(|i| i.key == "route_length_tolerance")
 		.map_or(tolerance, |i| tolerance.max(i.plausible.high));
 	let required_best = required * (1.0 - tolerance_best);
+	let s = speeds(
+		mode,
+		road,
+		moving,
+		length * (1.0 - tolerance_best),
+		height_lost / length,
+	);
 
 	let mut b = FindingBuilder::new(InstrumentId::RouteTime, &sp.claim);
 	b.margin(
@@ -502,10 +531,10 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::CantTell => {
 				format!(
-					"{base}, and the engine's estimate of the most an ordinary journey averages is {}: this needs more than that, but not more than {} ({}), so it would take an exceptional effort or an unusually fast journey, which the check cannot rule out.",
+					"{base}, and the engine's estimate of the most an ordinary journey averages is {}: this needs more than that, but less than the ceiling of {}, {}, so it would take an exceptional effort or an unusually fast journey, which the check cannot rule out.",
 					Unit::MetrePerSecond.show(s.credible),
-					ceiling_words(s.ceiling_kind),
-					Unit::MetrePerSecond.show(s.ceiling)
+					Unit::MetrePerSecond.show(s.ceiling),
+					ceiling_words(s.ceiling_kind)
 				)
 			}
 			Verdict::Breaks => {

@@ -95,7 +95,7 @@ fn a_fast_drive_is_cant_tell_and_only_the_land_speed_record_breaks_it() {
 	for speed in [45.0, 55.0, 100.0] {
 		let f = at(speed, 3.0);
 		assert_eq!(f.verdict, Verdict::CantTell, "{speed}: {}", f.summary);
-		assert!(f.summary.contains("cannot rule it out"), "{}", f.summary);
+		assert!(f.summary.contains("cannot rule out"), "{}", f.summary);
 	}
 	// The review's cases, each an ordinary fast drive: 70 km in 20 min on a motorway (210 km/h on an
 	// unrestricted Autobahn), 20 km in 8 min on ordinary roads, 10 km in 6 min in a city. None is
@@ -199,7 +199,8 @@ fn only_records_bound_people_not_the_rows_motion_travel_estimates() {
 		1e-9,
 		"24-hour record",
 	);
-	// Under 9.58 s no running record exists: the bicycle ceiling bounds a sprinter.
+	// Quicker than 9.58 s and shorter than 100 m, no running record bounds a sprinter: the bicycle
+	// ceiling does.
 	let f = evaluate(I::RouteTime, &drive(60.0, 6.0, 2.0, 3.0)).unwrap();
 	close(
 		fact(&f, "record_speed"),
@@ -233,10 +234,21 @@ fn people_use_the_world_records_of_motion_travel() {
 	);
 	// A record run is more than an ordinary effort but is not ruled out.
 	assert_eq!(runner.verdict, Verdict::CantTell);
-	// No walking record is as short as 9.58 s, so a walker is held to the running records: 100 m in
-	// 8 s (12.5 m/s, 11.25 m/s over a path 10% shorter) beats the 100 m record and breaks.
-	let walker = evaluate(I::RouteTime, &drive(100.0, 8.0, 1.0, 3.0)).unwrap();
+	// No record of any kind is as short as 8 s, so a journey that quick is bounded only through its
+	// first stretch: a route of at least 100 m (with the path 10% shorter) done in 8 s ran its first
+	// 100 m from a standing start in under 8 s, against the 9.58 s record. A walker is held to the
+	// running records. 120 m in 8 s breaks; 100 m in 8 s may be only 90 m, which no record bounds,
+	// so it is left to the bicycle ceiling and cannot be told apart.
+	let walker = evaluate(I::RouteTime, &drive(120.0, 8.0, 1.0, 3.0)).unwrap();
 	assert_eq!(walker.verdict, Verdict::Breaks, "{}", walker.summary);
+	assert!(
+		walker.summary.contains("shortest record"),
+		"{}",
+		walker.summary
+	);
+	let short = evaluate(I::RouteTime, &drive(100.0, 8.0, 1.0, 3.0)).unwrap();
+	assert_eq!(short.verdict, Verdict::CantTell, "{}", short.summary);
+	assert!(short.summary.contains("bicycle"), "{}", short.summary);
 	// The road type does not matter to people.
 	let walker_city = evaluate(I::RouteTime, &drive(100.0, 9.58, 1.0, 1.0)).unwrap();
 	close(
