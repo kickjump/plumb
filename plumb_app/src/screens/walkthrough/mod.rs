@@ -49,6 +49,7 @@ use crate::ui::investigation::Title;
 use crate::ui::sheet::Detent;
 use crate::ui::walkthrough::WalkthroughFrame;
 use crate::ui::walkthrough::citation_label;
+use crate::ui::walkthrough::claim_citation;
 use crate::ui::walkthrough::evidence_square;
 use crate::ui::walkthrough::notice;
 use crate::ui::walkthrough::plot_tag;
@@ -329,7 +330,7 @@ fn WalkthroughScreen(
 		Content::Insert { balance, closing } => InsertHeader(stop.ordinal, balance.len(), closing),
 	};
 	let details = match stop.content {
-		Content::Author => AuthoredDetails(document, current_scene, &navigation),
+		Content::Author => AuthoredDetails(&detail, current_scene, &navigation),
 		Content::Insert { balance, closing } => {
 			InsertDetails(document, balance, stop.ordinal, closing)
 		}
@@ -341,6 +342,7 @@ fn WalkthroughScreen(
 	let controls = View()
 		.class("gap-1")
 		.child(close)
+		.child(Title("Walkthrough".into()).class("hidden min-[1000px]:flex"))
 		.child(CopyText(playback.title.into()).class("font-semibold"))
 		.child(Caption("The author's account, not a Plumb finding".into()))
 		.child(Caption(author))
@@ -417,10 +419,11 @@ fn AuthoredHeader(step: &WalkthroughStep, ordinal: usize, total: usize) -> Eleme
 
 #[component]
 fn AuthoredDetails(
-	document: &CaseDocument,
+	detail: &CaseDetail,
 	step: &WalkthroughStep,
 	navigation: &Navigation,
 ) -> Element {
+	let document = &detail.document;
 	let scope = (&document.slug, &step.id);
 	let mut items = Vec::new();
 	items.extend(step.narration.iter().enumerate().map(|(index, sentence)| {
@@ -431,8 +434,23 @@ fn AuthoredDetails(
 				sentence
 					.claim_ids
 					.iter()
-					.filter_map(|id| document.claims.iter().find(|claim| &claim.id == id))
-					.map(|claim| claim_link(navigation, document, claim)),
+					.filter_map(|id| {
+						document
+							.claims
+							.iter()
+							.enumerate()
+							.find(|(_, claim)| &claim.id == id)
+					})
+					.map(|(number, claim)| {
+						citation_route(navigation, document, claim).child(claim_citation(
+							number + 1,
+							claim.statement.clone(),
+							detail
+								.findings
+								.get(&claim.id)
+								.map(|finding| finding.verdict),
+						))
+					}),
 			)
 			.children(
 				sentence
@@ -578,6 +596,10 @@ fn InsertDetails<'a>(
 }
 
 fn claim_link(navigation: &Navigation, document: &CaseDocument, claim: &Claim) -> Element {
+	citation_route(navigation, document, claim).child(citation_label(claim.statement.clone()))
+}
+
+fn citation_route(navigation: &Navigation, document: &CaseDocument, claim: &Claim) -> Element {
 	navigation
 		.link(
 			ClaimRoute {
@@ -587,7 +609,6 @@ fn claim_link(navigation: &Navigation, document: &CaseDocument, claim: &Claim) -
 			claim.statement.clone(),
 		)
 		.class("min-h-11 justify-center")
-		.child(citation_label(claim.statement.clone()))
 }
 
 fn source_link(source: &CaseSource, location: &impl std::hash::Hash) -> Element {

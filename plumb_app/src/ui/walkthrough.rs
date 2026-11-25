@@ -1,6 +1,7 @@
 //! Paper slips and navigation marks for a case walkthrough.
 
 use leptoskit::prelude::*;
+use plumb_engine::Verdict;
 
 use super::controls::Divider;
 use super::ink;
@@ -219,6 +220,26 @@ pub(crate) fn plot_tag(id: String, label: String, attribution: &'static str) -> 
 
 pub(crate) fn citation_label(title: String) -> Element {
 	CopyText(title).class("font-semibold")
+}
+
+pub(crate) fn claim_citation(number: usize, title: String, verdict: Option<Verdict>) -> Element {
+	let pen = verdict.map_or(color::INK, |verdict| super::verdict::style(verdict).colour);
+	View()
+		.class("flex-row items-center gap-2")
+		.child(
+			View()
+				.class("relative w-7 h-7 shrink-0 items-center justify-center")
+				.aria_hidden(true)
+				.child(ink::ellipse(
+					28.0,
+					28.0,
+					ink::tone(pen),
+					Some(ink::THEME.paper()),
+					number as i64,
+				))
+				.child(Caption(number.to_string())),
+		)
+		.child(CopyText(title).class("flex-1"))
 }
 
 pub(crate) fn notice(text: &'static str) -> Element {
