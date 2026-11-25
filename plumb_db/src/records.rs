@@ -1,5 +1,7 @@
 //! Cases and the records people add to them.
 
+#[cfg(feature = "server")]
+mod read_case;
 mod release;
 
 use leptoskit_auth::Account;
@@ -15,6 +17,8 @@ use leptoskit_db::table;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::records::AnswerContent;
 use plumb_shared::records::ClipOrigin;
+#[cfg(feature = "server")]
+pub use read_case::*;
 pub use release::*;
 
 /// A case with indexed metadata and its versioned document.

@@ -25,6 +25,9 @@ pub const LEDGER_EPISTEMIC_NOTE: &str = "Motive is not proof. Gains, losses, and
 /// Shown beside every set of precedents.
 pub const PRECEDENT_SELECTION_NOTE: &str = "These examples were selected for context. They do not establish how often either account fails.";
 
+/// Display with every explainer, outside its authored content.
+pub const EXPLAINER_NOTICE: &str = "Written by an agent. This is not a Plumb finding.";
+
 /// Shown when an explanation has no contrary rows in the case's matrix.
 pub const NO_CONTRARY_EVIDENCE_NOTE: &str = "No contrary evidence is recorded in this matrix.";
 
@@ -219,6 +222,30 @@ pub struct PrecedentSet {
 	pub missing_direction_reason: Option<String>,
 	/// Documented precedents (at least one).
 	pub items: Vec<Precedent>,
+}
+
+/// Counts within the selected precedents, for display beside the selection notice.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PrecedentDirectionCounts {
+	/// Examples where the official account fell.
+	pub official_account_fell: usize,
+	/// Examples where the alternative theory fell.
+	pub alternative_theory_fell: usize,
+}
+
+impl PrecedentSet {
+	/// Counts precedents in each direction. Mixed or unresolved outcomes are separate.
+	pub fn direction_counts(&self) -> PrecedentDirectionCounts {
+		let mut counts = PrecedentDirectionCounts::default();
+		for precedent in &self.items {
+			match precedent.outcome {
+				PrecedentOutcome::OfficialAccountFell => counts.official_account_fell += 1,
+				PrecedentOutcome::AlternativeTheoryFell => counts.alternative_theory_fell += 1,
+				PrecedentOutcome::MixedOrUnresolved => {}
+			}
+		}
+		counts
+	}
 }
 
 /// A position on or above Earth's WGS 84 ellipsoid.

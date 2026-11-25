@@ -16,7 +16,7 @@ path = "src/main.rs"
 chrono.workspace = true
 clap.workspace = true
 plumb_engine = { path = "../plumb_engine" }
-plumb_shared = { path = "../../plumb_shared" }
+plumb_shared = { path = "../../plumb_shared", features = ["case-renderer"] }
 reqwest.workspace = true
 rmcp.workspace = true
 schemars.workspace = true

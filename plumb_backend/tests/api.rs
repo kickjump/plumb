@@ -646,7 +646,7 @@ async fn the_merged_bundle_updates_a_legacy_row_and_is_idempotent() {
 	assert_eq!(row.document.0, document);
 	assert!(row.public);
 	let receipt = row.last_release().unwrap();
-	assert_eq!(receipt.source, ReleaseSource::MergedBundle);
+	assert_eq!(receipt.source, ReleaseSource::BundledBuild);
 	assert_eq!(receipt.revision, document.revision().unwrap());
 
 	plumb_backend::publish_bundled_cases(&server.db)
@@ -780,6 +780,109 @@ async fn a_case_requires_owner_release_for_each_revision() {
 		.await;
 	let rereleased: CaseDetail = server.call("get_case", None, json!({"slug": slug})).await;
 	assert!(rereleased.public);
+
+	for (token, expected) in [
+		(None, StatusCode::UNAUTHORIZED),
+		(Some(neighbour.as_str()), StatusCode::NOT_FOUND),
+	] {
+		server
+			.rejected("withdraw_case", token, json!({"slug": slug}), expected)
+			.await;
+	}
+	server
+		.call::<()>("withdraw_case", Some(&owner), json!({"slug": slug}))
+		.await;
+	server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": slug}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	let withdrawn: CaseDetail = server
+		.call("get_case", Some(&owner), json!({"slug": slug}))
+		.await;
+	assert!(!withdrawn.public);
+	server
+		.call::<()>(
+			"release_case",
+			Some(&owner),
+			json!({"slug": slug, "revision": revision}),
+		)
+		.await;
+	let published: CaseDetail = server.call("get_case", None, json!({"slug": slug})).await;
+	assert!(published.public);
+}
+
+#[tokio::test]
+async fn bundle_import_withdraws_removed_cases() {
+	let server = Server::start().await;
+	plumb_backend::publish_bundled_cases(&server.db)
+		.await
+		.unwrap();
+	let db = server
+		.db
+		.system("stage a public case from an obsolete bundle");
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	let revision = document.revision().unwrap();
+	let mut owned = document.clone();
+	owned.slug = "owned-harbour".into();
+	server.publish_fixture(owned).await;
+	NewCase::from_document(document, None)
+		.insert(&db)
+		.await
+		.unwrap();
+	db.execute(Statement::new(
+		"UPDATE cases SET public = 1, release = json_set((SELECT release FROM cases WHERE slug = 'starship-flight-15'), '$.revision', ?1) WHERE slug = 'harbour-sound'",
+		vec![DbValue::Text(revision)],
+	)).await.unwrap();
+	let previously_public: CaseDetail = server
+		.call("get_case", None, json!({"slug": "harbour-sound"}))
+		.await;
+	assert!(previously_public.public);
+	plumb_backend::publish_bundled_cases(&server.db)
+		.await
+		.unwrap();
+	server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": "harbour-sound"}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	let retained = Case::query()
+		.filter(|row| row.slug.eq("harbour-sound"))
+		.one(&db)
+		.await
+		.unwrap();
+	assert!(retained.last_release().is_some());
+	let owned: CaseDetail = server
+		.call("get_case", None, json!({"slug": "owned-harbour"}))
+		.await;
+	assert!(owned.public);
+}
+
+#[tokio::test]
+async fn release_schema_rollback_preserves_version_two_cases() {
+	let server = Server::start().await;
+	plumb_backend::publish_bundled_cases(&server.db)
+		.await
+		.unwrap();
+	let error = server
+		.db
+		.rollback(plumb_db::MIGRATIONS, 1)
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("restore_a_pre_upgrade_backup"),
+		"{error}"
+	);
+	let case: CaseDetail = server
+		.call("get_case", None, json!({"slug": "starship-flight-15"}))
+		.await;
+	assert_eq!(case.document.version, 2);
 }
 
 #[tokio::test]
@@ -801,6 +904,9 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 		.await
 		.unwrap();
 	server
+		.publish_fixture(CaseDocument::from_json(FIXTURE).unwrap())
+		.await;
+	server
 		.db
 		.system("simulate a newer stored case format")
 		.execute(Statement::new(
@@ -818,7 +924,6 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 	question["input"]["case_slug"] = json!("starship-flight-15");
 	for (operation, token, input) in [
 		("get_case", None, json!({"slug": "starship-flight-15"})),
-		("list_public_cases", None, json!({})),
 		("ask_question", Some(token.as_str()), question),
 	] {
 		let result = server
@@ -830,4 +935,28 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 			"{operation}"
 		);
 	}
+	let public: Value = server.call("list_public_cases", None, json!({})).await;
+	assert_eq!(public["items"].as_array().unwrap().len(), 1);
+	assert_eq!(public["items"][0]["slug"], "harbour-sound");
+	assert_eq!(public["skipped_newer"], 1);
+	let first: Value = server
+		.call(
+			"list_public_cases",
+			None,
+			json!({"page": {"offset": 0, "limit": 1}}),
+		)
+		.await;
+	assert_eq!(first["next_offset"], 1);
+	let last: Value = server
+		.call(
+			"list_public_cases",
+			None,
+			json!({"page": {"offset": 1, "limit": 1}}),
+		)
+		.await;
+	assert_eq!(last["next_offset"], Value::Null);
+	assert_eq!(
+		first["skipped_newer"].as_u64().unwrap() + last["skipped_newer"].as_u64().unwrap(),
+		1
+	);
 }

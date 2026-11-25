@@ -283,7 +283,13 @@ fn precedents_have_both_directions_or_a_reason_and_no_rate_field() {
 	);
 	case["precedents"]["missing_direction_reason"] =
 		json!("No documented alternative case was found.");
-	CaseDocument::from_json(&case.to_string()).unwrap();
+	let case_with_one_direction = CaseDocument::from_json(&case.to_string()).unwrap();
+	let counts = case_with_one_direction
+		.precedents
+		.unwrap()
+		.direction_counts();
+	assert_eq!(counts.official_account_fell, 1);
+	assert_eq!(counts.alternative_theory_fell, 0);
 
 	case["precedents"]["selection"] =
 		json!({"kind": "exhaustive", "rate_note": "Four times in five."});
@@ -333,6 +339,19 @@ fn walkthrough_balance_comes_from_the_matrix_even_for_undeclared_explanations() 
 		Some(PlaybackStep::ClosingBalance(balance))
 			if balance.iter().any(|item| item.hypothesis.id == "guidance-fault")
 	));
+}
+
+#[test]
+fn walkthrough_requires_at_least_one_explanation() {
+	let mut case = starship_json();
+	case["hypotheses"] = json!([]);
+	for row in case["evidence"].as_array_mut().unwrap() {
+		row["fits"] = json!({});
+	}
+	for step in case["walkthrough"]["steps"].as_array_mut().unwrap() {
+		step["hypothesis_ids"] = json!([]);
+	}
+	assert_eq!(parse_err(&case).field, "walkthrough");
 }
 
 #[test]
@@ -389,10 +408,26 @@ fn explainer_admission_uses_the_renderer_and_refuses_streaming_repair() {
 			"partial document",
 		),
 		("![Example](https://example.test/preview.png)", "image"),
+		(
+			r#"<Var name="email" value="" /><TextField bind="email" label="Email address" />"#,
+			"TextField",
+		),
+		(
+			r#"<Var name="amount" value={0} /><NumberField bind="amount" />"#,
+			"NumberField",
+		),
+		(
+			r#"<Var name="email" value="" /><Var name="more" value={false} /><Show when={more}><TextField bind="email" /></Show>"#,
+			"TextField",
+		),
 	] {
 		let mut changed = doc.clone();
 		changed.explainers[0].body = body.into();
 		let error = changed.validate_explainer_rendering().unwrap_err();
+		assert_eq!(error.field, "explainers[0].body");
 		assert!(error.message.contains(diagnostic), "{error}");
 	}
+	let mut example = doc;
+	example.explainers[0].body = "This example quotes `<TextField>` as literal code.".into();
+	example.validate_explainer_rendering().unwrap();
 }

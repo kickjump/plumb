@@ -793,7 +793,7 @@ fn sampling_baseline(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Baseline>
 ///
 /// Document validation failures are carried in the returned [`ValidateCaseOutput`].
 pub fn validate_case(raw: &str) -> ValidateCaseOutput {
-	match CaseDocument::from_json(raw) {
+	match admitted_case(raw) {
 		Ok(document) => {
 			ValidateCaseOutput {
 				valid: true,
@@ -827,7 +827,7 @@ pub fn validate_case(raw: &str) -> ValidateCaseOutput {
 /// Returns [`CliError::Validation`] if the case document fails validation,
 /// or [`CliError::Engine`] if an instrument rejects a claim's inputs.
 pub fn evaluate_case(raw: &str) -> Result<EvaluateCaseOutput> {
-	let document = CaseDocument::from_json(raw)?;
+	let document = admitted_case(raw)?;
 	let mut counts = VerdictCounts::default();
 	let mut claims = Vec::with_capacity(document.claims.len());
 
@@ -873,6 +873,12 @@ pub fn evaluate_case(raw: &str) -> Result<EvaluateCaseOutput> {
 		counts,
 		claims,
 	})
+}
+
+fn admitted_case(raw: &str) -> plumb_shared::validation::Result<CaseDocument> {
+	let document = CaseDocument::from_json(raw)?;
+	document.validate_explainer_rendering()?;
+	Ok(document)
 }
 
 pub(crate) fn bundled_documents() -> Result<Vec<CaseDocument>> {

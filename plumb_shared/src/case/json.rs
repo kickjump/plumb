@@ -20,6 +20,29 @@ use crate::validation::Result;
 /// The maximum size of one case's JSON, in bytes.
 pub const CASE_JSON_LIMIT: usize = 256 * 1024;
 
+/// Why a case could not be decoded by this reader.
+#[derive(Debug, thiserror::Error)]
+pub enum CaseDecodeError {
+	/// The document's format is newer than this build supports.
+	#[error(
+		"case format version {0} needs a newer reader (supports through {})",
+		CASE_VERSION
+	)]
+	NewerVersion(u16),
+	/// The wire data was invalid.
+	#[error(transparent)]
+	Invalid(#[from] InvalidField),
+}
+
+impl From<CaseDecodeError> for InvalidField {
+	fn from(error: CaseDecodeError) -> Self {
+		match error {
+			CaseDecodeError::NewerVersion(_) => Self::new("version", error.to_string()),
+			CaseDecodeError::Invalid(error) => error,
+		}
+	}
+}
+
 impl<'de> Deserialize<'de> for CaseDocument {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
 		let json = Box::<RawValue>::deserialize(deserializer)?;
@@ -39,16 +62,26 @@ impl CaseDocument {
 		Ok(document)
 	}
 
-	fn decode_json(json: &str) -> Result<Self> {
+	/// Decodes the case wire format with a typed version error. Stored rows were
+	/// checked for semantic validity on write; untrusted imports must use [`Self::from_json`].
+	///
+	/// # Errors
+	///
+	/// Returns an unsupported version or the first wire format violation.
+	pub fn decode_json(json: &str) -> std::result::Result<Self, CaseDecodeError> {
 		check_size(json.len())?;
 		let header: Header = serde_json::from_str(json)
 			.map_err(|error| InvalidField::new("document", error.to_string()))?;
+		if header.version > CASE_VERSION {
+			return Err(CaseDecodeError::NewerVersion(header.version));
+		}
 		check_version(header.version)?;
 		if header.version == 1 && header.has_extensions {
 			return Err(InvalidField::new(
 				"version",
 				"format version 2 is required for extended investigation sections",
-			));
+			)
+			.into());
 		}
 
 		let mut decoder = serde_json::Deserializer::from_str(json);
@@ -106,12 +139,7 @@ fn check_size(bytes: usize) -> Result {
 
 pub(super) fn check_version(version: u16) -> Result {
 	if version > CASE_VERSION {
-		return Err(InvalidField::new(
-			"version",
-			format!(
-				"case format version {version} needs a newer reader (supports through {CASE_VERSION})"
-			),
-		));
+		return Err(CaseDecodeError::NewerVersion(version).into());
 	}
 	if version < MIN_CASE_VERSION {
 		return Err(InvalidField::new(

@@ -1013,6 +1013,7 @@
           "tilt_deg": 58
         },
         "moment": "2026-11-13T22:53:46Z",
+        "hypothesis_ids": ["low-fuel-boostback", "guidance-worked"],
         "visible_claim_ids": ["booster-loss", "booster-explosion-seen-from-brownsville", "heard-in-brownsville"],
         "paths": [
           {

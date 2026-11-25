@@ -76,6 +76,33 @@ fn starship_case_is_bundled_and_valid() {
 }
 
 #[test]
+fn booster_loss_stop_balances_both_reported_explanations() {
+	let case = document();
+	let playback = case.walkthrough_playback().unwrap().unwrap();
+	let balance = playback
+		.steps
+		.iter()
+		.find_map(|playback| {
+			match playback {
+				plumb_shared::case::PlaybackStep::Authored { step, balance }
+					if step.id == "booster-loss" =>
+				{
+					Some(balance)
+				}
+				_ => None,
+			}
+		})
+		.unwrap();
+	assert_eq!(
+		balance
+			.iter()
+			.map(|item| item.hypothesis.id.as_str())
+			.collect::<Vec<_>>(),
+		["low-fuel-boostback", "guidance-worked"],
+	);
+}
+
+#[test]
 fn every_physics_claim_evaluates() {
 	let mut physics = 0;
 

@@ -5162,6 +5162,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "leptoskit_agent_ui",
+ "markdown",
  "plumb_engine",
  "schemars",
  "serde",

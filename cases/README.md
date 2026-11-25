@@ -8,7 +8,9 @@ stable evidence IDs. A reader that supports this format checks the version befor
 decoding the case fields. Upgrade older clients before serving them version 2.
 Clients shipped before this version check can report an unknown JSON field.
 
-Run the same admission checks as the server before submitting a case.
+Run the same admission checks as the server before submitting a case. The CLI
+commands `plumb cases validate` and `plumb cases evaluate` and their MCP
+counterparts run explainer admission, as does the standalone validator.
 
 ```sh
 cargo run -p plumb_shared --features case-renderer --bin validate-case -- cases/starship-flight-15.json
@@ -34,12 +36,14 @@ The case file carries bylines. The server keeps visibility and release receipts 
 the stored row. An owned case starts private. Its signed-in owner can release
 the revision they reviewed. The server records the account, time and SHA-256 of
 the canonical case JSON. Editing the document sends it back to private, even if
-a later edit restores the earlier text. Show a case's visibility from the store
-and label its bylines “Declared authors.”
+a later edit restores the earlier text. The owner can withdraw a release at any
+time. Show a case's visibility from the store and label its bylines “Declared
+authors.”
 
-The repository's bundled cases are released by merge. Add the file to
+The public bundle comes from the files compiled into the running build. Add the file to
 `BUNDLED_CASES` in [case.rs](../plumb_shared/src/case.rs) only when it is ready to
-ship to server and offline readers. The importer records a merged-bundle release.
+ship to server and offline readers. The importer records a `bundled_build`
+release and makes omitted bundle rows private on startup.
 
 ## Who-benefits ledger
 
@@ -72,13 +76,14 @@ for every hypothesis. Show actor identity and entry excerpts separately. Display
 Include both directional outcomes or supply `missing_direction_reason` for the
 one that is absent. Add `time_to_resolution: {"min_days":3,"max_days":5}` only
 when the range is known. Present these as selected examples with
-`PRECEDENT_SELECTION_NOTE`, and show the missing direction and its reason.
-Editorial review checks the selection and removes rate claims from the prose.
+`PRECEDENT_SELECTION_NOTE` and the two counts from `PrecedentSet::direction_counts()`.
+Show any missing direction and its reason. Editorial review checks the selection
+for padding and removes rate claims from the prose.
 
 ## Globe walkthrough
 
-`walkthrough` has a `title` and up to 32 stops. Here is one stop using IDs from
-the harbour fixture.
+`walkthrough` has a `title` and up to 32 stops. Its case needs at least one
+hypothesis. Here is one stop using IDs from the harbour fixture.
 
 ```json
 {
@@ -113,14 +118,15 @@ Across the walkthrough the limits are 10 minutes, 512 path points, 128 marks and
 32 KiB of visible text. Review the captions, sentences, timings and plots against
 their sources. Declare every explanation presented by a stop.
 
-All playback and exports use `CaseDocument::walkthrough_playback()`. Alongside
+Any player or exporter must use `CaseDocument::walkthrough_playback()`. Alongside
 each declared explanation, show the generated `does_not_fit` rows, their text
 and their own citations. Show `NO_CONTRARY_EVIDENCE_NOTE` when the playback
 result is `NoneRecorded`. Show the closing balance for
 explanations the author did not declare. The balance comes from the current
 matrix. Give each row it uses a unique stable `id` next to `text`, `source_ids`
-and `fits`. Old rows can omit IDs. Review how the case classifies or omits
-evidence, and whether narrated statements agree with the citations.
+and `fits`. Old rows can omit IDs. The current RPC, CLI and MCP document readers
+return case data. Review how the case classifies or omits evidence, and whether
+narrated statements agree with the citations.
 
 ## Explainers
 
@@ -132,12 +138,19 @@ with components. A small body could be
 explanation to the case and display its citations with it.
 
 The shared format checks claims, sources and byte budgets (32 KiB per body,
-64 KiB combined). The feature-gated renderer checks admission on server writes
-and in `validate-case`. It refuses partial parses and renderer diagnostics.
-Playback uses a fresh `case_explainer_renderer()` with its default evaluation
-budgets, local document state and images and host actions disabled. The renderer
-styles inline links as text. Use cited case sources for links a reader can open.
-Show a clear error if an interactive formula later fails.
+64 KiB combined). Admission refuses typed-input fields, partial parses and
+renderer diagnostics. Any explainer player must use a fresh
+`case_explainer_renderer()` with evaluation budgets and local document state.
+Images, host actions, typed-input components and inline renderer errors are
+disabled. Show `EXPLAINER_NOTICE` outside the authored content alongside the
+citations. The renderer styles inline links as text. Use cited case sources for
+links a reader can open.
+
+Editorial review checks that titles, callouts and statistics cannot be mistaken
+for product UI or an engine verdict. It checks any agent-calculated physics,
+tests interactions for hidden or one-sided evidence, and compares link labels
+with their cited targets. The renderer can enforce the interface rules. A person
+has to check what the explainer asks the reader to believe or do.
 
 ## Refreshing the schema
 

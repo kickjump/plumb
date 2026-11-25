@@ -30,7 +30,7 @@ use super::Case;
 use super::NewCase;
 
 #[cfg(feature = "server")]
-const BUNDLE_IMPORT: &str = "import cases released by repository merge";
+const BUNDLE_IMPORT: &str = "import cases compiled into this build";
 
 /// How this case revision was released.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,8 +38,9 @@ const BUNDLE_IMPORT: &str = "import cases released by repository merge";
 pub enum ReleaseSource {
 	/// The signed-in owner explicitly released the revision.
 	Owner(Id<Account>),
-	/// The revision was merged into the repository's public bundle.
-	MergedBundle,
+	/// The revision was compiled into this build's public bundle.
+	#[serde(alias = "merged_bundle")]
+	BundledBuild,
 }
 
 /// A trusted record of the revision and the time of release.
@@ -139,7 +140,7 @@ impl Case {
 					false
 				}
 			}
-			ReleaseSource::MergedBundle => {
+			ReleaseSource::BundledBuild => {
 				cx.reason() == Some(BUNDLE_IMPORT)
 					&& self.owner_id.is_none()
 					&& old.is_none_or(|row| row.owner_id.is_none())
@@ -152,7 +153,29 @@ impl Case {
 	}
 }
 
-/// Imports exactly the public case bundle compiled from the merged repository.
+/// Withdraws an owned case, retaining the receipt as release history.
+///
+/// # Errors
+///
+/// Returns a database error if the private transition cannot be saved.
+#[cfg(feature = "server")]
+pub async fn withdraw_owned_case(
+	tx: &Tx,
+	owner: Id<Account>,
+	slug: &str,
+) -> leptoskit_db::Result<bool> {
+	let withdrawn = Case::update()
+		.filter(|row| row.owner_id.eq(Some(owner)) & row.slug.eq(slug))
+		.set(|row| row.public, false)
+		.set(|row| row.updated_at, now())
+		// This only removes visibility and works even for an unreadable document.
+		.allow_skipping_hooks()
+		.run(tx)
+		.await?;
+	Ok(withdrawn > 0)
+}
+
+/// Imports exactly the public case bundle compiled into this build.
 ///
 /// # Errors
 ///
@@ -162,6 +185,21 @@ pub async fn import_bundled_cases(db: &Db) -> Result<(), ReleaseError> {
 	let documents = bundled_cases()?;
 	db.system(BUNDLE_IMPORT)
 		.transaction(async move |tx| {
+			let slugs = documents
+				.iter()
+				.map(|document| document.slug.as_str())
+				.collect::<Vec<_>>();
+			Case::update()
+				.filter(|row| {
+					row.owner_id.is_null() & row.public.eq(true) & !row.slug.in_list(slugs)
+				})
+				.set(|row| row.public, false)
+				.set(|row| row.updated_at, now())
+				// An omitted revision may have been compiled into a newer build.
+				.allow_skipping_hooks()
+				.run(tx)
+				.await?;
+
 			for document in documents {
 				let revision = document.revision()?;
 				let current = Case::query()
@@ -174,7 +212,7 @@ pub async fn import_bundled_cases(db: &Db) -> Result<(), ReleaseError> {
 				if current.as_ref().is_some_and(|row| {
 					row.public
 						&& row.last_release().is_some_and(|release| {
-							release.source == ReleaseSource::MergedBundle
+							release.source == ReleaseSource::BundledBuild
 								&& release.revision == revision
 						})
 				}) {
@@ -182,7 +220,7 @@ pub async fn import_bundled_cases(db: &Db) -> Result<(), ReleaseError> {
 				}
 				let receipt = Some(Json(CaseRelease {
 					id: Id::new(),
-					source: ReleaseSource::MergedBundle,
+					source: ReleaseSource::BundledBuild,
 					at: now(),
 					revision,
 				}));

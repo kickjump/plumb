@@ -11,7 +11,6 @@ use super::GlobePosition;
 use super::HypothesisLedger;
 use super::NarratedSentence;
 use super::OfficialAccountRef;
-use super::PrecedentOutcome;
 use super::PrecedentSet;
 use super::Walkthrough;
 use super::WalkthroughCamera;
@@ -189,18 +188,11 @@ fn validate_precedents(precedents: &PrecedentSet, sources: &BTreeSet<&str>) -> R
 		precedents.items.iter().map(|item| item.id.as_str()),
 	)?;
 
-	let official = precedents
-		.items
-		.iter()
-		.any(|item| item.outcome == PrecedentOutcome::OfficialAccountFell);
-	let alternative = precedents
-		.items
-		.iter()
-		.any(|item| item.outcome == PrecedentOutcome::AlternativeTheoryFell);
+	let directions = precedents.direction_counts();
 	let reason_field = "precedents.missing_direction_reason";
 	match (
-		official,
-		alternative,
+		directions.official_account_fell > 0,
+		directions.alternative_theory_fell > 0,
 		precedents.missing_direction_reason.as_deref(),
 	) {
 		(true, true, None) => {}
@@ -262,6 +254,13 @@ fn validate_walkthrough(
 	claims: &BTreeSet<&str>,
 	hypotheses: &BTreeSet<&str>,
 ) -> Result {
+	if hypotheses.is_empty() {
+		return Err(InvalidField::new(
+			"walkthrough",
+			"expected at least one hypothesis to balance",
+		));
+	}
+
 	plain_text("walkthrough.title", &walkthrough.title, 160)?;
 	count("walkthrough.steps", walkthrough.steps.len(), 1, 32)?;
 	unique_ids(

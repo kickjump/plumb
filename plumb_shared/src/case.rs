@@ -15,6 +15,7 @@ use chrono::Utc;
 #[cfg(feature = "case-renderer")]
 pub use explainer::case_explainer_renderer;
 pub use json::CASE_JSON_LIMIT;
+pub use json::CaseDecodeError;
 use plumb_engine::Finding;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;

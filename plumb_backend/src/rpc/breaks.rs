@@ -30,6 +30,8 @@ use plumb_engine::Verdict;
 #[cfg(feature = "server")]
 use plumb_engine::evaluate;
 #[cfg(feature = "server")]
+use plumb_shared::case::CaseDocument;
+#[cfg(feature = "server")]
 use plumb_shared::case::ClaimCheck;
 #[cfg(feature = "server")]
 use plumb_shared::case::PhysicsCheck;
@@ -46,8 +48,8 @@ use plumb_shared::validation;
 pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<SavedBreak> {
 	let me = cx.get::<SignedIn>().ok_or_else(super::sign_in_required)?;
 	validation::optional_text("note", input.note.as_deref(), 2000).map_err(super::invalid)?;
-	let case = super::cases::find(cx.tx(), &input.case_slug).await?;
-	let check = physics(&case, &input.claim_id)?;
+	let (case_id, _, document) = super::cases::find(cx.tx(), &input.case_slug).await?;
+	let check = physics(&document, &input.claim_id)?;
 	let finding = {
 		let check = check.clone();
 		tokio::task::spawn_blocking(move || verify_break(&check, &input.inputs))
@@ -62,7 +64,7 @@ pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<
 
 	let row = NewSavedBreak {
 		owner_id: me.account,
-		case_id: case.id,
+		case_id,
 		claim_id: input.claim_id,
 		inputs: Json(finding.inputs),
 		within_plausible,
@@ -149,9 +151,9 @@ fn invalid_inputs(error: EngineError) -> rpc::Error {
 
 #[cfg(feature = "server")]
 async fn query(db: &impl Read, slug: &str, claim_id: &str) -> rpc::Result<Query<BreakRow>> {
-	let case = super::cases::find(db, slug).await?;
-	physics(&case, claim_id)?;
-	Ok(breaks_for(case.id, claim_id))
+	let (case_id, _, document) = super::cases::find(db, slug).await?;
+	physics(&document, claim_id)?;
+	Ok(breaks_for(case_id, claim_id))
 }
 
 #[cfg(feature = "server")]
@@ -160,10 +162,9 @@ fn breaks_for(case: Id<Case>, claim_id: &str) -> Query<BreakRow> {
 }
 
 #[cfg(feature = "server")]
-fn physics<'a>(case: &'a Case, claim_id: &str) -> rpc::Result<&'a PhysicsCheck> {
+fn physics<'a>(document: &'a CaseDocument, claim_id: &str) -> rpc::Result<&'a PhysicsCheck> {
 	validation::slug("claim_id", claim_id).map_err(super::invalid)?;
-	let claim = case
-		.document
+	let claim = document
 		.claims
 		.iter()
 		.find(|claim| claim.id == claim_id)
