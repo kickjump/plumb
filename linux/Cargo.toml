@@ -1,0 +1,28 @@
+[package]
+name = "plumb_linux"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "leptoskit_app"
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The generated Linux registrant runs HTTP requests on the async host.
+leptoskit_bridge_ffi = { workspace = true, features = ["app", "async-host"] }
+leptoskit_plugin_http = { workspace = true, features = ["async-host"] }
+leptoskit_plugin_secure_store = { workspace = true }
+leptoskit_plugin_passkeys = { workspace = true }
+leptoskit_plugin_web_auth = { workspace = true }
+leptoskit = { workspace = true, features = ["wasm", "rive", "gtk", "codepush-http"] }
+
+[[bin]]
+name = "plumb-linux"
+path = "src/main.rs"
+
+
+[lints]

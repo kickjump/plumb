@@ -1,6 +1,28 @@
+[package]
+name = "plumb"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = [
+  "crates/*",
+  "xtask",
+  "plumb_app",
+  "plumb_backend",
+  "plumb_db",
+  "plumb_shared",
+  "android",
+  "ios",
+  "linux",
+  "macos",
+  "windows",
+]
+default-members = ["."]
 
 [workspace.package]
 edition = "2024"
@@ -15,6 +37,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 
+leptoskit = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_bridge_ffi = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_build = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_db = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_plugin_http = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_plugin_passkeys = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_plugin_secure_store = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_plugin_web_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_router = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_rpc = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+
+[workspace.lints.cargo]
+# These entries are reserved for the workspace's upcoming library crates.
+unused_workspace_dependencies = "allow"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
@@ -28,3 +66,24 @@ cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 cast_possible_wrap = "allow"
 similar_names = "allow"
+
+[features]
+default = ["ssr"]
+ssr = ["plumb_app/web", "plumb_app/ssr", "leptoskit/ssr", "leptoskit_router/ssr"]
+
+[dependencies]
+plumb_app = { path = "plumb_app", default-features = false }
+plumb_backend = { path = "plumb_backend" }
+plumb_db = { path = "plumb_db", features = ["server"] }
+leptoskit = { workspace = true, features = ["server", "rpc-ssr", "db-sqlite", "rpc-live", "auth-smtp"] }
+leptoskit_router = { workspace = true }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Keep host proc-macros loadable on macOS 27 (rust-lang/rust#157750).
+[profile.release.build-override]
+strip = "none"
+
+[lints]

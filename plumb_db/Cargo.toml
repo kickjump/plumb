@@ -1,0 +1,20 @@
+[package]
+name = "plumb_db"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+leptoskit_auth = { workspace = true }
+leptoskit_db = { workspace = true }
+# The server side keeps the operations' receipts in the `rpc` schema pack.
+leptoskit_rpc = { workspace = true, optional = true }
+
+[features]
+# The server side of the tables: rows, queries, migrations, and the driver.
+server = ["leptoskit_db/sqlite", "leptoskit_auth/sqlite", "dep:leptoskit_rpc", "leptoskit_rpc/sqlite"]
+
+[lints]

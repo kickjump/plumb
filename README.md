@@ -6,20 +6,71 @@ Every finding reads "consistent or inconsistent under these assumptions", never 
 
 ## Status
 
-The project is being rebuilt on [LeptosKit](https://github.com/leptoskit/leptoskit) for the web, iOS, Android, HarmonyOS, macOS, Linux, Windows, and a browser extension. This commit is the clean base that the rebuild lands on.
+The [LeptosKit](https://github.com/leptoskit/leptoskit) workspace has a shared placeholder home, an SSR server, SQLite migrations, email-code sign-in and Chromium and Firefox extension builds. Product screens come later.
 
 ## Layout
 
-| Path       | What it holds                               |
-| ---------- | ------------------------------------------- |
-| `crates/`  | Library crates, added as the rebuild lands  |
-| `xtask/`   | Project tasks, run with `cargo xtask <task>` |
+| Path                                          | What it holds                                         |
+| --------------------------------------------- | ----------------------------------------------------- |
+| `plumb_app/`                                  | Shared UI, routes, account screens and extension code |
+| `src/`, `plumb_backend/`, `plumb_shared/`       | SSR server, backend and shared types                  |
+| `plumb_db/`, `migrations/`                     | SQLite schema and committed migrations                |
+| `android/`, `ios/`, `linux/`, `macos/`, `windows/` | Native host projects                            |
+| `web/`, `assets/`                             | Web entry point and styles                            |
+| `crates/`, `xtask/`                            | Project libraries and Cargo tasks                     |
+| `leptoskit.toml`, `monosecret.toml`              | Build configuration and secret declarations          |
 
 ## Develop
 
+Run these from the workspace root. On this Mac, use the mr boxington Cargo shim on `PATH`. Release web builds need Binaryen (`wasm-opt`) and esbuild on `PATH`.
+
 ```bash
+cargo xtask lk -- --version
+cargo xtask lk -- doctor --all
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo xtask --help
+cargo xtask lk -- lint --deny-warnings
+cargo xtask lk -- build --platform web --release
+cargo xtask lk -- build --platform extension
 ```
+
+Linux CI installs GTK 4 and ALSA development libraries, then runs Clippy and tests on the workspace, excluding `plumb_android`, `plumb_ios`, `plumb_macos` and `plumb_windows`. Their native code needs their respective host toolchains. The LeptosKit lint also prepares the registrant for the current host.
+
+### Local sign-in
+
+Set `AUTH_ENCRYPTION_KEYS` through a local Monosecret provider or in the ignored `.env`. Generate a development key once from the workspace root using Bash:
+
+```bash
+(umask 077; set -o noclobber; printf 'AUTH_ENCRYPTION_KEYS=%s:%s\n' \
+  "$(date +%Y-%m)" "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')" > .env)
+set -a
+. ./.env
+set +a
+cargo xtask lk -- dev --platform web
+```
+
+Open `/sign-in` for the email form. The debug server captures codes at `/_leptoskit/mail`. For `cargo xtask lk -- serve` after a release build, also set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM`. A local SMTP catcher works for release testing, for example `smtp://127.0.0.1:1025` and `plumb@example.test`. The server applies migrations to `plumb.sqlite3` by default. Tests and CI use no secrets.
+
+### Updating LeptosKit
+
+Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates the git declarations in `Cargo.toml` and refreshes `Cargo.lock` together. All host and app manifests inherit those declarations. `cargo xtask lk --revision` prints the revision used by the wrapper and CI. The next SDK invocation installs that CLI into `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<rev>/`.
+
+### Native hosts
+
+`io.github.ifiokjr.plumb` is a placeholder package ID. Update it in `leptoskit.toml` and the Apple and Android host files when choosing the permanent ID. To restore the ignored Gradle wrapper JAR from the pinned CLI on a fresh checkout:
+
+```bash
+starter="$(mktemp -d)"
+cargo xtask lk -- new "$starter/plumb" --name plumb
+cp "$starter/plumb/android/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/
+```
+
+| Platform  | Scaffold                    | Verification on this Mac             |
+| --------- | --------------------------- | ------------------------------------ |
+| Web       | SSR and Wasm hydration      | Release build and local smoke test   |
+| iOS       | SwiftUI host                | Simulator build attempted            |
+| Android   | Gradle and Kotlin host      | APK build attempted                  |
+| macOS     | SwiftUI host                | App build attempted                  |
+| Windows   | Win32 host                  | Requires Windows and MSVC            |
+| Linux     | GTK 4 host                  | Requires Linux and GTK 4             |
+| Extension | Chromium and Firefox popup  | Build and Chromium smoke test        |
+| HarmonyOS | Not started                 | Experimental separate starter        |

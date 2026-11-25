@@ -17,9 +17,60 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup show
+      - name: Install Linux host libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
+      - name: Check the SDK pin
+        id: sdk
+        run: |
+          rev="$(cargo xtask lk --revision)"
+          printf 'rev=%s\n' "$rev" >> "$GITHUB_OUTPUT"
+          printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$rev" >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2016
+          git ls-files -z -- Cargo.lock '**/Cargo.lock' |
+            xargs -0 awk -v rev="$rev" '
+              /^\[\[package\]\]/ { sdk = 0 }
+              /^name = "leptoskit/ { sdk = 1; packages++ }
+              sdk && /^source = / {
+                sources++
+                expected = "source = \"git+https://github.com/leptoskit/leptoskit?rev=" rev "#" rev "\""
+                if ($0 != expected) { print FILENAME ": " $0; invalid = 1 }
+              }
+              END {
+                if (!packages || packages != sources || invalid) exit 1
+                printf "%d LeptosKit packages from git revision %s\n", packages, rev
+              }'
+      - uses: actions/cache@v5
+        with:
+          path: ${{ steps.sdk.outputs.path }}
+          key: leptoskit-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.rev }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Install web build tools
+        run: |
+          archive="$RUNNER_TEMP/binaryen.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz -o "$archive"
+          echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
+          archive="$RUNNER_TEMP/esbuild.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.27.2.tgz -o "$archive"
+          echo "4ac0a36a8573ef6b612263661e7c77343a38789485344e1875cf33a498292310  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/esbuild"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/esbuild"
+          echo "$RUNNER_TEMP/esbuild/package/bin" >> "$GITHUB_PATH"
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # Also generates the Linux host's Rust registrant.
+      - run: cargo xtask lk -- lint --deny-warnings
+      - run: cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
+      - run: cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
+      - run: cargo xtask lk -- build --platform web --release
+      - run: cargo xtask lk -- build --platform extension
