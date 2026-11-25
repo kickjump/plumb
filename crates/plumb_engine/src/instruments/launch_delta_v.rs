@@ -8,16 +8,21 @@
 //!   `v = √(μ(2/r − 1/a))`.
 //! * Launch azimuth from `sin β = cos i / cos φ` (Sellers, *Understanding Space*, ch. 6), giving
 //!   an eastward bonus from the Earth's spin of `ω·R·cos φ·sin β`.
-//! * **The transfer.** A high orbit is not reached by one burn from the ground. The requirement is
-//!   modelled as a climb into a low parking orbit, then a two-burn Hohmann-style transfer: a burn at
-//!   the parking orbit's height to rise to the target's highest point, and a burn there to raise the
-//!   lowest point to the target's (for a circular target, to circularise). See [`transfer_burns`].
-//!   When the target's lowest point is no higher than the parking orbit, the climb goes straight into
-//!   the target orbit and there is no transfer.
-//! * Required velocity change = parking-orbit speed − rotation bonus + gravity, drag and steering
-//!   losses (the losses are those of the climb into the parking orbit) + the two transfer burns. It
-//!   is an estimate with a range: the low end takes the lowest plausible losses and instantaneous
-//!   burns, the high end the highest losses and [`FINITE_BURN_ALLOWANCE`] more on the transfer.
+//! * **The transfer.** A low orbit is reached by climbing straight into it: the speed needed is the
+//!   vis-viva speed at the target's lowest point, and the losses entered are those of that climb.
+//!   A high orbit is not reached by one burn from the ground, so for one whose lowest point is above
+//!   [`DIRECT_INSERTION_CEILING`] the requirement is a climb into a low parking orbit, then a two-burn
+//!   Hohmann-style transfer: a burn at the parking orbit's height to rise to the target's highest
+//!   point, and a burn there to raise the lowest point to the target's (for a circular target, to
+//!   circularise). See [`transfer_burns`]. Above [`PARKING_FROM`] the parking orbit is
+//!   [`PARKING_ALTITUDE`]; between the two the height it starts from falls in a straight line from
+//!   the target's lowest point to the parking orbit, so the requirement has no jump.
+//! * Required velocity change = speed at the insertion height − rotation bonus + gravity, drag and
+//!   steering losses (the losses of the climb to that height) + any transfer burns. It is an
+//!   estimate with a range: the low end takes the lowest plausible value of each loss left to the
+//!   defaults and instantaneous burns, the high end the highest and [`FINITE_BURN_ALLOWANCE`] more
+//!   on the transfer. A loss the caller gives is taken as given at both ends. The verdict uses the range: a rocket breaks only if it falls short of the
+//!   low end too.
 //! * Energy sets a floor under that requirement, kept as a guard. For a craft in flight,
 //!   `w = √(v² + 2μ(1/R − 1/r))` is the speed it would have at the ground with the same energy. It
 //!   is never less than `v`, and it grows at most as fast as the engines accelerate the craft, so
@@ -67,6 +72,15 @@ use crate::unit::pct;
 /// 100 000 km orbit by under 2%.
 pub const PARKING_ALTITUDE: f64 = 200_000.0;
 
+/// The highest lowest point (perigee) of an orbit that is taken to be reached by climbing straight
+/// into it, with no parking orbit and no transfer, m. Low orbits are flown that way, and the losses
+/// a case enters are for that climb; charging them a parking orbit and a transfer would count the
+/// climb twice.
+pub const DIRECT_INSERTION_CEILING: f64 = 1_000_000.0;
+
+/// The lowest perigee from which the transfer starts at the full [`PARKING_ALTITUDE`], m.
+pub const PARKING_FROM: f64 = 2_000_000.0;
+
 /// Extra speed change, as a fraction of the two transfer burns, for the fact that the burns take
 /// minutes and not an instant (the engine pushes along a curving path, wasting some of its push
 /// against gravity). This is the engine's own modelling estimate, not a published figure: finite-burn
@@ -110,7 +124,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		InputSpec::setting("target_apogee_altitude", "Target orbit: highest height", Unit::Kilometre, (100e3, 1.0e8), 200e3)
 			.help("The height of the orbit's highest point above the sea (apogee). Equal to the lowest height for a circular orbit."),
 		InputSpec::quantity("gravity_loss", "Speed lost to gravity", Unit::MetrePerSecond, (0.0, 6000.0), (1000.0, 1400.0, 1900.0))
-			.help("While climbing, the rocket spends part of its engine's push just holding itself up against gravity. This is the speed that costs (gravity loss).")
+			.help("While climbing, the rocket spends part of its engine's push just holding itself up against gravity. This is the speed that costs (gravity loss): for the climb straight into an orbit whose lowest point is up to 1 000 km high, or into a 200 km parking orbit for a higher one.")
 			.source(wertz()),
 		InputSpec::quantity("drag_loss", "Speed lost to air drag", Unit::MetrePerSecond, (0.0, 3000.0), (50.0, 150.0, 300.0))
 			.help("The air resists the rocket as it climbs through it; this is the speed that costs.")
@@ -132,7 +146,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Upper stages are assumed to fire in near-vacuum; stages are assumed to separate cleanly with nothing left over; the payload fairing is counted as part of the payload.".to_owned(),
 			"The target orbit is reached at its lowest point; changing the plane of an orbit is not modelled.".to_owned(),
 			"Earth is a sphere with a steady spin, and launch is straight to the east-north-east azimuth that gives the chosen tilt.".to_owned(),
-			"A high orbit is reached by an idealised two-burn transfer from a 200 km parking orbit. The burns are treated as instantaneous apart from a stated allowance, the losses entered are those of the climb into the parking orbit, and real missions may fly other routes (a lunar flyby, a spiral of many small burns), so the requirement is an estimate with a range, not a promise the rocket gets there.".to_owned(),
+			"An orbit whose lowest point is up to 1 000 km high is reached by climbing straight into it, and the losses entered are those of that climb. One whose lowest point is above 2 000 km is reached by an idealised two-burn transfer from a 200 km parking orbit, and the losses entered are those of the climb into the parking orbit; between the two the transfer starts from a height between the two, so the requirement has no jump. The burns are treated as instantaneous apart from a stated allowance, and real missions may fly other routes (a lunar flyby, a spiral of many small burns), so the requirement is an estimate with a range, and the verdict breaks only if the propellant falls short of the range's low end.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("Δv = Isp · g0 · ln(m0 / mf)", "Speed a stage adds (the rocket equation)", Source::new("Sutton & Biblarz, Rocket Propulsion Elements, 9th ed., ch. 4", SUTTON)),
@@ -166,17 +180,33 @@ pub fn rotation_bonus(lat: f64, incl: f64) -> Result<f64> {
 /// The burns that carry a craft from a low circular parking orbit to a target orbit with lowest
 /// and highest radii `r_p` and `r_a` (from the Earth's centre, m): `(r0, burn 1, burn 2)`.
 ///
-/// `r0` is the parking orbit's radius, [`PARKING_ALTITUDE`] above the sea, or `r_p` if the target's
-/// lowest point is lower than that (then the climb goes straight into the target and both burns are
-/// zero apart from the one the climb already includes). Burn 1, at `r0`, takes the craft from circular
+/// `r0` is the radius the climb ends at ([`insertion_radius`]). When it is `r_p` the climb goes
+/// straight into the target: burn 2 is zero and burn 1 only lifts the circular speed at `r_p` to the
+/// target's speed there, which is part of the climb, not a transfer. Burn 1, at `r0`, takes the craft from circular
 /// speed onto a transfer ellipse with its low point at `r0` and its high point at `r_a`; burn 2, at
 /// `r_a`, takes it from that ellipse's speed to the target orbit's speed there. Both are
 /// differences of vis-viva speeds (Vallado, *Fundamentals of Astrodynamics and Applications*, §6.1),
 /// in m/s.
 pub fn transfer_burns(r_p: f64, r_a: f64) -> (f64, f64, f64) {
-	let r0 = r_p.min(R_EARTH + PARKING_ALTITUDE);
+	let r0 = insertion_radius(r_p);
 	let (burn1, burn2) = transfer_burns_from(r0, r_p, r_a);
 	(r0, burn1, burn2)
+}
+
+/// The radius the climb from the ground ends at, for a target whose lowest point is at radius `r_p`,
+/// m: the target's lowest point up to [`DIRECT_INSERTION_CEILING`], the parking orbit from
+/// [`PARKING_FROM`], and in a straight line between the two.
+pub fn insertion_radius(r_p: f64) -> f64 {
+	let h_p = r_p - R_EARTH;
+	let h0 = if h_p <= DIRECT_INSERTION_CEILING {
+		h_p
+	} else if h_p >= PARKING_FROM {
+		PARKING_ALTITUDE
+	} else {
+		let share = (h_p - DIRECT_INSERTION_CEILING) / (PARKING_FROM - DIRECT_INSERTION_CEILING);
+		DIRECT_INSERTION_CEILING + share * (PARKING_ALTITUDE - DIRECT_INSERTION_CEILING)
+	};
+	R_EARTH + h0
 }
 
 /// The two transfer burns (see [`transfer_burns`]) from a circular parking orbit of radius `r0`,
@@ -251,8 +281,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let (g, d, s) = (r.v("gravity_loss"), r.v("drag_loss"), r.v("steering_loss"));
 	let losses = g + d + s;
 	let (r0, burn1, burn2) = transfer_burns(r_p, r_a);
-	let transfer = burn1 + burn2;
-	let mission = circular_speed(r0) + transfer + losses - bonus;
+	let direct = r0 >= r_p;
+	// The speed at the end of the climb, and the burns of the transfer after it (none when the climb
+	// goes straight into the target).
+	let (insertion_speed, transfer) = if direct {
+		(circular_speed(r0) + burn1 + burn2, 0.0)
+	} else {
+		(circular_speed(r0), burn1 + burn2)
+	};
+	let mission = insertion_speed + transfer + losses - bonus;
 	// However small the losses entered, the requirement never drops below what energy alone demands.
 	let floor = energy_floor(a, lat);
 	let required = mission.max(floor);
@@ -267,22 +304,34 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			.find(|i| i.key == key)
 			.map_or((0.0, 0.0), |i| (i.plausible.low, i.plausible.high))
 	};
-	let loss_low: f64 = ["gravity_loss", "drag_loss", "steering_loss"]
-		.iter()
-		.map(|k| rng(k).0)
-		.sum();
-	let loss_high: f64 = ["gravity_loss", "drag_loss", "steering_loss"]
-		.iter()
-		.map(|k| rng(k).1)
-		.sum();
+	// The range of the requirement: each loss left to the engine's default spans its plausible range;
+	// a loss the caller gave is taken as given, so a break-point search or a robustness sample that
+	// sets it is judged at that value.
+	let (loss_low, loss_high) =
+		["gravity_loss", "drag_loss", "steering_loss"]
+			.iter()
+			.fold((0.0, 0.0), |(lo, hi), k| {
+				if r.defaulted.iter().any(|d| d == k) {
+					(lo + rng(k).0, hi + rng(k).1)
+				} else {
+					(lo + r.v(k), hi + r.v(k))
+				}
+			});
+	let required_low = (insertion_speed + transfer + loss_low - bonus).max(floor);
+	let required_high =
+		(insertion_speed + transfer * (1.0 + FINITE_BURN_ALLOWANCE) + loss_high - bonus).max(floor);
 
 	let mut b = FindingBuilder::new(InstrumentId::LaunchDeltaV, &sp.claim);
-	b.margin(Margin::new(
-		"Velocity change needed against what the propellant can give",
-		required,
-		available,
-		Unit::KilometrePerSecond,
-	));
+	// The requirement is an estimate with a range; the verdict breaks only below its low end.
+	b.margin(
+		Margin::new(
+			"Velocity change needed against what the propellant can give",
+			required,
+			available,
+			Unit::KilometrePerSecond,
+		)
+		.with_best_case(required_low, Unit::KilometrePerSecond),
+	);
 	b.fact(
 		Fact::new(
 			"required_delta_v",
@@ -290,11 +339,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			required,
 			Unit::KilometrePerSecond,
 		)
-		.between(
-			(circular_speed(r0) + transfer + loss_low - bonus).max(floor),
-			(circular_speed(r0) + transfer * (1.0 + FINITE_BURN_ALLOWANCE) + loss_high - bonus)
-				.max(floor),
-		),
+		.between(required_low, required_high),
 	);
 	b.fact(Fact::new(
 		"transfer_delta_v",
@@ -304,7 +349,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"parking_orbit_altitude",
-		"Height of the low parking orbit the transfer starts from",
+		"Height the climb from the ground ends at: the target's lowest point for a low orbit, or the low parking orbit a transfer starts from",
 		r0 - R_EARTH,
 		Unit::Kilometre,
 	));
@@ -356,6 +401,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		"max_payload",
 		"Largest payload the propellant could carry to this orbit at these loss figures",
 		cap,
+		Unit::Tonne,
+	));
+	b.fact(Fact::new(
+		"max_payload_best_case",
+		"Largest payload the propellant could carry to this orbit at the low end of the requirement's range: only more than this breaks the check",
+		max_payload(&stages, vac_frac, reserve, required_low),
 		Unit::Tonne,
 	));
 
@@ -432,6 +483,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		);
 	}
 
+	let route = if transfer > 0.0 {
+		format!(
+			"a climb to a {} parking orbit and two burns of {} in all up to the target, plus ",
+			Unit::Kilometre.show(r0 - R_EARTH),
+			Unit::MetrePerSecond.show(transfer)
+		)
+	} else {
+		"including ".to_owned()
+	};
 	let sum = move |verdict: Verdict, _m: &[Margin]| {
 		let ratio = pct(if available > 0.0 {
 			required / available
@@ -464,7 +524,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		match verdict {
 			Verdict::Holds => {
 				format!(
-					"The propellant can add {} against the {} the orbit needs (including {} of losses), so it uses only {ratio} of what the rocket can give.",
+					"The propellant can add {} against the {} the orbit needs ({route}{} of losses), so it uses only {ratio} of what the rocket can give.",
 					Unit::KilometrePerSecond.show(available),
 					Unit::KilometrePerSecond.show(required),
 					Unit::KilometrePerSecond.show(losses)
@@ -472,7 +532,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::Strained => {
 				format!(
-					"It works only near the edge: the orbit needs {} (including {} of losses) and the propellant can add {}, so it uses {ratio} of what the rocket can give.",
+					"It works only near the edge: the orbit needs {} ({route}{} of losses) and the propellant can add {}, so it uses {ratio} of what the rocket can give.",
 					Unit::KilometrePerSecond.show(required),
 					Unit::KilometrePerSecond.show(losses),
 					Unit::KilometrePerSecond.show(available)
@@ -480,16 +540,23 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::Breaks => {
 				format!(
-					"The orbit needs {} (including {} of losses) but the propellant can add only {}: the rocket falls {} short. The most it could carry to this orbit is about {}.",
+					"The orbit needs {} ({route}{} of losses) but the propellant can add only {}: the rocket falls {} short, and short of {}, the least the requirement's range allows. The most it could carry to this orbit is about {}.",
 					Unit::KilometrePerSecond.show(required),
 					Unit::KilometrePerSecond.show(losses),
 					Unit::KilometrePerSecond.show(available),
 					Unit::MetrePerSecond.show(required - available),
+					Unit::KilometrePerSecond.show(required_low),
 					Unit::Tonne.show(cap)
 				)
 			}
 			Verdict::CantTell => {
-				"The velocity budget could not be worked out from these values.".to_owned()
+				format!(
+					"The orbit needs about {} ({route}{} of losses) and the propellant can add {}: less than that, but more than {}, the least the requirement's range allows with the lowest plausible losses for those left to the defaults, so the check cannot tell.",
+					Unit::KilometrePerSecond.show(required),
+					Unit::KilometrePerSecond.show(losses),
+					Unit::KilometrePerSecond.show(available),
+					Unit::KilometrePerSecond.show(required_low),
+				)
 			}
 		}
 	};

@@ -16,15 +16,29 @@
 //!
 //! # The verdict
 //!
-//! The margin compares the speed the claim requires with the most that is credible. A claim between
-//! that and the fastest documented speed is *Can't tell*: it needs a record-level effort or an
-//! unusually fast journey, which is unlikely but has happened. Only a claim above the fastest
-//! documented speed (and above it even if the map's length is the lowest plausible) *Breaks*.
+//! The margin compares the speed the claim requires with the most that is credible, which is the
+//! engine's own estimate and decides only between *Holds*, *Strained* and *Can't tell*. A claim above
+//! it is *Can't tell*: it needs a record-level effort or an unusually fast journey, which is unlikely
+//! but has happened. Only a claim above a **ceiling** that a documented fact sets for this journey
+//! (and above it even if the map's length is the lowest plausible) *Breaks*. The ceiling is:
 //!
-//! The fastest documented speed for walking, running and cycling comes from the record tables of
-//! `motion.travel` ([`crate::instruments::motion_travel::MODES`]). For vehicles it is a documented
-//! extreme where one was found (the Cannonball Run record for a car on motorways) and otherwise an
-//! estimate, which the table says.
+//! * for walking, running and cycling on a route that loses no more than 1 m of height per km (the
+//!   World Athletics limit for a record course), the slowest world record set over a duration no
+//!   longer than the time left for moving, plus [`RECORD_HEADROOM`]: someone who held a speed for
+//!   the whole journey held it for that record's time too, so nobody has averaged more for so long. The records come from the record tables of `motion.travel`
+//!   ([`crate::instruments::motion_travel::MODES`]), and only the rows that are records count, not the
+//!   rows that table estimates. A walker uses the running records where no walking record is short
+//!   enough;
+//! * for walking, running and cycling on a route that loses more height, or for a time shorter than
+//!   any record, the fastest anyone has ridden a bicycle ([`FASTEST_BICYCLE`], paced behind a car):
+//!   downhill a person can beat every record set on the flat, so the records do not bound them;
+//! * for a car, van or lorry, the land speed record ([`LAND_SPEED_RECORD`]): no record of the
+//!   fastest average over a journey of a given length exists for vehicles (the Cannonball Run
+//!   record is an average over 25 hours on one route, and says nothing about a 20-minute drive), so
+//!   only the fastest any wheeled vehicle has ever gone bounds them.
+//!
+//! The car and lorry speeds are therefore judged mostly by estimates, and a fast drive is nearly
+//! always *Can't tell*, never *Breaks*, unless it is faster than any car has ever been.
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -40,6 +54,7 @@ use crate::instrument::Formula;
 use crate::instrument::InstrumentId;
 use crate::instrument::InstrumentSpec;
 use crate::instruments::motion_travel::MODES;
+use crate::instruments::motion_travel::RECORD_HEADROOM;
 use crate::instruments::wikipedia;
 use crate::unit::Unit;
 use crate::unit::duration;
@@ -62,110 +77,166 @@ pub const ROAD_NAMES: [&str; 3] = [
 	"motorways",
 ];
 
+/// What sets the ceiling above which a claim breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ceiling {
+	/// The slowest world record over a duration no longer than the journey's, on a course that
+	/// loses no more height than a record course may.
+	Record,
+	/// The fastest anyone has ridden a bicycle ([`FASTEST_BICYCLE`]).
+	Bicycle,
+	/// The land speed record ([`LAND_SPEED_RECORD`]).
+	LandSpeed,
+}
+
 /// Speeds for one kind of traveller on one kind of road, m/s.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Speeds {
-	/// The lowest, usual and highest typical average over a whole route.
+	/// The lowest, usual and highest typical average over a whole route (the engine's estimate).
 	pub typical: (f64, f64, f64),
-	/// The most an ordinary journey averages over a whole route.
+	/// The most an ordinary journey averages over a whole route (the engine's estimate).
 	pub credible: f64,
-	/// The fastest average documented (or, where none was found, estimated).
-	pub record: f64,
+	/// The speed no traveller of this kind has averaged over this time, from a documented fact.
+	pub ceiling: f64,
+	/// What sets `ceiling`.
+	pub ceiling_kind: Ceiling,
 }
 
-/// The Cannonball Run record, May 2020: about 2 813 miles (4 527 km) in 25 h 39 min. The page that
-/// lists it gives the distance as "about 2 813 miles" in one place and "just over 2 800 miles" in
-/// another, so the speed is good to about half a percent.
-const CANNONBALL_RECORD: f64 = 4_527_000.0 / 92_340.0;
+/// The land speed record: ThrustSSC, driven by Andy Green, 1 227.986 km/h (763.035 mph), averaged
+/// over two runs in opposite directions, Black Rock Desert, 15 October 1997. No wheeled vehicle has
+/// gone faster, so none has averaged faster over a route. m/s.
+pub const LAND_SPEED_RECORD: f64 = 1_227_986.0 / 3_600.0;
 
-/// Typical, credible and record average speeds for vehicles, `[mode - 4][road - 1]`. Every figure
-/// that is not a documented record is the engine's own estimate, widened, and says so in
-/// [`vehicle_source`].
-const VEHICLES: [[Speeds; 3]; 2] = [
+/// The fastest anyone has ridden a bicycle: Denise Mueller-Korenek, 296.009 km/h (183.932 mph),
+/// paced behind a car, Bonneville Salt Flats, 16 September 2018. m/s.
+pub const FASTEST_BICYCLE: f64 = 296_009.0 / 3_600.0;
+
+/// The most height a course may lose per metre of its length and still count for a world record
+/// (World Athletics Competition Rule 31.21.3: 1 in 1 000, 1 m per km).
+pub const RECORD_COURSE_DROP: f64 = 0.001;
+
+/// The rows of each people mode's table in [`MODES`] that are records, `[mode - 1]`: the walking
+/// table's first, fourth and fifth rows and the cycling table's last row are that table's estimates.
+const RECORD_ROWS: [core::ops::Range<usize>; 3] = [1..3, 0..10, 0..4];
+
+/// Typical and credible average speeds for vehicles, `[mode - 4][road - 1]`, m/s. Every figure is
+/// the engine's own estimate, widened, and says so in [`vehicle_source`].
+const VEHICLES: [[((f64, f64, f64), f64); 3]; 2] = [
 	// A car or van.
 	[
-		Speeds {
-			typical: (3.0, 5.5, 8.0),
-			credible: 14.0,
-			record: 25.0,
-		},
-		Speeds {
-			typical: (12.0, 17.0, 22.0),
-			credible: 27.0,
-			record: 38.0,
-		},
-		Speeds {
-			typical: (22.0, 27.0, 31.0),
-			credible: 36.0,
-			record: CANNONBALL_RECORD,
-		},
+		((3.0, 5.5, 8.0), 14.0),
+		((12.0, 17.0, 22.0), 27.0),
+		((22.0, 27.0, 31.0), 33.0),
 	],
 	// A heavy lorry.
 	[
-		Speeds {
-			typical: (2.5, 4.0, 6.0),
-			credible: 10.0,
-			record: 16.0,
-		},
-		Speeds {
-			typical: (10.0, 16.0, 20.0),
-			credible: 22.0,
-			record: 30.0,
-		},
-		Speeds {
-			typical: (18.0, 22.0, 25.0),
-			credible: 27.0,
-			record: 33.0,
-		},
+		((2.5, 4.0, 6.0), 10.0),
+		((10.0, 16.0, 20.0), 22.0),
+		((18.0, 22.0, 25.0), 27.0),
 	],
 ];
 
 /// Typical and credible speeds of a person on foot or on a bicycle (road type does not matter),
-/// `[mode - 1]`. The record comes from the record tables of `motion.travel`.
+/// `[mode - 1]`, m/s: the engine's estimates.
 const PEOPLE: [((f64, f64, f64), f64); 3] = [
 	((1.07, 1.34, 1.50), 2.0),
 	((2.2, 2.8, 3.5), 4.5),
 	((3.5, 5.0, 6.5), 9.0),
 ];
 
-/// The speeds for a mode (1 to 5) on a road type (1 to 3) over a journey of `duration` seconds.
-pub fn speeds(mode: usize, road: usize, duration: f64) -> Speeds {
+/// The ceiling a people mode's (1 to 3) records set for a journey of `duration` seconds, m/s: the
+/// slowest record set over a time no longer than `duration` (whoever holds a speed for longer has
+/// held it for that record's time too), plus [`RECORD_HEADROOM`]; `None` if no record is that
+/// short. Only records count, never the estimated rows of the table, and records are never
+/// interpolated between.
+fn record_ceiling(mode: usize, duration: f64) -> Option<f64> {
+	let rows = &MODES[mode - 1].ceiling[RECORD_ROWS[mode - 1].clone()];
+	rows.iter()
+		.filter(|&&(t, _)| t <= duration)
+		.map(|&(_, v)| v)
+		.reduce(f64::min)
+		.map(|v| v * RECORD_HEADROOM)
+}
+
+/// The speeds for a mode (1 to 3 people, 4 and 5 vehicles) on a road type (1 to 3) over a journey of
+/// `duration` seconds on a route that loses `drop` metres of height per metre of its length.
+pub fn speeds(mode: usize, road: usize, duration: f64, drop: f64) -> Speeds {
 	if mode <= 3 {
 		let (typical, credible) = PEOPLE[mode - 1];
-		let record = MODES[mode - 1].ceiling_at(duration);
+		let record = (drop <= RECORD_COURSE_DROP)
+			.then(|| {
+				record_ceiling(mode, duration)
+					// No walking record is that short: nobody walks faster than the running records.
+					.or_else(|| (mode == 1).then(|| record_ceiling(2, duration)).flatten())
+			})
+			.flatten();
+		let (ceiling, ceiling_kind) = record.map_or((FASTEST_BICYCLE, Ceiling::Bicycle), |v| {
+			(v, Ceiling::Record)
+		});
 		return Speeds {
 			typical,
-			credible: credible.min(record),
-			record,
+			credible: credible.min(ceiling),
+			ceiling,
+			ceiling_kind,
 		};
 	}
-	VEHICLES[mode - 4][road - 1]
+	let (typical, credible) = VEHICLES[mode - 4][road - 1];
+	Speeds {
+		typical,
+		credible,
+		ceiling: LAND_SPEED_RECORD,
+		ceiling_kind: Ceiling::LandSpeed,
+	}
+}
+
+/// What sets the ceiling, as a phrase that finishes "the fastest ...".
+fn ceiling_words(kind: Ceiling) -> &'static str {
+	match kind {
+		Ceiling::Record => {
+			"the slowest world record for this kind of traveller over as long as this or less, on a course that loses no more than 1 m of height per km, with 1% of headroom"
+		}
+		Ceiling::Bicycle => {
+			"the fastest anyone has ever ridden a bicycle (paced behind a car), which bounds a person whatever the slope, where no record does"
+		}
+		Ceiling::LandSpeed => {
+			"the fastest any wheeled vehicle has ever gone (the land speed record)"
+		}
+	}
 }
 
 fn vehicle_source() -> Vec<Source> {
 	vec![
 		Source::new(
-			"Cannonball Run challenge: the record, May 2020, 25 h 39 min for about 2 813 miles, 110 mph (the car-on-motorways record)",
-			"https://en.wikipedia.org/wiki/Cannonball_Run_challenge",
+			"Land speed record: ThrustSSC, Andy Green, 1 227.986 km/h (763.035 mph), the mean of two runs, Black Rock Desert, 15 October 1997 (the ceiling for vehicles)",
+			"https://en.wikipedia.org/wiki/Land_speed_record",
 		),
 		Source::note(
-			"Every other vehicle speed is the engine's own estimate, not a published figure, and its range is deliberately wide: typical averages over a whole route, the most an ordinary journey averages (about the legal limit for the road, less stops), and the fastest an extreme journey could average",
+			"Typical and credible vehicle speeds are the engine's own estimates, not published figures, and are wide: typical averages over a whole route, and the most an ordinary journey averages (below the legal limit for the road, once stops are counted). They decide only between Holds, Strained and Can't tell",
+		),
+	]
+}
+
+fn people_source() -> Vec<Source> {
+	vec![
+		Source::new(
+			"FHWA, Manual on Uniform Traffic Control Devices: pedestrian clearance timed at 3.5 ft/s (1.07 m/s), a slow walker's speed (cited through an FHWA operations report, not the manual itself); the typical figures here are the engine's estimate",
+			"https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm",
+		),
+		Source::note(
+			"Typical and credible speeds of people on foot and on a bicycle are the engine's own estimates, widened; the ceilings are the world records in motion.travel",
+		),
+		Source::new(
+			"World Athletics Competition Rule 31.21.3: a road record course may lose no more than 1 in 1 000 (1 m per km) between start and finish",
+			"https://aims-worldrunning.org/world-records.html",
+		),
+		Source::new(
+			"Denise Mueller-Korenek: 296.009 km/h (183.932 mph) on a bicycle paced behind a car, Bonneville Salt Flats, 16 September 2018 (the ceiling for people where no record bounds them)",
+			"https://en.wikipedia.org/wiki/Denise_Mueller-Korenek",
 		),
 	]
 }
 
 pub(crate) fn spec() -> InstrumentSpec {
-	let people_source = || {
-		vec![
-			Source::new(
-				"FHWA, Manual on Uniform Traffic Control Devices: pedestrian clearance timed at 3.5 ft/s (1.07 m/s), a slow walker's speed; the typical figures here are the engine's estimate",
-				"https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm",
-			),
-			Source::note(
-				"Typical and credible speeds of people on foot and on a bicycle are the engine's own estimates, widened; the fastest documented speeds are the world records in motion.travel",
-			),
-		]
-	};
 	let mut mode = InputSpec::setting(
 		"mode",
 		"How the traveller moved",
@@ -179,14 +250,14 @@ pub(crate) fn spec() -> InstrumentSpec {
 	InstrumentSpec {
 		id: InstrumentId::RouteTime,
 		title: "Could the route be covered in that time?".to_owned(),
-		question: "What average speed does it take to cover a route of this length in the time available, and how does that compare with what is typical, what is credible and what is the fastest ever documented for this kind of traveller on this kind of road?".to_owned(),
+		question: "What average speed does it take to cover a route of this length in the time available, and how does that compare with what is typical, what an ordinary journey averages, and the fastest any traveller of this kind is documented to have gone?".to_owned(),
 		claim: "A traveller of the stated kind could have covered the route in the time available, once any time lost before setting off is taken away.".to_owned(),
 		inputs: vec![
 			InputSpec::setting("route_length", "Length of the route", Unit::Kilometre, (1.0, 4.0e7), 10_000.0)
 				.help("How long the route actually travelled is, measured along the roads or paths as they were on the day. A map service gives this; it is not the straight-line distance.")
 				.source(Source::note("Supplied by the caller from a map; the engine does no geometry of its own")),
 			InputSpec::quantity("route_length_tolerance", "How much shorter the real path could be", Unit::Fraction, (0.0, 0.5), (0.0, 0.02, 0.10))
-				.help("The path actually taken may be shorter than the measured route: a corner cut, a straighter lane, a shortcut the map does not know. This is the most it could be shorter by, as a share of the length.")
+				.help("The path actually taken may be shorter than the measured route: a corner cut, a straighter lane, a shortcut the map does not know. This is the most it could be shorter by, as a share of the length. The best case takes the top of the plausible range.")
 				.source(Source::note("The engine's own allowance; map-measured route lengths are rarely wrong by more than a few percent, but a shortcut can be larger")),
 			InputSpec::setting("time_available", "Time available", Unit::Minute, (1.0, 1.0e7), 1800.0)
 				.help("How long the journey took, from the clock starting to arriving at the end."),
@@ -195,15 +266,20 @@ pub(crate) fn spec() -> InstrumentSpec {
 				.source(Source::note("A choice by the person asking; zero means no time lost")),
 			mode,
 			InputSpec::setting("road_type", "Kind of road", Unit::Count, (1.0, 3.0), 3.0)
-				.help("1 busy city streets, 2 ordinary roads outside cities, 3 motorways. It sets how fast a car or a lorry can average; walking, running and cycling are not affected by it.")
+				.help("1 busy city streets, 2 ordinary roads outside cities, 3 motorways. It sets how fast a car or a lorry typically averages; walking, running and cycling are not affected by it.")
 				.source(Source::note("The engine's own grouping of roads")),
+			InputSpec::setting("height_lost", "How much lower the end is than the start", Unit::Metre, (-9_000.0, 9_000.0), 0.0)
+				.help("The height of the start less the height of the end, from a map: positive if the route runs downhill overall. World records for walking, running and cycling count only on courses that lose no more than 1 m per km; on a route that loses more, a person can beat them, so the check does not hold them to the records.")
+				.source(Source::note("Supplied by the caller from a map")),
 		],
 		limits: vec![
 			"Speeds are averages over a whole route held for the whole time: acceleration, braking, junctions, traffic, hills, weather and fatigue are only in the ranges, not worked out.".to_owned(),
-			"Typical and credible speeds for vehicles, and for people on foot and on a bicycle, are the engine's own estimates, not published figures, and are wide. Only the records are taken from sources: athletics and track cycling world records, and the Cannonball Run record for a car on motorways.".to_owned(),
+			"Typical and credible speeds are the engine's own estimates, not published figures, and are wide; they never decide a Breaks. Breaks needs a speed above a documented ceiling: a world record over the same time or less for people on a course that does not lose height, the fastest anyone has ridden a bicycle for people otherwise, and the land speed record for vehicles. A fast drive is therefore Can't tell, not Breaks, unless no car has ever gone that fast.".to_owned(),
+			"For people the records are for one person moving under their own power, alone on a course that does not lose height; a strong tailwind on a straight route, or riding in the shelter of other riders, can come close to a record or pass it.".to_owned(),
 			"A road that closed, a bridge that did not exist yet or a ferry crossing changes the route: the caller must measure the route as it was on the day.".to_owned(),
 			"A journey made of several kinds of travel (run, then drive) is not modelled: pick the one kind that did most of it.".to_owned(),
 			"Whether someone did make the journey is not decided here: only whether the time leaves room for it.".to_owned(),
+			"Checked against real journeys only for runners and cyclists (an elite marathon and a long-distance ride); the vehicle speeds have not been checked against a real case.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("v = L / (T − delay)", "Average speed the journey needs, for a route of length L", wikipedia("Speed")),
@@ -219,6 +295,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let delay = r.v("departure_delay");
 	let mode = r.v("mode") as usize;
 	let road = r.v("road_type") as usize;
+	let height_lost = r.v("height_lost");
 	if !(1..=5).contains(&mode) || !(1..=3).contains(&road) {
 		return Err(EngineError::inconsistent(
 			"the mode must be between 1 and 5 and the kind of road between 1 and 3",
@@ -229,6 +306,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			"the time before moving is as long as, or longer than, the time available",
 		));
 	}
+	if height_lost.abs() > length {
+		return Err(EngineError::inconsistent(
+			"the route cannot rise or fall by more than its own length",
+		));
+	}
 	let moving = total - delay;
 	let name = MODE_NAMES[mode - 1];
 	let on = if mode >= 4 {
@@ -237,23 +319,28 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		String::new()
 	};
 	let required = length / moving;
-	let s = speeds(mode, road, moving);
+	let s = speeds(mode, road, moving, height_lost / length);
 	let sp = spec();
+	// The best case takes the shortest path the plausible range of the tolerance allows.
+	let tolerance_best = sp
+		.inputs
+		.iter()
+		.find(|i| i.key == "route_length_tolerance")
+		.map_or(tolerance, |i| tolerance.max(i.plausible.high));
+	let required_best = required * (1.0 - tolerance_best);
 
 	let mut b = FindingBuilder::new(InstrumentId::RouteTime, &sp.claim);
-	// The most generous reading of the claim: the shortest path the tolerance allows, judged against
-	// the fastest documented speed and not the most credible one.
 	b.margin(
 		Margin::new(
 			&format!(
-				"Average speed the route needs against the most that is credible for {name}{on}"
+				"Average speed the route needs against the most an ordinary journey averages for {name}{on} (the engine's estimate)"
 			),
 			required,
 			s.credible,
 			Unit::MetrePerSecond,
 		)
 		.with_best_case(
-			required * (1.0 - tolerance) * s.credible / s.record.max(1e-9),
+			required_best * s.credible / s.ceiling.max(1e-9),
 			Unit::MetrePerSecond,
 		),
 	);
@@ -264,12 +351,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			required,
 			Unit::MetrePerSecond,
 		)
-		.between(required * (1.0 - tolerance), required),
+		.between(required_best, required),
 	);
 	b.fact(
 		Fact::new(
 			"typical_speed",
-			"Typical average speed for this kind of traveller",
+			"Typical average speed for this kind of traveller (the engine's estimate)",
 			s.typical.1,
 			Unit::MetrePerSecond,
 		)
@@ -277,14 +364,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	);
 	b.fact(Fact::new(
 		"credible_speed",
-		"The most an ordinary journey averages",
+		"The most an ordinary journey averages (the engine's estimate)",
 		s.credible,
 		Unit::MetrePerSecond,
 	));
 	b.fact(Fact::new(
 		"record_speed",
-		"The fastest average documented (or estimated) for this kind of traveller over this time",
-		s.record,
+		"The documented ceiling: the speed above which the check calls the journey impossible",
+		s.ceiling,
 		Unit::MetrePerSecond,
 	));
 	b.fact(Fact::new(
@@ -313,8 +400,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"fastest_documented_time",
-		"Shortest time at the fastest documented speed",
-		length / s.record,
+		"Shortest time at the documented ceiling",
+		length / s.ceiling,
 		Unit::Minute,
 	));
 	b.fact(Fact::new(
@@ -329,22 +416,41 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		&format!(
 			"The route is {} long, as measured by the caller along the roads or paths of the day, and the traveller followed it (a shorter path of up to {} less is allowed in the best case).",
 			Unit::Kilometre.show(length),
-			pct(tolerance)
+			pct(tolerance_best)
 		),
 	);
 	b.assume(
 		Some("mode"),
 		&format!(
-			"{} averaging {} is typical{on}; the most an ordinary journey averages is {}; the fastest documented is {}.",
+			"{} averaging {} is typical{on}, and the most an ordinary journey averages is {}: both are the engine's estimates. The ceiling, {}, is {}.",
 			capital(name),
 			Unit::MetrePerSecond.show(s.typical.1),
 			Unit::MetrePerSecond.show(s.credible),
-			Unit::MetrePerSecond.show(s.record)
+			Unit::MetrePerSecond.show(s.ceiling),
+			ceiling_words(s.ceiling_kind)
 		),
 	);
+	if mode <= 3 {
+		b.assume(
+			Some("height_lost"),
+			&if s.ceiling_kind == Ceiling::Record {
+				format!(
+					"The route loses {} of height, no more than a record course may (1 m per km), so the world records bound it.",
+					Unit::Metre.show(height_lost.max(0.0))
+				)
+			} else if height_lost / length > RECORD_COURSE_DROP {
+				format!(
+					"The route loses {} of height, more than a record course may (1 m per km), so the world records do not bound it.",
+					Unit::Metre.show(height_lost)
+				)
+			} else {
+				"No record is set over a time this short, so the world records do not bound it.".to_owned()
+			},
+		);
+	}
 	b.assume(
 		None,
-		"The best case, used to decide between Breaks and Can't tell, takes the shortest path the tolerance allows and compares it with the fastest documented speed instead of the most credible one, by scaling the speed needed by the ratio of the two.",
+		"The best case, used to decide between Breaks and Can't tell, takes the shortest path the plausible tolerance allows and compares it with the documented ceiling instead of the engine's estimate of an ordinary journey, by scaling the speed needed by the ratio of the two.",
 	);
 	b.assume(
 		None,
@@ -379,31 +485,33 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		match verdict {
 			Verdict::Holds => {
 				format!(
-					"{base}, and the most an ordinary journey averages is {}: the route needs {} of that.",
+					"{base}, and the engine's estimate of the most an ordinary journey averages is {}: the route needs {} of that.",
 					Unit::MetrePerSecond.show(s.credible),
 					pct(required / s.credible)
 				)
 			}
 			Verdict::Strained => {
 				format!(
-					"{base}, and the most an ordinary journey averages is {}: the route needs {} of that, so only the fastest of ordinary journeys would do it.",
+					"{base}, and the engine's estimate of the most an ordinary journey averages is {}: the route needs {} of that, so it needs one of the fastest ordinary journeys.",
 					Unit::MetrePerSecond.show(s.credible),
 					pct(required / s.credible)
 				)
 			}
 			Verdict::CantTell => {
 				format!(
-					"{base}, and the most an ordinary journey averages is {}: this needs more than that, but not more than the fastest documented ({}), so it would take a record-level effort or an unusually fast journey, which the check cannot rule out.",
+					"{base}, and the engine's estimate of the most an ordinary journey averages is {}: this needs more than that, but not more than {} ({}), so it would take an exceptional effort or an unusually fast journey, which the check cannot rule out.",
 					Unit::MetrePerSecond.show(s.credible),
-					Unit::MetrePerSecond.show(s.record)
+					ceiling_words(s.ceiling_kind),
+					Unit::MetrePerSecond.show(s.ceiling)
 				)
 			}
 			Verdict::Breaks => {
 				format!(
-					"{base}, and the fastest average documented for this kind of traveller over this time is {}: the route needs {} of that, even if the path was {} shorter than measured.",
-					Unit::MetrePerSecond.show(s.record),
-					pct(required / s.record),
-					pct(tolerance)
+					"{base}. {} is {}: even if the path was {} shorter than measured, the route needs {} of that.",
+					capital(ceiling_words(s.ceiling_kind)),
+					Unit::MetrePerSecond.show(s.ceiling),
+					pct(tolerance_best),
+					pct(required_best / s.ceiling)
 				)
 			}
 		}

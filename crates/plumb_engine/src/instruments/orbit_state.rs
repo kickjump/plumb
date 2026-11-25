@@ -358,6 +358,39 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 	} else {
 		"The speed you gave is measured against the stars, the frame orbits are defined in."
 	});
+	// The tilt of the orbit is not an input: it follows from where the craft is and which way it
+	// moves. Say so, and say when those were never given, so a tilt of 0 degrees from the defaults
+	// is not read as a finding.
+	let unset: Vec<&str> = ["latitude", "heading"]
+		.into_iter()
+		.filter(|k| inp.defaulted.iter().any(|d| d == k))
+		.collect();
+	b.assume(
+		Some("heading"),
+		&format!(
+			"The orbit's tilt to the equator, {}, follows from the latitude ({}) and the direction of travel ({}) through cos(tilt) = cos(latitude) × sin(direction).{}",
+			Unit::Radian.show(c.inclination),
+			Unit::Radian.show(lat),
+			Unit::Radian.show(heading),
+			if unset.is_empty() {
+				String::new()
+			} else {
+				format!(
+					" The {} {} not given and took {} default ({}), so this tilt says nothing about the real orbit: give the craft's latitude and direction, or a direction that solves the formula for the reported tilt.",
+					unset.join(" and the "),
+					if unset.len() == 1 { "was" } else { "were" },
+					if unset.len() == 1 { "its" } else { "their" },
+					if unset.len() == 1 && unset[0] == "latitude" {
+						"the equator"
+					} else if unset.len() == 1 {
+						"due east"
+					} else {
+						"the equator, due east"
+					}
+				)
+			}
+		),
+	);
 	b.assume(None, "The Earth is a perfect sphere and nothing but Earth's gravity acts on the craft from this moment on.");
 	b.assume(
 		Some("orbit_floor"),

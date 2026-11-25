@@ -94,7 +94,7 @@ pub struct Shield {
 }
 
 /// The heat shields the instrument knows, lightest first.
-pub const SHIELDS: [Shield; 5] = [
+pub const SHIELDS: [Shield; 6] = [
 	Shield {
 		code: 1,
 		name: "a bare aluminium skin",
@@ -130,11 +130,18 @@ pub const SHIELDS: [Shield; 5] = [
 		source: "The Stardust capsule heat shield was sized to withstand a nominal peak heating rate of 1.2 kW/cm²",
 		url: "https://en.wikipedia.org/wiki/Atmospheric_entry",
 	},
+	Shield {
+		code: 6,
+		name: "silica tiles like Starship's hexagonal black tiles",
+		limit: Limit::Temperature(1_673.15),
+		source: "Wikipedia's Starship spacecraft page (read November 2026): a heat shield of eighteen thousand hexagonal silica tiles \"that can withstand temperatures of 1,400 °C (2,600 °F)\"; SpaceX's own rating was not read",
+		url: "https://en.wikipedia.org/wiki/SpaceX_Starship_(spacecraft)",
+	},
 ];
 
 /// The shield with this code, rounded to the nearest.
 pub fn shield(code: f64) -> Shield {
-	let c = code.round().clamp(1.0, 5.0) as u8;
+	let c = code.round().clamp(1.0, 6.0) as u8;
 	SHIELDS[usize::from(c) - 1]
 }
 
@@ -168,8 +175,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 		InputSpec::quantity("lift_to_drag", "Lift compared with drag", Unit::Ratio, (0.0, 3.0), (0.0, 0.0, 0.0))
 			.help("How much sideways push the body gets from the air compared with drag. Zero for a plain ballistic body; a tilted capsule can have 0.3, the Space Shuttle about 1. The push is used to hold the path up while it is still descending.")
 			.source(Source::note("Zero is a ballistic body")),
-		InputSpec::setting("shield", "Kind of heat shield", Unit::Count, (1.0, 5.0), 5.0)
-			.help("1 a bare aluminium skin, 2 Space Shuttle-type ceramic tiles, 3 carbon–carbon, 4 a light ablator (Mars Science Laboratory), 5 a heavy ablator (Stardust)."),
+		InputSpec::setting("shield", "Kind of heat shield", Unit::Count, (1.0, 6.0), 5.0)
+			.help("1 a bare aluminium skin, 2 Space Shuttle-type ceramic tiles, 3 carbon–carbon, 4 a light ablator (Mars Science Laboratory), 5 a heavy ablator (Stardust), 6 Starship-type silica tiles."),
 		InputSpec::quantity("emissivity", "How well the surface glows off heat", Unit::Ratio, (0.3, 1.0), (0.8, 0.85, 0.9))
 			.help("A surface sheds heat as light in proportion to this number (1 is a perfect glow). Only used for the skins that shed heat by glowing: bare metal, tiles and carbon–carbon.")
 			.source(Source::note("Engine's own estimate: coated ceramics and carbon–carbon glow at about 0.8 to 0.9")),
@@ -342,6 +349,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	};
 	let skin_temperature = |q: f64| (q / (eps * STEFAN_BOLTZMANN)).powf(0.25);
 	let sp = spec();
+	let eps_best = sp
+		.inputs
+		.iter()
+		.find(|i| i.key == "emissivity")
+		.map_or(eps, |i| eps.max(i.plausible.high));
+	let best_limit = match shield.limit {
+		Limit::Temperature(t) => eps_best * STEFAN_BOLTZMANN * t.powi(4),
+		Limit::Flux(q) => q,
+	};
 	let mut b = FindingBuilder::new(InstrumentId::ReentryHeating, &sp.claim);
 	b.margin(Margin::new(
 		"Strongest slowing against what the occupants or contents can take",
@@ -356,7 +372,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			shield_limit,
 			Unit::HeatFlux,
 		)
-		.with_best_case(e.peak_flux * (1.0 - HEATING_MODEL_ERROR), Unit::HeatFlux),
+		// The best case takes a quarter off the heating (the relation's error) and, for a skin
+		// that glows, the highest plausible emissivity, which raises what the skin can shed.
+		.with_best_case(
+			e.peak_flux * (1.0 - HEATING_MODEL_ERROR) * shield_limit / best_limit,
+			Unit::HeatFlux,
+		),
 	);
 	if e.skipped {
 		b.margin(Margin::new(

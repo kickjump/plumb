@@ -84,12 +84,21 @@ fn energy_bound(perigee: f64, apogee: f64, latitude: f64) -> f64 {
 	(MU_EARTH * (2.0 / R_EARTH - 1.0 / a)).sqrt() - OMEGA_EARTH * R_EARTH * latitude.cos()
 }
 
-/// The speed change of the two-burn route the instrument models, worked out here independently of
-/// it: climb into a 200 km circular parking orbit (or straight into the target if its lowest point
-/// is lower), burn to the target's highest point, and burn there to lift the lowest point.
+/// The speed change of the route the instrument models, worked out here independently of it: climb
+/// straight into the target if its lowest point is up to 1 000 km high; otherwise climb into a
+/// circular parking orbit (200 km from a lowest point of 2 000 km up, and in a straight line from
+/// 1 000 km down to 200 km between the two), burn to the target's highest point, and burn there to
+/// lift the lowest point.
 fn two_burn(perigee: f64, apogee: f64, latitude: f64, losses: f64) -> f64 {
 	let (r_p, r_a) = (R_EARTH + perigee, R_EARTH + apogee);
-	let r0 = r_p.min(R_EARTH + 200e3);
+	let h0 = if perigee <= 1_000e3 {
+		perigee
+	} else if perigee >= 2_000e3 {
+		200e3
+	} else {
+		1_000e3 - (perigee - 1_000e3) * 0.8
+	};
+	let r0 = R_EARTH + h0;
 	let (a_t, a) = (f64::midpoint(r0, r_a), f64::midpoint(r_p, r_a));
 	let v = |r: f64, a: f64| (MU_EARTH * (2.0 / r - 1.0 / a)).sqrt();
 	let v_c = (MU_EARTH / r0).sqrt();
@@ -164,7 +173,11 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 		0.0,
 		"no payload at all gets there",
 	);
-	assert!(f.summary.contains("losses"), "{}", f.summary);
+	// The summary names the route and the losses it counts: a climb to the parking orbit, the two
+	// burns, and the (zero) losses entered.
+	assert!(f.summary.contains("parking orbit"), "{}", f.summary);
+	assert!(f.summary.contains("two burns"), "{}", f.summary);
+	assert!(f.summary.contains("0 km/s of losses"), "{}", f.summary);
 
 	// The rule: whatever losses are entered, the requirement is the larger of the two-burn estimate
 	// and the energy bound, so it is never below the bound. (This rocket's 2.7 km/s reaches none of

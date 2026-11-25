@@ -333,7 +333,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				)
 			}
 			Verdict::CantTell => {
-				"The sight distance could not be worked out from these values.".to_owned()
+				format!(
+					"From {} away the top of the object is past the farthest it could be seen with the usual bending of light ({}), but within the farthest with the strongest plausible bending ({}): whether it showed depends on the air on the day, so the check cannot tell.",
+					Unit::Kilometre.show(dist),
+					Unit::Kilometre.show(reach),
+					Unit::Kilometre.show(reach_bent.max(reach))
+				)
 			}
 		}
 	};

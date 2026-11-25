@@ -599,14 +599,14 @@ fn observation_cases() -> Vec<Case> {
 		case(
 			"motion-marathon",
 			MotionTravel,
-			"Sabastian Sawe runs the London marathon in 1:59:30",
+			"Kelvin Kiptum runs the Chicago marathon in 2:00:35",
 			Expectation::Consistent,
-			marathon(7_170.0),
-			Source::new(
-				"World Athletics, ratified world records (July 2026): men's marathon 1:59:30, Sabastian Sawe, London, 26 April 2026",
-				"https://worldathletics.org/news/press-releases/ratified-world-records-sawe-ehammer-charlton-mcrae-yan-duplantis-assefa",
+			marathon(7_235.0),
+			wiki(
+				"Wikipedia, Kelvin Kiptum: 2:00:35 at the Chicago Marathon, 8 October 2023, ratified as a world record on 6 February 2024",
+				"Kelvin_Kiptum",
 			),
-			"The course is taken as a straight 42.195 km; the record may have been lowered since. The table's ceiling for a runner over this time is this record plus 1%, so the case comes out Strained, which counts as consistent. The record this replaced, Kelvin Kiptum's 2:00:35 (Chicago, 8 October 2023), is slower and so holds with room to spare.",
+			"The course is taken as a straight 42.195 km. Expected before running: a ratified run must not break. It is not the record the ceiling is built from (that is Sabastian Sawe's later 1:59:30), so the case can fail: it needs about 98% of the ceiling, and a ceiling 2% lower would break it.",
 		),
 		case(
 			"motion-marathon-too-fast",
@@ -901,44 +901,85 @@ fn ground_cases() -> Vec<Case> {
 	};
 	vec![
 		case(
+			"route-kiptum-chicago",
+			RouteTime,
+			"Kelvin Kiptum runs the Chicago marathon in 2:00:35, a world record when it was run",
+			Expectation::CantTell,
+			Inputs::new()
+				.with("route_length", 42_195.0)
+				.with("time_available", 7_235.0)
+				.with("mode", 2.0),
+			wiki(
+				"Wikipedia, Kelvin Kiptum: 2:00:35 at the Chicago Marathon, 8 October 2023, ratified as a world record on 6 February 2024",
+				"Kelvin_Kiptum",
+			),
+			"Expected before running: a ratified record run is far beyond an ordinary runner, so the check must call it record-level (Can't tell) and must not call it impossible. It needs 98% of the ceiling, the later 1:59:30 record plus 1%, so a ceiling taken from anything slower than the records would fail this case. The course is certified, so its length is exact.",
+		),
+		case(
+			"route-kiptum-too-fast",
+			RouteTime,
+			"The same marathon said to have been run in 1:30:00",
+			Expectation::Breaks,
+			Inputs::new()
+				.with("route_length", 42_195.0)
+				.with("time_available", 5_400.0)
+				.with("mode", 2.0),
+			wiki(
+				"Wikipedia, List of world records in athletics",
+				"List_of_world_records_in_athletics",
+			),
+			"A counterfactual: 7.8 m/s for an hour and a half, above the 10 000 m record pace (6.37 m/s) held for a sixth of that time, even over a path 10% shorter.",
+		),
+		case(
+			"route-paris-brest-paris",
+			RouteTime,
+			"A randonneur rides Paris-Brest-Paris, 1 200 km, inside its 90-hour limit",
+			Expectation::Consistent,
+			Inputs::new()
+				.with("route_length", 1_200_000.0)
+				.with("time_available", 90.0 * 3_600.0)
+				.with("mode", 3.0),
+			wiki(
+				"Wikipedia, Paris-Brest-Paris: a 1 200 km ride with a 90-hour limit for the largest group; the clock runs continuously",
+				"Paris%E2%80%93Brest%E2%80%93Paris",
+			),
+			"Expected before running: thousands of amateur riders finish inside the limit every edition, so it must come out consistent. The distance is the page's 1 200 km; recent editions are a little longer, which needs a little more speed.",
+		),
+		case(
+			"route-paris-brest-paris-too-fast",
+			RouteTime,
+			"The same 1 200 km said to have been ridden in 18 hours",
+			Expectation::Breaks,
+			Inputs::new()
+				.with("route_length", 1_200_000.0)
+				.with("time_available", 18.0 * 3_600.0)
+				.with("mode", 3.0),
+			wiki("Wikipedia, Hour record", "Hour_record"),
+			"A counterfactual: 18.5 m/s for 18 hours, above the hour record's 15.8 m/s held for one hour, even over a path 10% shorter.",
+		),
+		case(
 			"route-cannonball-1971",
 			RouteTime,
 			"Dan Gurney and Brock Yates drive a Ferrari Daytona from New York to Los Angeles in 35 h 54 min, 4 608 km",
-			Expectation::Consistent,
+			Expectation::CantTell,
 			cannonball(129_240.0),
 			wiki(
 				"Wikipedia, Cannonball Baker Sea-to-Shining-Sea Memorial Trophy Dash: 35 hours 54 minutes to travel 2,863 miles (4,608 km), about 80 mph",
 				"Cannonball_Baker_Sea-to-Shining-Sea_Memorial_Trophy_Dash",
 			),
-			"The distance is the page's 4 608 km; the Ferrari Daytona page gives 2 876 miles (4 628 km) for the same run, a half percent more. The run was made at illegal speeds, so it needs 99% of the most an ordinary motorway journey averages (about 130 km/h): Strained, which counts as consistent.",
+			"Expected before running: an illegal record run that averaged 128 km/h for 36 hours, stops included, is not an ordinary journey, and no documented ceiling short of the land speed record bounds a car, so the honest answer is Can't tell. The distance is the page's 4 608 km; the Ferrari Daytona page gives 2 876 miles (4 628 km) for the same run.",
 		),
 		case(
 			"route-cannonball-too-fast",
 			RouteTime,
-			"The same drive said to have taken 20 hours",
+			"The same drive said to have taken 3 hours",
 			Expectation::Breaks,
-			cannonball(72_000.0),
+			cannonball(10_800.0),
 			wiki(
-				"Wikipedia, Cannonball Run challenge: the record is 25 h 39 min",
-				"Cannonball_Run_challenge",
+				"Wikipedia, Land speed record: ThrustSSC, 1 227.986 km/h, 15 October 1997",
+				"Land_speed_record",
 			),
-			"A counterfactual: 64 m/s, above even the record for the route, 110 mph.",
-		),
-		case(
-			"route-cannonball-record",
-			RouteTime,
-			"The current record, 25 h 39 min for about 2 813 miles, set by Arne Toman, Doug Tabbutt and Dunadel Daryoush in May 2020",
-			Expectation::CantTell,
-			Inputs::new()
-				.with("route_length", 4_527_000.0)
-				.with("time_available", 92_340.0)
-				.with("mode", 4.0)
-				.with("road_type", 3.0),
-			wiki(
-				"Wikipedia, Cannonball Run challenge",
-				"Cannonball_Run_challenge",
-			),
-			"A real run that is faster than an ordinary journey: the check says it needs a record-level effort and cannot rule it out, which is the honest answer. (The record ceiling in the engine is this run, so it is not called impossible.)",
+			"A counterfactual: 427 m/s, faster than any wheeled vehicle has ever gone, even over a path 10% shorter.",
 		),
 		case(
 			"flow-evacuation-lane",
@@ -947,10 +988,10 @@ fn ground_cases() -> Vec<Case> {
 			Expectation::Consistent,
 			one_lane(1_919.0),
 			Source::new(
-				"Louisiana Transportation Research Center, Empirical Characterization of Mass Evacuation Traffic Flow: Baton Rouge recorded a lane flow of 1,919 vehicles per hour (read through a search summary, not the report)",
-				"https://www.ltrc.lsu.edu/pdf/2008/08-0930.PDF",
+				"Wolshon, Empirical Characterization of Mass Evacuation Traffic Flow (TRB 2008, hosted by the Louisiana Transportation Research Center): \"no locations recorded flows in excess of 2,000 vph, although a station just outside of Baton Rouge recorded a lane flow of 1,919 vph\" (I-10 at Port Allen, hourly counts; read in the paper itself, November 2026)",
+				"https://www.ltrc.la.gov/pdf/2008/08-0930.PDF",
 			),
-			"Taken as one lane for one hour with no queue; the report's figure may be a flow rate over a shorter time. The instrument's default capacity, 2 300 vehicles per lane per hour, is the manual's freeway figure.",
+			"Taken as one lane for one hour with no queue, as the paper's hourly count table gives it. Expected before running: a measured flow must come out consistent. The instrument's default capacity, 2 300 vehicles per lane per hour, is the manual's freeway figure, so the case uses 83% of it; the paper itself says the manual would have suggested 1 700 to 1 900 for these roads, so the case is a check that the default is not set too low.",
 		),
 		case(
 			"flow-fifty-thousand-cars",
@@ -962,7 +1003,7 @@ fn ground_cases() -> Vec<Case> {
 				"Highway Capacity Manual, 7th ed.: a freeway lane passes at most 2 400 passenger cars per hour (read through a search summary)",
 				"https://nap.nationalacademies.org/resource/26432/Highway_Capacity_Manual_Edition_7.1_Chapters.pdf",
 			),
-			"A counterfactual: 25 000 cars per lane per hour against a capacity of about 2 400, one car every 0.14 seconds. There is no real, sourced case for people on foot in this table: the pedestrian figures were not calibrated against a measured evacuation.",
+			"A counterfactual: 25 000 cars per lane per hour, one car every 0.14 seconds, against the check's generous ceiling of one a second. There is no real, sourced case for people on foot in this table: the pedestrian figures were not calibrated against a measured evacuation, and the instrument says so.",
 		),
 		case(
 			"flow-crowd-through-a-door",
@@ -978,7 +1019,7 @@ fn ground_cases() -> Vec<Case> {
 				"SFPE Handbook, hydraulic model: the greatest flow is about 1.3 persons per second per metre of effective width (read through a search summary)",
 				"https://www.thunderheadeng.com/docs/2026-2/pathfinder/appendices/technical-reference/sfpe/",
 			),
-			"A counterfactual: the door passes at most about 240 people a minute, and 5 000 in ten minutes needs 500.",
+			"A counterfactual: even at the check's generous ceiling of 2 people a second through each metre of width, the door passes at most about 340 people a minute, and 5 000 in ten minutes needs 500.",
 		),
 		case(
 			"obstruction-gaspard-curve-only",

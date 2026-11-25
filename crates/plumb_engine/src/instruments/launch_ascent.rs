@@ -63,6 +63,7 @@ use crate::input::Source;
 use crate::instrument::Formula;
 use crate::instrument::InstrumentId;
 use crate::instrument::InstrumentSpec;
+use crate::instruments::launch_delta_v::energy_floor;
 use crate::instruments::orbit_state::conic;
 use crate::instruments::place_inputs;
 use crate::instruments::stages::Stage;
@@ -654,7 +655,9 @@ fn plan_score(setup: &Setup<'_>, f: &Flown) -> f64 {
 		Ending::TimedOut => return 50.0,
 		Ending::Orbit | Ending::OutOfPropellant => {}
 	}
-	let wrong_shape = f.ending == Ending::OutOfPropellant && {
+	// An escape path or one that meets the ground is the wrong shape whether the engines were cut off
+	// (an escape trips the cut-off) or ran dry.
+	let wrong_shape = {
 		let (p, _, _, e) = orbit_of(&f.y);
 		e >= 0.0 || p < 0.0
 	};
@@ -672,7 +675,7 @@ fn plan_score(setup: &Setup<'_>, f: &Flown) -> f64 {
 	// when the speed shortfall works out to nothing.
 	let penalty = if wrong_shape { 0.5 } else { 0.0 };
 	let share = needed / loaded;
-	if f.ending == Ending::Orbit {
+	if f.ending == Ending::Orbit && !wrong_shape {
 		share
 	} else {
 		share.max(1.0) + penalty
@@ -809,6 +812,22 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(used_in_stage + extra, dv)
 	};
 
+	// A bound that no steering plan can beat: the least speed change energy allows for the target
+	// orbit (launch.delta_v's floor), against the most the stack could give with every stage at its
+	// vacuum efficiency. A flight that ended off the target is only charged with Breaks when even this
+	// fails; otherwise the simple steering may be what failed, and the check cannot tell.
+	let floor = energy_floor(R_EARTH + 0.5 * (target_p + target_a), lat0);
+	let most_dv: f64 = stage_budget(
+		&stages,
+		payload,
+		1.0,
+		reserved_stage1 / stages[0].prop.max(1e-9),
+	)
+	.iter()
+	.map(|s| s.dv)
+	.sum();
+	let energy_allows = most_dv >= floor;
+
 	let mut b = FindingBuilder::new(InstrumentId::LaunchAscent, &sp.claim);
 	b.margin(Margin::new(
 		"Thrust-to-weight at liftoff (needs to beat 1)",
@@ -817,19 +836,30 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		Unit::Ratio,
 	));
 	if ending == Ending::Crashed {
-		b.margin(Margin::new(
+		let m = Margin::new(
 			"Staying above the ground while the engines burn",
 			1.0,
 			0.0,
 			Unit::Ratio,
-		));
+		);
+		b.margin(if energy_allows {
+			m.with_best_case(0.0, Unit::Ratio)
+		} else {
+			m
+		});
 	} else {
-		b.margin(Margin::new(
+		let m = Margin::new(
 			"Propellant the last stage needs against what it carries",
 			needed,
 			loaded,
 			Unit::Tonne,
-		));
+		);
+		b.margin(if reached {
+			m
+		} else {
+			// Scaled so that the best case breaks exactly when the energy bound does.
+			m.with_best_case(loaded * floor / most_dv.max(1e-9), Unit::Tonne)
+		});
 		if !reached {
 			// The flight did not end on the target orbit. Unless the propellant margin above already
 			// breaks, the simple steering cannot say what a better-flown vehicle could do, so the
@@ -842,6 +872,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			));
 		}
 	}
+	b.fact(Fact::new(
+		"energy_floor",
+		"Least speed change any flight to this orbit needs, with no losses at all",
+		floor,
+		Unit::KilometrePerSecond,
+	));
+	b.fact(Fact::new(
+		"most_delta_v",
+		"Most speed change the stack could give, every stage at its vacuum efficiency",
+		most_dv,
+		Unit::KilometrePerSecond,
+	));
 	b.fact(Fact::new(
 		"liftoff_thrust_to_weight",
 		"Thrust-to-weight at liftoff (1 means just able to hover)",
@@ -1081,12 +1123,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			Unit::Kilometre.show(target_p),
 			Unit::Kilometre.show(target_a)
 		);
-		let tail = if verdict == Verdict::Breaks {
+		let tail = if verdict == Verdict::Breaks && !energy_allows {
 			format!(
-				" It would need about {} of the last stage's propellant against the {} it has.",
-				Unit::Tonne.show(needed),
-				Unit::Tonne.show(loaded)
+				" Whatever the steering: even a perfect flight with no losses needs at least {} of speed change for this orbit, and the stack can give at most {} with every stage at its vacuum efficiency.",
+				Unit::KilometrePerSecond.show(floor),
+				Unit::KilometrePerSecond.show(most_dv)
 			)
+		} else if verdict == Verdict::Breaks {
+			" The vehicle cannot lift itself off the pad.".to_owned()
 		} else {
 			" This simple steering plan cannot say what a better-flown vehicle could do, so the check cannot tell.".to_owned()
 		};
@@ -1139,7 +1183,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Outcome::Crashed => {
 				format!(
-					"The vehicle cannot keep climbing: it falls back to the ground {} after the start (thrust-to-weight at liftoff is {}).",
+					"Flown with a simple steering plan, the vehicle does not keep climbing: it falls back to the ground {} after the start (thrust-to-weight at liftoff is {}).{tail}",
 					Unit::Second.show(cutoff_event.t),
 					crate::unit::sig4(tw0)
 				)

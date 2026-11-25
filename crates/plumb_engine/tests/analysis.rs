@@ -65,12 +65,11 @@ fn a_break_point_really_flips_the_verdict() {
 		"bracket is {} kg wide",
 		(up.value - up.value_before).abs()
 	);
-	// The break point is the budget's own limit: the "max payload" fact.
-	let cap = evaluate(InstrumentId::LaunchDeltaV, &base)
-		.unwrap()
-		.fact("max_payload")
-		.unwrap()
-		.value;
+	// The break point is the budget's own limit at the low end of the requirement's range (the
+	// check breaks only below it): the "max payload, best case" fact, beyond the usual one.
+	let finding = evaluate(InstrumentId::LaunchDeltaV, &base).unwrap();
+	let cap = finding.fact("max_payload_best_case").unwrap().value;
+	assert!(cap > finding.fact("max_payload").unwrap().value);
 	assert!((up.value - cap).abs() < 5.0, "{} against {cap}", up.value);
 	// Distances from the reported value (22.8 t) and from the plausible edge (22.8 t, from the preset spec).
 	assert!((up.change_from_reported - (up.value - 22_800.0)).abs() < 1e-9);

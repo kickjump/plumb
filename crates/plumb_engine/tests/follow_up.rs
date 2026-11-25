@@ -120,6 +120,25 @@ fn the_verdict_and_the_summary_of_an_ascent_never_disagree() {
 	}
 }
 
+#[test]
+fn a_flight_that_misses_the_orbit_breaks_only_when_no_steering_could_save_it() {
+	// A Falcon 9 with 30 t for a 200 km orbit, more than the 22.8 t it is rated for. The simple
+	// steering plan does not reach the orbit, but the stack, every stage at its vacuum efficiency,
+	// could give more than the least speed change energy allows (about 7.7 km/s from 28.5 degrees):
+	// what failed may be the plan, so the check cannot tell.
+	let f = evaluate(I::LaunchAscent, &falcon_to(30_000.0, 200e3)).unwrap();
+	if fact(&f, "reached_orbit") == 0.0 {
+		assert!(fact(&f, "most_delta_v") > fact(&f, "energy_floor"));
+		assert_eq!(f.verdict, Verdict::CantTell, "{}", f.summary);
+	}
+	// With 200 t on top the stack cannot give even the energy bound: that is a Breaks no steering
+	// can escape, and the summary says why in those terms.
+	let f = evaluate(I::LaunchAscent, &falcon_to(200_000.0, 200e3)).unwrap();
+	assert!(fact(&f, "most_delta_v") < fact(&f, "energy_floor"));
+	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
+	assert!(f.summary.contains("Whatever the steering"), "{}", f.summary);
+}
+
 // ---- 2. booster.return: a deceleration is converted once -------------------------------------
 
 #[test]
@@ -374,6 +393,79 @@ fn no_crossing_found_by_a_scan_says_at_this_resolution_never_none_exists() {
 }
 
 #[test]
+fn a_whole_number_dial_crosses_at_a_whole_number() {
+	// 7 000 vehicles in an hour: two lanes at the best case's one vehicle a second each (7 200)
+	// could pass them, one lane could not. Pushing the lane count down from 4, the check breaks at
+	// 1 lane, not at "1.5".
+	let inputs = Inputs::new()
+		.with("kind", 1.0)
+		.with("count", 7_000.0)
+		.with("time_available", 3_600.0)
+		.with("lanes", 4.0);
+	let found =
+		break_point_search(&bp_request("flow.capacity", &inputs, "lanes", "breaks")).unwrap();
+	let c = found
+		.break_point
+		.below
+		.clone()
+		.expect("fewer lanes break it");
+	assert_eq!(c.value, 1.0, "{c:?}");
+	assert_eq!(c.value_before, 2.0, "{c:?}");
+	assert!(
+		!found.break_point.summary.contains("1.5"),
+		"{}",
+		found.break_point.summary
+	);
+	// Each whole number is tried once: there are only 3 below 4.
+	assert!(found.below.probes <= 3, "{:?}", found.below);
+}
+
+#[test]
+fn a_crossing_found_by_a_scan_says_how_finely_it_looked() {
+	// route.time has no exact solution, so the time at which a marathon breaks is found by a scan.
+	let found = break_point_search(&bp_request(
+		"route.time",
+		&Inputs::new()
+			.with("route_length", 42_195.0)
+			.with("time_available", 7_235.0)
+			.with("mode", 2.0),
+		"time_available",
+		"breaks",
+	))
+	.unwrap();
+	assert!(found.break_point.below.is_some());
+	assert!(found.below.resolution > 0.0);
+	assert!(
+		found.break_point.summary.contains("could have been missed"),
+		"{}",
+		found.break_point.summary
+	);
+}
+
+#[test]
+fn values_the_instrument_refuses_widen_the_stated_resolution() {
+	// An obstruction must stand nearer than the target (30 km): every value tried beyond it is
+	// refused, so nothing is known between 30 km and the end of the range, 20 000 km, and the
+	// resolution must say so rather than report the gap between two refused probes.
+	let found = break_point_search(&bp_request(
+		"sight.obstruction",
+		&Inputs::new()
+			.with("distance", 30_000.0)
+			.with("obstruction_distance", 10_000.0)
+			.with("obstruction_height", 0.0),
+		"obstruction_distance",
+		"any_change",
+	))
+	.unwrap();
+	assert!(found.break_point.above.is_none());
+	assert!(
+		found.above.resolution >= 2.0e7 - 30_000.0,
+		"{:?}",
+		found.above
+	);
+}
+
+#[test]
 fn a_crossing_outside_the_plausible_range_on_the_far_side_is_called_outside() {
 	// The review: with plausible distances [100, 110, 120] km and a start of 30 km, the 43 km
 	// crossing was called "inside the plausible range" because only the near edge was checked.
@@ -558,6 +650,106 @@ fn a_high_orbit_costs_what_a_transfer_costs_not_just_what_energy_allows() {
 }
 
 #[test]
+fn a_low_orbit_is_not_billed_for_a_parking_orbit_and_a_transfer() {
+	use plumb_engine::math::MU_EARTH;
+	use plumb_engine::math::R_EARTH;
+	// Starship Flight 15's orbit, 276 by 278 km: an ordinary low orbit, climbed into directly. The
+	// speed needed is the vis-viva speed at 276 km plus the losses less the spin, nothing more.
+	let leo = |perigee: f64, apogee: f64| {
+		small_rocket(20_000.0)
+			.with("target_perigee_altitude", perigee)
+			.with("target_apogee_altitude", apogee)
+			.with("gravity_loss", 1_400.0)
+			.with("drag_loss", 150.0)
+			.with("steering_loss", 100.0)
+	};
+	let f = evaluate(I::LaunchDeltaV, &leo(276e3, 278e3)).unwrap();
+	let (r_p, r_a) = (R_EARTH + 276e3, R_EARTH + 278e3);
+	let v_p = (MU_EARTH * (2.0 / r_p - 2.0 / (r_p + r_a))).sqrt();
+	let spin = fact(&f, "rotation_bonus");
+	close(
+		fact(&f, "required_delta_v"),
+		v_p + 1_650.0 - spin,
+		1e-6,
+		"direct climb",
+	);
+	close(fact(&f, "transfer_delta_v"), 0.0, 0.0, "no transfer");
+	close(
+		fact(&f, "parking_orbit_altitude"),
+		276e3,
+		1e-6,
+		"no parking orbit",
+	);
+	// Walking the perigee up from 200 km to 3 000 km, the requirement never jumps where the direct
+	// climb gives way to the transfer (a jump would be about 860 m/s, the price of a parking orbit at
+	// 200 km rather than 1 000 km).
+	let mut last = 0.0;
+	for perigee in (200..=3_000).step_by(10).map(|km| f64::from(km) * 1e3) {
+		let need = fact(
+			&evaluate(I::LaunchDeltaV, &leo(perigee, perigee)).unwrap(),
+			"required_delta_v",
+		);
+		if last > 0.0 {
+			assert!((need - last).abs() < 30.0, "{perigee}: {need} after {last}");
+		}
+		last = need;
+	}
+}
+
+#[test]
+fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
+	// A 100 000 km orbit with the losses left to the engine's defaults: 1 650 m/s likely and 1 070
+	// at least. A rocket that can add more than the low end of the range but less than its middle
+	// cannot be told apart from one that makes it.
+	let target = |propellant: f64| {
+		let mut inputs = small_rocket(propellant);
+		for k in ["gravity_loss", "drag_loss", "steering_loss"] {
+			inputs.0.remove(k);
+		}
+		inputs
+	};
+	let probe = evaluate(I::LaunchDeltaV, &target(20_000.0)).unwrap();
+	let need = probe.fact("required_delta_v").unwrap();
+	let (low, mid) = (need.low.unwrap(), need.value);
+	assert!(low < mid);
+	// Find propellant loads whose speed lands between low and middle, and below low.
+	let available = |p: f64| {
+		fact(
+			&evaluate(I::LaunchDeltaV, &target(p)).unwrap(),
+			"available_delta_v",
+		)
+	};
+	let solve = |want: f64| {
+		let (mut lo, mut hi) = (1.0, 1.0e6);
+		for _ in 0..200 {
+			let m = 0.5 * (lo + hi);
+			if available(m) < want { lo = m } else { hi = m }
+		}
+		hi
+	};
+	let between = evaluate(I::LaunchDeltaV, &target(solve(0.5 * (low + mid)))).unwrap();
+	assert_eq!(between.verdict, Verdict::CantTell, "{}", between.summary);
+	assert!(
+		between.summary.contains("cannot tell"),
+		"{}",
+		between.summary
+	);
+	let below = evaluate(I::LaunchDeltaV, &target(solve(low - 50.0))).unwrap();
+	assert_eq!(below.verdict, Verdict::Breaks, "{}", below.summary);
+	// Losses the caller gives are taken as given: the range then has no room below the middle, and
+	// the same rocket Breaks.
+	let given = |p: f64| {
+		target(p)
+			.with("gravity_loss", 1_400.0)
+			.with("drag_loss", 150.0)
+			.with("steering_loss", 100.0)
+	};
+	let at = solve(0.5 * (low + mid));
+	let stated = evaluate(I::LaunchDeltaV, &given(at)).unwrap();
+	assert_eq!(stated.verdict, Verdict::Breaks, "{}", stated.summary);
+}
+
+#[test]
 fn the_requirement_hardly_depends_on_the_parking_orbit_chosen() {
 	use plumb_engine::instruments::launch_delta_v::transfer_burns_from;
 	use plumb_engine::math::R_EARTH;
@@ -584,9 +776,21 @@ fn the_requirement_hardly_depends_on_the_parking_orbit_chosen() {
 fn starship_data_matches_its_cited_figures() {
 	let ship = vehicles::starship_v3();
 	let thrust = ship.span("stage2_thrust_vac").unwrap();
-	assert!((thrust.likely - 15.83e6).abs() < 1e3, "{thrust:?}");
+	// Worked out from the per-engine figures the note cites (Wikipedia's Raptor page): three
+	// sea-level engines, scaled to vacuum by 350/330 s, and three vacuum engines.
+	let tf = 9.806_65e3;
+	let six = |sea: f64, vac: f64| 3.0 * sea * tf * 350.0 / 330.0 + 3.0 * vac * tf;
+	let spec_2026 = six(250.0, 275.0);
+	let target_2024 = six(280.0, 306.0);
+	assert!(
+		(thrust.likely / spec_2026 - 1.0).abs() < 0.005,
+		"{thrust:?} against {spec_2026}"
+	);
+	assert!(
+		(thrust.high / target_2024 - 1.0).abs() < 0.005,
+		"{thrust:?} against {target_2024}"
+	);
 	assert!(thrust.low <= thrust.likely && thrust.likely <= thrust.high);
-	assert!(thrust.high < 20.0e6, "the old 21 MN figure is gone");
 	let boostback = ship.span("boostback_engines").unwrap();
 	assert!(
 		boostback.high >= 32.0,
@@ -709,4 +913,47 @@ fn every_input_has_a_display_range_inside_the_hard_range_around_the_plausible_on
 		.unwrap();
 	let v = serde_json::to_value(thrust).unwrap();
 	assert!(v["display_range"]["min"].as_f64().unwrap() <= thrust.plausible.low);
+}
+
+// ---- 9. earlier defects: a tilt from defaults, and the tile a shield is judged by ------------
+
+#[test]
+fn an_orbit_tilt_left_to_the_defaults_says_it_is_not_a_finding() {
+	let assumption = |f: &Finding| {
+		f.assumptions
+			.iter()
+			.find(|a| a.key.as_deref() == Some("heading"))
+			.map(|a| a.text.clone())
+			.expect("the tilt is explained")
+	};
+	let defaulted = evaluate(I::OrbitState, &Inputs::new()).unwrap();
+	let text = assumption(&defaulted);
+	assert!(text.contains("says nothing about the real orbit"), "{text}");
+	assert!(text.contains("latitude and the heading"), "{text}");
+	let given = evaluate(
+		I::OrbitState,
+		&Inputs::new()
+			.with("latitude", 0.0)
+			.with("heading", 2.103_121_7),
+	)
+	.unwrap();
+	let text = assumption(&given);
+	assert!(!text.contains("says nothing"), "{text}");
+	// cos i = cos 0 · sin(2.1031) gives Flight 15's 30.5 degrees.
+	let tilt = fact(&given, "inclination").to_degrees();
+	assert!((tilt - 30.5).abs() < 0.05, "{tilt}");
+}
+
+#[test]
+fn starship_tiles_are_judged_by_their_own_published_temperature() {
+	// Wikipedia: Starship's silica tiles "can withstand temperatures of 1,400 °C". At an emissivity
+	// of 0.85 a skin at 1 673.15 K sheds ε·σ·T⁴ = 37.8 W/cm².
+	let f = evaluate(I::ReentryHeating, &Inputs::new().with("shield", 6.0)).unwrap();
+	let sigma = 5.670_374_419e-8;
+	close(
+		fact(&f, "shield_limit"),
+		0.85 * sigma * 1_673.15_f64.powi(4),
+		1.0,
+		"what the tiles can shed",
+	);
 }

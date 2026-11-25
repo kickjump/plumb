@@ -17,9 +17,27 @@
 //!    and the target at radius `r₁` an angle `θ` apart, the line is `r(φ) = r₀·cos α / cos(φ − α)`
 //!    with `tan α = (r₀ − r₁·cos θ) / (r₁·sin θ)`. The height above sea level is `r(φ) − R_eff`.
 //!
-//! The best case (used to decide between Breaks and Can't tell) takes the highest plausible bending
-//! of light and an obstruction as much lower as the height uncertainty of the map allows
-//! (elevation models are good to a few metres to 16 m).
+//! # The verdict on the obstruction
+//!
+//! The obstruction is judged by its **clearance** `c`, how far the line of sight passes above its
+//! top, against the **error budget** `E` of the heights: the map's height uncertainty `u` for the
+//! obstruction plus how much the strongest plausible bending of light lifts the line there. The
+//! verdict depends only on `c` and `E`, never on how high above sea level the scene is:
+//!
+//! | clearance | verdict |
+//! |---|---|
+//! | `c ≥ E` | Holds |
+//! | `0 ≤ c < E` | Strained: the view is open, but by less than the heights could be wrong |
+//! | `−E ≤ c < 0` | Can't tell: blocked as given, open with the obstruction `u` lower and the strongest bending |
+//! | `c < −E` | Breaks: blocked even then |
+//!
+//! To use the engine's one margin rule, the margin measures both heights from a reference `9E` below
+//! the obstruction's top: then the obstruction needs `9E` against `9E + c` available, which is above
+//! 90% exactly when `c < E` and above 100% exactly when `c < 0`. The best case asks `8E`, the same
+//! with `E` taken off. An obstruction of height zero is "nothing in the way", and has no margin.
+//!
+//! The obstruction margin has not been checked against a real, documented sight line past a known
+//! obstruction: its calibration cases are counterfactuals.
 //!
 //! The instrument also says the lowest height at the target's distance that would show over the
 //! obstruction: the line from the eye just grazing the obstruction's top, carried on to the target.
@@ -50,7 +68,6 @@ use crate::math::atan2;
 use crate::math::cos;
 use crate::math::sin;
 use crate::unit::Unit;
-use crate::unit::pct;
 
 /// Height above the sea-level surface of the straight line through a point at height `h_a` above
 /// the surface at ground distance 0 and a point at height `h_b` at ground distance `d_b`, at ground
@@ -73,18 +90,25 @@ pub fn line_height(re: f64, h_a: f64, h_b: f64, d_b: f64, x: f64) -> f64 {
 
 pub(crate) fn spec() -> InstrumentSpec {
 	let wanted = [
-		"observer_height",
-		"target_height",
 		"refraction_coefficient",
 		"bearing_to_target",
 		"observer_latitude",
 		"observer_longitude",
 	];
-	let mut inputs: Vec<InputSpec> = crate::instruments::sight_horizon::spec()
-		.inputs
-		.into_iter()
-		.filter(|i| wanted.contains(&i.key.as_str()))
-		.collect();
+	let mut inputs = vec![
+		InputSpec::setting("observer_height", "Height of the eye above sea level", Unit::Metre, (0.0, 4.0e7), 2.0)
+			.help("How high above sea level the observer's eyes (or camera) are: the ground's height from the same map as the obstruction, plus about 1.7 m for a standing adult. Not the height above the ground.")
+			.source(Source::note("Supplied by the caller from a map; the default is a person standing on a beach")),
+		InputSpec::setting("target_height", "Height of the top of the target above sea level", Unit::Metre, (0.0, 4.0e7), 100.0)
+			.help("How high above sea level the top of the thing being looked at is: the ground's height from the same map, plus the height of the thing itself.")
+			.source(Source::note("Supplied by the caller from a map")),
+	];
+	inputs.extend(
+		crate::instruments::sight_horizon::spec()
+			.inputs
+			.into_iter()
+			.filter(|i| wanted.contains(&i.key.as_str())),
+	);
 	inputs.extend([
 		InputSpec::setting("distance", "Distance to the target", Unit::Kilometre, (1.0, 2.0e7), 30_000.0)
 			.help("How far away the target is, along the ground."),
@@ -92,12 +116,13 @@ pub(crate) fn spec() -> InstrumentSpec {
 			.help("How far along the way to the target the thing in the middle is, along the ground from the observer. It must be nearer than the target."),
 		InputSpec::setting("obstruction_height", "Height of the obstruction", Unit::Metre, (0.0, 9_000.0), 10.0)
 			.help("How high the top of the thing in the way is above sea level, from a map's height data. Zero means nothing is in the way but the curve of the Earth."),
-		InputSpec::quantity("height_uncertainty", "How well the obstruction's height is known", Unit::Metre, (0.0, 500.0), (1.0, 4.0, 16.0))
-			.help("The most the map's height for the obstruction could be wrong by. In the best case the obstruction is this much lower.")
+		InputSpec::setting("height_uncertainty", "How well the obstruction's height is known", Unit::Metre, (0.0, 500.0), 4.0)
+			.help("The most the map's height for the obstruction could be wrong by: about 4 m for the Copernicus 30 m model in open ground, 16 m or more for SRTM, forest or steep ground. It is itself a bound, so it is a choice and not a spread: in the best case the obstruction is this much lower.")
 			.source(Source::new(
-				"Copernicus DEM GLO-30 product specification: absolute vertical accuracy under 4 m (90% linear error); SRTM mission target 16 m (90%) (read through a search summary, not the specifications)",
+				"terrabyte (LRZ) page on the Copernicus DEM: absolute accuracy \"< 6m (90% circular error) and < 4m (90% linear error)\" (the 4 m is vertical). The page does not say that the model is of the surface, buildings and trees included; that, and the SRTM figure of 16 m (90%), were not checked at a source",
 				"https://docs.terrabyte.lrz.de/datasets/dem/cop-dem/",
-			)),
+			))
+			.source(Source::note("Heights from a surface model include buildings and tree tops, and its error in forest and steep ground is larger than 4 m: the range runs to 16 m for that reason")),
 	]);
 	InstrumentSpec {
 		id: InstrumentId::SightObstruction,
@@ -107,7 +132,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 		inputs,
 		limits: vec![
 			"The obstruction is a single point at one distance and one height; a long ridge, a forest or a city is checked only at the point given, so the caller should give the point that comes closest to the line.".to_owned(),
-			"The height of the obstruction and of the observer and target are heights above sea level; they must come from the same height data, or a height datum difference of a few metres can decide a close result.".to_owned(),
+			"The heights of the obstruction, the observer and the target are all above sea level (the ground's height plus anything standing on it); they must come from the same height data, or a height datum difference of a few metres can decide a close result. Only the obstruction's height is treated as uncertain; the observer's and the target's are taken as given.".to_owned(),
+			"The obstruction margin has not been checked against a real, documented sight line past a known obstruction.".to_owned(),
 			"Bending of light is one average coefficient, and unusual bending (mirages, ducting) can lift the line well beyond the plausible range.".to_owned(),
 			"Haze, rain, brightness and whether anything that far away could be noticed are not modelled.".to_owned(),
 			"The Earth is a sphere and the sea-level surface stands for the ground between the points: valleys below sea level or land bulges between the observer and the obstruction are not modelled.".to_owned(),
@@ -144,34 +170,49 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		.iter()
 		.find(|i| i.key == "refraction_coefficient")
 		.map_or(0.2, |i| i.plausible.high);
+	// The best case bends light as strongly as the plausible range allows, or as the value given if
+	// that is stronger: a "best case" weaker than the usual reading would be no best case.
+	let k_best = k.max(k_hi);
 	let h_big = h_o.max(h_t);
 	let re = effective_radius(h_big, k);
-	let re_hi = effective_radius(h_big, k_hi);
+	let re_best = effective_radius(h_big, k_best);
 	let line_at = line_height(re, h_o, h_t, dist, x_o);
-	let line_at_best = line_height(re_hi, h_o, h_t, dist, x_o);
+	let line_at_best = line_height(re_best, h_o, h_t, dist, x_o);
 	let reach = horizon_distance(h_o, k) + horizon_distance(h_t, k);
 	// The lowest height at the target's distance that would show over the obstruction.
 	let least_visible = line_height(re, h_o, h_ob, x_o, dist);
+	let has_obstruction = h_ob > 0.0;
+	// Clearance and the error budget of the heights (see the module documentation).
+	let clearance = line_at - h_ob;
+	let budget = u + (line_at_best - line_at).max(0.0);
 
 	let mut b = FindingBuilder::new(InstrumentId::SightObstruction, &sp.claim);
 	let curve = distance_margin(h_o, h_t, k, k_hi, dist);
 	let curve_status = curve.status;
 	b.margin(curve);
-	let obstruction = Margin::new(
-		"Height of the obstruction against the height of the line of sight over it",
-		h_ob,
-		line_at,
-		Unit::Metre,
-	);
-	let obstruction_status;
-	if line_at > 0.0 && line_at_best > 0.0 {
-		let best = (h_ob - u).max(0.0) * line_at / line_at_best;
-		let m = obstruction.with_best_case(best, Unit::Metre);
+	let mut obstruction_status = Verdict::Holds;
+	let datum = h_ob - 9.0 * budget.max(1e-3);
+	if has_obstruction {
+		let available = line_at - datum;
+		let best_clearance = line_at_best - (h_ob - u);
+		let m = Margin::new(
+			&format!(
+				"Height of the obstruction against the height of the line of sight over it, both measured from {} above sea level (nine times the error in the heights below the obstruction's top, so that the verdict turns on the clearance against that error and not on the height of the scene)",
+				Unit::Metre.show(datum)
+			),
+			h_ob - datum,
+			available,
+			Unit::Metre,
+		)
+		.with_best_case(available - best_clearance, Unit::Metre);
 		obstruction_status = m.status;
 		b.margin(m);
-	} else {
-		obstruction_status = obstruction.status;
-		b.margin(obstruction);
+		b.fact(Fact::new(
+			"height_error_budget",
+			"How far the line could pass from the obstruction's top within the uncertainty of its height and of the bending of light",
+			budget,
+			Unit::Metre,
+		));
 	}
 
 	b.fact(Fact::new(
@@ -200,7 +241,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"line_height_at_obstruction_with_bending",
-		"The same, with the strongest plausible bending of light",
+		"The same, with the strongest plausible bending of light (or the bending given, if stronger)",
 		line_at_best,
 		Unit::Metre,
 	));
@@ -208,9 +249,9 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.assume(
 		Some("refraction_coefficient"),
 		&format!(
-			"Air bends light downward with a coefficient of {}; the plausible range goes up to {}.",
+			"Air bends light downward with a coefficient of {}; the best case uses {}.",
 			crate::unit::sig4(k),
-			crate::unit::sig4(k_hi)
+			crate::unit::sig4(k_best)
 		),
 	);
 	b.assume(
@@ -231,7 +272,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.difficulty(
 		"The thing in the way",
 		"A line of sight rises in a straight line while the ground below it curves away and may rise with hills; the closer the obstruction's top is to the line, the less it takes to block the view.",
-		(h_ob / line_at.max(1.0)).clamp(0.05, 3.0),
+		if has_obstruction {
+			(1.0 - clearance / (budget.max(1e-3) * 10.0)).clamp(0.05, 3.0)
+		} else {
+			0.05
+		},
 	);
 	b.difficulty(
 		"The Earth curves away",
@@ -280,8 +325,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		.push(marker(GeometryRole::Place, "Observer", lat, lon, h_o, 0.0));
 
 	let summary = move |verdict: Verdict, _m: &[Margin]| {
-		let over = Unit::Metre.show(line_at - h_ob);
-		if h_ob <= 0.0 && matches!(verdict, Verdict::Holds | Verdict::Strained) {
+		let over = Unit::Metre.show(clearance);
+		if !has_obstruction && matches!(verdict, Verdict::Holds | Verdict::Strained) {
 			return format!(
 				"With nothing in the way but the curve of the Earth, the target could be seen: it is {} away and the farthest its top could be seen is {}{}.",
 				Unit::Kilometre.show(dist),
@@ -293,35 +338,66 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				}
 			);
 		}
+		let curve_words = |status: Verdict| -> &'static str {
+			match status {
+				Verdict::CantTell => {
+					" The target is past the farthest its top could be seen with the usual bending of light, but within it with the strongest plausible bending, so the curve of the Earth alone leaves it open."
+				}
+				Verdict::Strained => {
+					" The target is also near the edge of what the curve of the Earth allows."
+				}
+				_ => "",
+			}
+		};
 		match verdict {
 			Verdict::Holds => {
 				format!(
-					"Nothing blocks the view: the line of sight is {} above sea level at the obstruction, {} from the observer, which clears its {} top by {over}, and the target is within the {} the curve of the Earth allows.",
+					"Nothing blocks the view: the line of sight is {} above sea level at the obstruction, {} from the observer, which clears its {} top by {over}, more than the {} the heights could be wrong by, and the target is within the {} the curve of the Earth allows.",
 					Unit::Metre.show(line_at),
 					Unit::Kilometre.show(x_o),
 					Unit::Metre.show(h_ob),
+					Unit::Metre.show(budget),
 					Unit::Kilometre.show(reach),
 				)
 			}
 			Verdict::Strained => {
+				if obstruction_status == Verdict::Strained {
+					format!(
+						"The view is only just open: the line of sight is {} above sea level at the obstruction, {} from the observer, clearing its {} top by {over}, less than the {} the heights and the bending of light could be wrong by.{}",
+						Unit::Metre.show(line_at),
+						Unit::Kilometre.show(x_o),
+						Unit::Metre.show(h_ob),
+						Unit::Metre.show(budget),
+						curve_words(curve_status),
+					)
+				} else {
+					format!(
+						"The line of sight clears the obstruction by {over}, but the target is near the edge of what the curve of the Earth allows: it is {} away and the farthest its top could be seen is {}.",
+						Unit::Kilometre.show(dist),
+						Unit::Kilometre.show(reach),
+					)
+				}
+			}
+			Verdict::CantTell if obstruction_status == Verdict::CantTell => {
 				format!(
-					"The view is only just open: the line of sight is {} above sea level at the obstruction, {} from the observer, clearing its {} top by only {over}{}.",
+					"The line of sight is {} above sea level at the obstruction, whose top is {}: blocked by {} as given, but open if the obstruction is {} lower (the map's uncertainty) and light bends as strongly as is plausible, so the check cannot tell.{}",
 					Unit::Metre.show(line_at),
-					Unit::Kilometre.show(x_o),
 					Unit::Metre.show(h_ob),
-					if curve_status == Verdict::Strained {
-						", and the target is near the edge of what the curve of the Earth allows"
-					} else {
-						""
-					}
+					Unit::Metre.show(-clearance),
+					Unit::Metre.show(u),
+					curve_words(curve_status),
 				)
 			}
 			Verdict::CantTell => {
 				format!(
-					"The line of sight is {} above sea level at the obstruction, whose top is {}; within the uncertainty of the heights and of the bending of light (up to {}), the view could be open or blocked, so the check cannot tell.",
-					Unit::Metre.show(line_at),
-					Unit::Metre.show(h_ob),
-					pct(u / h_ob.max(1.0)),
+					"{}The target is {} away: past the farthest its top could be seen with the usual bending of light ({}), but within it with the strongest plausible bending, so the check cannot tell.",
+					if has_obstruction {
+						format!("The line of sight clears the obstruction by {over}. ")
+					} else {
+						String::new()
+					},
+					Unit::Kilometre.show(dist),
+					Unit::Kilometre.show(reach),
 				)
 			}
 			Verdict::Breaks
@@ -335,10 +411,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::Breaks => {
 				format!(
-					"The obstruction blocks the view: its top is {} above sea level, {} from the observer, and the line of sight is only {} above sea level there. A target at {} would have to have its top above {} to show over it.",
+					"The obstruction blocks the view: its top is {} above sea level, {} from the observer, and the line of sight is only {} above sea level there, {} below it, more than the {} the heights and the bending of light could be wrong by. A target at {} would have to have its top above {} to show over it.",
 					Unit::Metre.show(h_ob),
 					Unit::Kilometre.show(x_o),
 					Unit::Metre.show(line_at),
+					Unit::Metre.show(-clearance),
+					Unit::Metre.show(budget),
 					Unit::Kilometre.show(dist),
 					Unit::Metre.show(least_visible),
 				)

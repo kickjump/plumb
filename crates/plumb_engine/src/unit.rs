@@ -187,17 +187,24 @@ pub fn duration(seconds: f64) -> String {
 			format!("{big:.0} {big_name} {small:.0} {small_name}")
 		}
 	};
+	// Each form rounds the whole time to its smaller unit first and then splits it, so a time just
+	// under a boundary reads "2 h" and not "1 h 60 min".
+	let split = |small: f64, per_big: f64| {
+		let total = (s / small).round();
+		let big = (total / per_big).floor();
+		(big, total - big * per_big)
+	};
 	let text = if s < 120.0 {
 		format!("{} s", sig4(s))
 	} else if s < 7_200.0 {
-		let m = (s / 60.0).floor();
-		parts(m, "min", (s - m * 60.0).round(), "s")
+		let (m, sec) = split(1.0, 60.0);
+		parts(m, "min", sec, "s")
 	} else if s < 172_800.0 {
-		let h = (s / 3600.0).floor();
-		parts(h, "h", ((s - h * 3600.0) / 60.0).round(), "min")
+		let (h, m) = split(60.0, 60.0);
+		parts(h, "h", m, "min")
 	} else {
-		let d = (s / 86_400.0).floor();
-		parts(d, "days", ((s - d * 86_400.0) / 3600.0).round(), "h")
+		let (d, h) = split(3_600.0, 24.0);
+		parts(d, "days", h, "h")
 	};
 	format!("{sign}{text}")
 }
@@ -230,5 +237,10 @@ mod tests {
 		assert_eq!(duration(10_379.0), "2 h 53 min");
 		assert_eq!(duration(129_240.0), "35 h 54 min");
 		assert_eq!(duration(-30.0), "minus 30 s");
+		// Just under a boundary the remainder rounds up into the larger unit, never to 60.
+		assert_eq!(duration(7_199.7), "120 min");
+		assert_eq!(duration(3_599.6), "60 min");
+		assert_eq!(duration(172_799.0), "48 h");
+		assert_eq!(duration(5_399.9), "90 min");
 	}
 }

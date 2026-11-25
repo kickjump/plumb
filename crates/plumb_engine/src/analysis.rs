@@ -119,8 +119,10 @@ pub struct SearchCoverage {
 	pub exact: bool,
 	/// How many values were tried on this side (zero when solved exactly).
 	pub probes: u32,
-	/// The widest gap between two neighbouring values tried (SI; zero when solved exactly). A
-	/// change that happens only inside a stretch narrower than this could be missed.
+	/// The widest gap between two neighbouring values that the instrument judged (SI; zero when
+	/// solved exactly): a value it refused does not count, so the gap runs across it. When a
+	/// crossing was found, only the gaps before it count. A change that happens only inside a stretch
+	/// narrower than this could be missed.
 	pub resolution: f64,
 }
 
@@ -177,8 +179,11 @@ const BISECT_STEPS: u32 = 80;
 /// the starting value to each end of the input's hard physical range (96 steps, denser near the
 /// start), then narrows the first change it meets by bisection. A scan can miss a change that
 /// happens only between two probes, so the answer says how far apart the probes were
-/// ([`SearchCoverage`]), and "no crossing" means "none found at that resolution". Values for which
-/// the instrument reports an error (an impossible combination) are skipped.
+/// ([`SearchCoverage`]), and "no crossing" means "none found at that resolution"; when a crossing is
+/// found, the sentence says how far apart the values tried before it were. Values for which the
+/// instrument reports an error (an impossible combination) are skipped, and the resolution counts
+/// the gap across them. An input that only takes whole numbers is tried, and bisected, at whole
+/// numbers only, so its crossing is a whole number.
 ///
 /// # Errors
 ///
@@ -242,6 +247,7 @@ pub fn break_point_search(req: &BreakPointRequest) -> Result<BreakSearch> {
 
 	let exact_points =
 		crate::instrument::exact_change_points(req.instrument, &req.key, &base_finding.inputs);
+	let whole = input.whole;
 	let search = |bound: f64| -> (Option<(f64, f64, Verdict)>, SearchCoverage) {
 		if bound == start {
 			return (
@@ -265,27 +271,44 @@ pub fn break_point_search(req: &BreakPointRequest) -> Result<BreakSearch> {
 		}
 		let point_at = |i: u32| {
 			let f = f64::from(i) / f64::from(SCAN_STEPS);
-			if i == SCAN_STEPS {
+			let x = if i == SCAN_STEPS {
 				bound
 			} else {
 				start + (bound - start) * f * f
-			}
+			};
+			// A dial that only takes whole numbers is only tried at whole numbers.
+			if whole { x.round() } else { x }
 		};
-		let coverage = SearchCoverage {
-			exact: false,
-			probes: SCAN_STEPS,
-			resolution: (1..=SCAN_STEPS)
-				.map(|i| (point_at(i) - point_at(i - 1)).abs())
-				.fold(0.0, f64::max),
-		};
+		// The resolution is the widest gap between two neighbouring values that were actually
+		// judged: a probe the instrument refused is no evidence either way, so the gap runs on past
+		// it. When a crossing is found it is the widest gap before it, the size of a band nearer the
+		// start that the scan could have stepped over.
+		let mut probes = 0;
+		let mut resolution: f64 = 0.0;
+		let mut last_judged = start;
 		let mut last_same = start;
+		let mut last_tried = start;
 		for i in 1..=SCAN_STEPS {
 			let x = point_at(i);
+			if x == last_tried {
+				continue;
+			}
+			last_tried = x;
+			probes += 1;
 			let Some(v) = eval(x) else { continue };
+			resolution = resolution.max((x - last_judged).abs());
+			last_judged = x;
 			if changed(v) {
 				let (mut same, mut diff, mut v_diff) = (last_same, x, v);
 				for _ in 0..BISECT_STEPS {
-					let mid = 0.5 * (same + diff);
+					let mid = if whole {
+						if (diff - same).abs() <= 1.0 {
+							break;
+						}
+						(0.5 * (same + diff)).round()
+					} else {
+						0.5 * (same + diff)
+					};
 					if mid == same || mid == diff {
 						break;
 					}
@@ -297,11 +320,26 @@ pub fn break_point_search(req: &BreakPointRequest) -> Result<BreakSearch> {
 						Some(_) | None => same = mid,
 					}
 				}
-				return (Some((diff, same, v_diff)), coverage);
+				return (
+					Some((diff, same, v_diff)),
+					SearchCoverage {
+						exact: false,
+						probes,
+						resolution,
+					},
+				);
 			}
 			last_same = x;
 		}
-		(None, coverage)
+		resolution = resolution.max((bound - last_judged).abs());
+		(
+			None,
+			SearchCoverage {
+				exact: false,
+				probes,
+				resolution,
+			},
+		)
 	};
 
 	let make = |found: Option<(f64, f64, Verdict)>, direction: Direction| {
@@ -500,6 +538,10 @@ fn break_summary(
 		Direction::Above => bp.above.as_ref(),
 	};
 	let Some(c) = c else { return String::new() };
+	let coverage = match dir {
+		Direction::Below => below_search,
+		Direction::Above => above_search,
+	};
 	let moves = match dir {
 		Direction::Below => "fall to",
 		Direction::Above => "rise to",
@@ -542,6 +584,13 @@ fn break_summary(
 		));
 	}
 	s.push('.');
+	if !coverage.exact && coverage.resolution > 0.0 && !(input.whole && coverage.resolution <= 1.0)
+	{
+		s.push_str(&format!(
+			" This is the nearest change the search found: it tried values up to {} apart on the way, so a change confined to a narrower stretch nearer the start could have been missed.",
+			input.show(coverage.resolution)
+		));
+	}
 	s
 }
 

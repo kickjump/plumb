@@ -81,38 +81,132 @@ fn a_route_needs_its_length_over_the_time_left_for_moving() {
 }
 
 #[test]
-fn the_verdict_follows_the_credible_and_the_documented_speeds_for_a_car() {
-	// A car on motorways: typical 27 m/s, the most an ordinary journey averages 36 m/s, the
-	// fastest documented the Cannonball record, 4 527 km in 25 h 39 min = 49.03 m/s.
+fn a_fast_drive_is_cant_tell_and_only_the_land_speed_record_breaks_it() {
+	// A car on motorways: typical 27 m/s and an ordinary journey at most 33 m/s, both the engine's
+	// estimates. No documented record bounds a car's average over a journey of a given length, so the
+	// only ceiling is the land speed record, 1 227.986 km/h (ThrustSSC, 1997).
 	let length = 3_600_000.0;
-	let at = |speed: f64| evaluate(I::RouteTime, &drive(length, length / speed, 4.0, 3.0)).unwrap();
-	assert_eq!(at(20.0).verdict, Verdict::Holds);
-	assert_eq!(at(35.0).verdict, Verdict::Strained);
-	// More than ordinary, within the record: a record-level effort is not ruled out.
-	assert_eq!(at(45.0).verdict, Verdict::CantTell);
-	assert!(
-		at(45.0).summary.contains("record-level"),
-		"{}",
-		at(45.0).summary
+	let at = |speed: f64, road: f64| {
+		evaluate(I::RouteTime, &drive(length, length / speed, 4.0, road)).unwrap()
+	};
+	assert_eq!(at(20.0, 3.0).verdict, Verdict::Holds);
+	assert_eq!(at(31.0, 3.0).verdict, Verdict::Strained);
+	// More than ordinary, far below anything a car cannot do: not ruled out.
+	for speed in [45.0, 55.0, 100.0] {
+		let f = at(speed, 3.0);
+		assert_eq!(f.verdict, Verdict::CantTell, "{speed}: {}", f.summary);
+		assert!(f.summary.contains("cannot rule it out"), "{}", f.summary);
+	}
+	// The review's cases, each an ordinary fast drive: 70 km in 20 min on a motorway (210 km/h on an
+	// unrestricted Autobahn), 20 km in 8 min on ordinary roads, 10 km in 6 min in a city. None is
+	// beyond what a car can do, so none may break.
+	for (metres, seconds, road) in [
+		(70_000.0, 1_200.0, 3.0),
+		(20_000.0, 480.0, 2.0),
+		(10_000.0, 360.0, 1.0),
+	] {
+		let f = evaluate(I::RouteTime, &drive(metres, seconds, 4.0, road)).unwrap();
+		assert_eq!(
+			f.verdict,
+			Verdict::CantTell,
+			"{metres} m in {seconds} s: {}",
+			f.summary
+		);
+	}
+	// A lorry is held to the same ceiling.
+	let lorry = evaluate(I::RouteTime, &drive(70_000.0, 1_200.0, 5.0, 3.0)).unwrap();
+	assert_eq!(lorry.verdict, Verdict::CantTell, "{}", lorry.summary);
+	// Above the land speed record even with the path 10% shorter (the top of the tolerance's
+	// plausible range): it breaks, and the summary names the record, not an estimate.
+	let lsr = 1_227_986.0 / 3_600.0;
+	close(
+		fact(&at(50.0, 3.0), "record_speed"),
+		lsr,
+		1e-9,
+		"the ceiling",
 	);
-	// Beyond the record, even with a path 2% shorter than measured: it breaks.
-	assert_eq!(at(55.0).verdict, Verdict::Breaks);
-	// The tolerance for a shorter path is what separates 49.5 m/s (breaks with none) from 50 m/s.
-	let record = 4_527_000.0 / 92_340.0;
-	let with = |tol: f64, speed: f64| {
+	assert_eq!(at(lsr * 1.05, 3.0).verdict, Verdict::CantTell);
+	let beyond = at(lsr * 1.2, 1.0);
+	assert_eq!(beyond.verdict, Verdict::Breaks, "{}", beyond.summary);
+	assert!(
+		beyond.summary.contains("land speed record"),
+		"{}",
+		beyond.summary
+	);
+	assert!(
+		!beyond.summary.contains("documented for this kind"),
+		"{}",
+		beyond.summary
+	);
+}
+
+#[test]
+fn a_descent_frees_people_from_the_records_set_on_the_flat() {
+	// A cyclist covering 15 km in 12 min (20.8 m/s). On the flat, nobody has averaged more than the
+	// 4 km pursuit record (4 km in 3:58.850, 16.75 m/s, plus 1%) for as long as 12 minutes, and even
+	// 10% less distance needs 18.75 m/s: it breaks.
+	let ride = |height_lost: f64| {
 		evaluate(
 			I::RouteTime,
-			&drive(length, length / speed, 4.0, 3.0).with("route_length_tolerance", tol),
+			&drive(15_000.0, 720.0, 3.0, 3.0).with("height_lost", height_lost),
 		)
 		.unwrap()
-		.verdict
 	};
-	assert_eq!(with(0.0, record * 1.001), Verdict::Breaks);
-	assert_eq!(with(0.02, record * 1.001), Verdict::CantTell);
-	assert_eq!(with(0.02, record * 1.03), Verdict::Breaks);
-	// Slower roads, slower traffic: the same speed that is ordinary on a motorway breaks in a city.
-	let city = evaluate(I::RouteTime, &drive(length, length / 35.0, 4.0, 1.0)).unwrap();
-	assert_eq!(city.verdict, Verdict::Breaks, "{}", city.summary);
+	let flat = ride(0.0);
+	close(
+		fact(&flat, "record_speed"),
+		4_000.0 / 238.85 * 1.01,
+		1e-9,
+		"the longest record no longer than the ride",
+	);
+	assert_eq!(flat.verdict, Verdict::Breaks, "{}", flat.summary);
+	// The same ride down a mountain road that loses 600 m (40 m per km, forty times what a record
+	// course may lose) is a fast descent, not an impossibility.
+	let descent = ride(600.0);
+	assert_eq!(descent.verdict, Verdict::CantTell, "{}", descent.summary);
+	assert!(descent.summary.contains("bicycle"), "{}", descent.summary);
+	// 15 m is exactly 1 m per km: still a record course.
+	assert_eq!(ride(15.0).verdict, Verdict::Breaks);
+	// A route that climbs is held to the records.
+	assert_eq!(ride(-300.0).verdict, Verdict::Breaks);
+	// A drop larger than the route is refused.
+	assert!(
+		evaluate(
+			I::RouteTime,
+			&drive(1_000.0, 720.0, 3.0, 3.0).with("height_lost", 1_500.0)
+		)
+		.is_err()
+	);
+}
+
+#[test]
+fn only_records_bound_people_not_the_rows_motion_travel_estimates() {
+	// motion.travel's walking table starts with an estimate (4.9 m/s over 5 minutes), and the first
+	// walking record takes 1:16:10. A walker over 1 km in 5 minutes is bounded by the running records
+	// instead: the 1 500 m record (3:26.00), the longest no longer than 5 minutes, plus 1%.
+	let f = evaluate(I::RouteTime, &drive(1_000.0, 300.0, 1.0, 3.0)).unwrap();
+	close(
+		fact(&f, "record_speed"),
+		1_500.0 / 206.0 * 1.01,
+		1e-9,
+		"the 1 500 m record",
+	);
+	// Beyond the last record (24 hours for a runner) the ceiling stays at that record's speed.
+	let f = evaluate(I::RouteTime, &drive(400_000.0, 172_800.0, 2.0, 3.0)).unwrap();
+	close(
+		fact(&f, "record_speed"),
+		319_614.0 / 86_400.0 * 1.01,
+		1e-9,
+		"24-hour record",
+	);
+	// Under 9.58 s no running record exists: the bicycle ceiling bounds a sprinter.
+	let f = evaluate(I::RouteTime, &drive(60.0, 6.0, 2.0, 3.0)).unwrap();
+	close(
+		fact(&f, "record_speed"),
+		296_009.0 / 3_600.0,
+		1e-9,
+		"bicycle",
+	);
 }
 
 #[test]
@@ -139,8 +233,9 @@ fn people_use_the_world_records_of_motion_travel() {
 	);
 	// A record run is more than an ordinary effort but is not ruled out.
 	assert_eq!(runner.verdict, Verdict::CantTell);
-	// And a walker cannot do 100 m in 9.58 s: that is 10.4 m/s against a walking record of about 4.9 m/s.
-	let walker = evaluate(I::RouteTime, &drive(100.0, 9.58, 1.0, 3.0)).unwrap();
+	// No walking record is as short as 9.58 s, so a walker is held to the running records: 100 m in
+	// 8 s (12.5 m/s, 11.25 m/s over a path 10% shorter) beats the 100 m record and breaks.
+	let walker = evaluate(I::RouteTime, &drive(100.0, 8.0, 1.0, 3.0)).unwrap();
 	assert_eq!(walker.verdict, Verdict::Breaks, "{}", walker.summary);
 	// The road type does not matter to people.
 	let walker_city = evaluate(I::RouteTime, &drive(100.0, 9.58, 1.0, 1.0)).unwrap();
@@ -185,22 +280,23 @@ fn the_three_speeds_are_in_order_and_the_inputs_are_checked() {
 
 #[test]
 fn a_break_point_on_route_time_is_where_the_record_is_passed() {
-	// Breaks when the speed needed, less the 2% shorter path, passes the Cannonball record:
-	// time = length × 0.98 / 49.03 m/s.
+	// A marathon breaks when the speed needed over a path 10% shorter passes the ceiling. Below the
+	// marathon record's own time (7 170 s) the longest record no longer than the run is the 10 000 m
+	// (26:11.00), so the crossing is at 42 195 × 0.9 / (10 000 / 1 571 × 1.01) s.
 	let req: BreakPointRequest = serde_json::from_value(serde_json::json!({
 		"instrument": "route.time",
-		"inputs": drive(4_608_000.0, 129_240.0, 4.0, 3.0),
+		"inputs": drive(42_195.0, 7_235.0, 2.0, 3.0),
 		"key": "time_available",
 		"goal": "breaks"
 	}))
 	.unwrap();
 	let bp = break_point(&req).unwrap();
 	let c = bp.below.expect("a shorter time breaks it");
-	let record = 4_527_000.0 / 92_340.0;
+	let expected = 42_195.0 * 0.9 / (10_000.0 / 1_571.0 * 1.01);
 	close(
 		c.value,
-		4_608_000.0 * 0.98 / record,
-		4_608_000.0 * 0.98 / record * 1e-3,
+		expected,
+		expected * 1e-3,
 		"the time at which the record is passed",
 	);
 }
@@ -236,8 +332,19 @@ fn a_road_passes_its_lanes_times_the_capacity_of_one() {
 	);
 	assert_eq!(at(3_000.0).verdict, Verdict::Holds);
 	assert_eq!(at(4_500.0).verdict, Verdict::Strained);
-	// With no queue there is no better reading of the capacity: just above it breaks.
-	assert_eq!(at(4_700.0).verdict, Verdict::Breaks);
+	// Just above the manual's capacity, and inside its own plausible range (2 400 a lane is 4 800):
+	// the manual's figures are design capacities, read through summaries, so they cannot make a claim
+	// break on their own. Only more than one vehicle a second in every lane breaks.
+	let above = at(4_700.0);
+	assert_eq!(above.verdict, Verdict::CantTell, "{}", above.summary);
+	assert_eq!(at(7_100.0).verdict, Verdict::CantTell);
+	let beyond = at(7_300.0);
+	assert_eq!(beyond.verdict, Verdict::Breaks, "{}", beyond.summary);
+	assert!(
+		beyond.summary.contains("one vehicle a second"),
+		"{}",
+		beyond.summary
+	);
 	// Time scales it: half an hour, half the vehicles.
 	let half = evaluate(I::FlowCapacity, &cars(2_300.0, 0.5, 2.0)).unwrap();
 	close(fact(&half, "time_needed"), 1_800.0, 1e-6, "time needed");
@@ -254,14 +361,16 @@ fn a_queue_cuts_the_capacity_by_the_drop_and_the_best_case_uses_the_least_drop()
 		"per lane",
 	);
 	assert_eq!(queued.verdict, Verdict::Holds);
-	// 2 200 an hour passes in free flow but not through a queue; the best case (a 3% drop, 2 231)
-	// does fit it, so the answer is that the model cannot tell.
+	// 2 200 an hour passes in free flow but not through a queue; the best case (one vehicle a
+	// second, less a 3% drop) does fit it, so the answer is that the model cannot tell.
 	let queued = evaluate(I::FlowCapacity, &cars(2_200.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
 	assert_eq!(queued.verdict, Verdict::CantTell, "{}", queued.summary);
 	let free = evaluate(I::FlowCapacity, &cars(2_200.0, 1.0, 1.0)).unwrap();
 	assert!(free.verdict.is_consistent());
-	// Beyond the best case it breaks.
-	let queued = evaluate(I::FlowCapacity, &cars(2_300.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
+	let queued = evaluate(I::FlowCapacity, &cars(3_400.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
+	assert_eq!(queued.verdict, Verdict::CantTell, "{}", queued.summary);
+	// Beyond the best case, 3 600 × 0.97 = 3 492 an hour, it breaks.
+	let queued = evaluate(I::FlowCapacity, &cars(3_500.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
 	assert_eq!(queued.verdict, Verdict::Breaks, "{}", queued.summary);
 }
 
@@ -295,17 +404,42 @@ fn a_crowd_passes_at_most_1_3_people_a_second_a_metre_at_about_1_9_a_square_metr
 	// 2 000 people in ten minutes is 3.3 a second: just inside it.
 	let f = evaluate(I::FlowCapacity, &crowd(2_000.0, 10.0, 3.0)).unwrap();
 	assert_eq!(f.verdict, Verdict::Strained, "{}", f.summary);
-	// 5 000 in ten minutes cannot pass even at the best density, the fastest walking and the
-	// thinnest unused edge.
-	let f = evaluate(I::FlowCapacity, &crowd(5_000.0, 10.0, 3.0)).unwrap();
-	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
-	// A crowd packed to the stopping density does not move at all.
-	let stuck = evaluate(
+	// The same 2 000 at a density of 3.0, inside the plausible range, is past the usual capacity
+	// (0.84 a second a metre), but the density is uncertain and the best case is not tied to it.
+	let dense = evaluate(
 		I::FlowCapacity,
-		&crowd(10.0, 10.0, 3.0).with("crowd_density", 3.8),
+		&crowd(2_000.0, 10.0, 3.0).with("crowd_density", 3.0),
 	)
 	.unwrap();
-	assert_eq!(stuck.verdict, Verdict::Breaks, "{}", stuck.summary);
+	assert_eq!(dense.verdict, Verdict::CantTell, "{}", dense.summary);
+	// 5 000 in ten minutes is 8.3 a second, more than 2 a second through each of the 2.82 m left
+	// by the thinnest plausible edges (5.64 a second): it breaks.
+	let f = evaluate(I::FlowCapacity, &crowd(5_000.0, 10.0, 3.0)).unwrap();
+	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
+	close(
+		fact(&f, "best_capacity_rate"),
+		2.0 * 2.82,
+		1e-9,
+		"best case",
+	);
+	// At or past the density where the handbook's line reaches zero, the model says nothing about
+	// how the crowd moves: 100 people through a 3 m door in ten minutes at 4 a square metre is Can't
+	// tell, not a flow of zero and an "unbounded time".
+	for density in [3.8, 4.0, 6.0] {
+		let stuck = evaluate(
+			I::FlowCapacity,
+			&crowd(100.0, 10.0, 3.0).with("crowd_density", density),
+		)
+		.unwrap();
+		assert_eq!(
+			stuck.verdict,
+			Verdict::CantTell,
+			"{density}: {}",
+			stuck.summary
+		);
+		assert!(stuck.summary.contains("cannot tell"), "{}", stuck.summary);
+		assert!(!stuck.summary.contains("unbounded"), "{}", stuck.summary);
+	}
 	// Wider exits pass proportionally more (the unused edge is the same).
 	let wide = evaluate(I::FlowCapacity, &crowd(1.0, 1.0, 6.3)).unwrap();
 	close(
@@ -464,6 +598,135 @@ fn a_ridge_above_the_line_of_sight_blocks_the_view_and_a_low_one_does_not() {
 		0.01,
 		"the grazing line passes over the ridge's top",
 	);
+}
+
+#[test]
+fn a_low_obstruction_where_the_line_dips_below_the_sea_is_cant_tell() {
+	// Two people 2 m up, 11 km apart, a 0.5 m obstruction half-way, k = 0.13. The line is 6.5 cm
+	// below sea level there with the usual bending and 10 cm above it with the strongest (0.2): the
+	// 0.5 m lies inside its own 4 m uncertainty, so whether it blocks cannot be told.
+	let f = evaluate(
+		I::SightObstruction,
+		&sight(2.0, 2.0, 11_000.0, 0.13, 0.5, 5_500.0),
+	)
+	.unwrap();
+	assert!(fact(&f, "line_height_at_obstruction") < 0.0);
+	assert!(fact(&f, "line_height_at_obstruction_with_bending") > 0.0);
+	assert_eq!(f.verdict, Verdict::CantTell, "{}", f.summary);
+	// With nothing in the way the same scene is Can't tell too, and says why: the curve, not an
+	// obstruction, and with no meaningless percentage.
+	let none = evaluate(
+		I::SightObstruction,
+		&sight(2.0, 2.0, 11_000.0, 0.13, 0.0, 5_500.0),
+	)
+	.unwrap();
+	assert_eq!(none.verdict, Verdict::CantTell, "{}", none.summary);
+	assert!(
+		none.summary.contains("strongest plausible bending"),
+		"{}",
+		none.summary
+	);
+	assert!(!none.summary.contains('%'), "{}", none.summary);
+}
+
+#[test]
+fn the_best_case_is_never_worse_than_the_usual_reading() {
+	// 100 m at both ends, 60 km apart, an obstruction at 30 km, and k = 0.5, above the plausible
+	// range (ducting). The best case must bend light at least as much as the value given.
+	let at = |h: f64| {
+		evaluate(
+			I::SightObstruction,
+			&sight(100.0, 100.0, 60_000.0, 0.5, h, 30_000.0),
+		)
+		.unwrap()
+	};
+	let f = at(66.0);
+	let line = fact(&f, "line_height_at_obstruction");
+	assert!(fact(&f, "line_height_at_obstruction_with_bending") >= line);
+	// 66 m is a metre or two above the line, inside its own 4 m uncertainty: Can't tell, not Breaks.
+	assert!((66.0 - line) > 0.0 && (66.0 - line) < 4.0, "{line}");
+	assert_eq!(f.verdict, Verdict::CantTell, "{}", f.summary);
+	// 4 m lower it clears by less than the uncertainty: Strained.
+	assert_eq!(at(62.0).verdict, Verdict::Strained);
+	// Well above the line plus the uncertainty: Breaks.
+	assert_eq!(at(line + 10.0).verdict, Verdict::Breaks);
+}
+
+#[test]
+fn heights_are_above_sea_level_and_say_so() {
+	// The eye height here is the ground's height plus the eye's: a person on a 300 m hill types 301.7.
+	let spec = plumb_engine::describe(I::SightObstruction);
+	for key in ["observer_height", "target_height", "obstruction_height"] {
+		let input = spec.inputs.iter().find(|i| i.key == key).unwrap();
+		assert!(
+			input.label.contains("above sea level") || input.help.contains("above sea level"),
+			"{key}: {} / {}",
+			input.label,
+			input.help
+		);
+		assert!(
+			!input.label.contains("above the ground"),
+			"{key}: {}",
+			input.label
+		);
+	}
+	let eye = spec
+		.inputs
+		.iter()
+		.find(|i| i.key == "observer_height")
+		.unwrap();
+	assert!(
+		!eye.plausible.is_spread(),
+		"an eye height above sea level has no generic spread"
+	);
+	// The scene of the review: a 300 m hill, eye 1.7 m above it, a 400 m target at 20 km and a
+	// 250 m ridge at 5 km. Over the hill the line clears the ridge with room to spare.
+	let f = evaluate(
+		I::SightObstruction,
+		&sight(301.7, 400.0, 20_000.0, 0.13, 250.0, 5_000.0),
+	)
+	.unwrap();
+	assert_eq!(f.verdict, Verdict::Holds, "{}", f.summary);
+}
+
+#[test]
+fn the_verdict_turns_on_the_clearance_not_on_the_height_of_the_scene() {
+	// The same 2 km sight line passing 9.9 m over an obstruction 1 km out, at sea level and with
+	// everything 3 000 m higher.
+	let verdict_at = |base: f64| {
+		let probe = evaluate(
+			I::SightObstruction,
+			&sight(base + 10.0, base + 10.0, 2_000.0, 0.13, 1.0, 1_000.0),
+		)
+		.unwrap();
+		let line = fact(&probe, "line_height_at_obstruction");
+		let f = evaluate(
+			I::SightObstruction,
+			&sight(base + 10.0, base + 10.0, 2_000.0, 0.13, line - 9.9, 1_000.0),
+		)
+		.unwrap();
+		close(fact(&f, "clearance"), 9.9, 1e-6, "clearance");
+		f.verdict
+	};
+	assert_eq!(verdict_at(0.0), Verdict::Holds);
+	assert_eq!(verdict_at(3_000.0), Verdict::Holds);
+	// And a clearance inside the 4 m uncertainty is Strained at either height.
+	let strained_at = |base: f64| {
+		let probe = evaluate(
+			I::SightObstruction,
+			&sight(base + 10.0, base + 10.0, 2_000.0, 0.13, 1.0, 1_000.0),
+		)
+		.unwrap();
+		let line = fact(&probe, "line_height_at_obstruction");
+		evaluate(
+			I::SightObstruction,
+			&sight(base + 10.0, base + 10.0, 2_000.0, 0.13, line - 2.0, 1_000.0),
+		)
+		.unwrap()
+		.verdict
+	};
+	assert_eq!(strained_at(0.0), Verdict::Strained);
+	assert_eq!(strained_at(3_000.0), Verdict::Strained);
 }
 
 #[test]
