@@ -722,12 +722,12 @@ fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
 	let solve = |want: f64| {
 		let (mut lo, mut hi) = (1.0, 1.0e6);
 		for _ in 0..200 {
-			let m = 0.5 * (lo + hi);
+			let m = f64::midpoint(lo, hi);
 			if available(m) < want { lo = m } else { hi = m }
 		}
 		hi
 	};
-	let between = evaluate(I::LaunchDeltaV, &target(solve(0.5 * (low + mid)))).unwrap();
+	let between = evaluate(I::LaunchDeltaV, &target(solve(f64::midpoint(low, mid)))).unwrap();
 	assert_eq!(between.verdict, Verdict::CantTell, "{}", between.summary);
 	assert!(
 		between.summary.contains("cannot tell"),
@@ -744,7 +744,7 @@ fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
 			.with("drag_loss", 150.0)
 			.with("steering_loss", 100.0)
 	};
-	let at = solve(0.5 * (low + mid));
+	let at = solve(f64::midpoint(low, mid));
 	let stated = evaluate(I::LaunchDeltaV, &given(at)).unwrap();
 	assert_eq!(stated.verdict, Verdict::Breaks, "{}", stated.summary);
 }

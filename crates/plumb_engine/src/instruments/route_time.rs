@@ -102,7 +102,7 @@ pub struct Speeds {
 	pub ceiling_kind: Ceiling,
 }
 
-/// The land speed record: ThrustSSC, driven by Andy Green, 1 227.986 km/h (763.035 mph), averaged
+/// The land speed record: `ThrustSSC`, driven by Andy Green, 1 227.986 km/h (763.035 mph), averaged
 /// over two runs in opposite directions, Black Rock Desert, 15 October 1997. No wheeled vehicle has
 /// gone faster, so none has averaged faster over a route. m/s.
 pub const LAND_SPEED_RECORD: f64 = 1_227_986.0 / 3_600.0;
@@ -119,9 +119,12 @@ pub const RECORD_COURSE_DROP: f64 = 0.001;
 /// table's first, fourth and fifth rows and the cycling table's last row are that table's estimates.
 const RECORD_ROWS: [core::ops::Range<usize>; 3] = [1..3, 0..10, 0..4];
 
+/// A vehicle's average speeds on one kind of road, m/s: typical (low, likely, high), then credible.
+type VehicleSpeeds = ((f64, f64, f64), f64);
+
 /// Typical and credible average speeds for vehicles, `[mode - 4][road - 1]`, m/s. Every figure is
 /// the engine's own estimate, widened, and says so in [`vehicle_source`].
-const VEHICLES: [[((f64, f64, f64), f64); 3]; 2] = [
+const VEHICLES: [[VehicleSpeeds; 3]; 2] = [
 	// A car or van.
 	[
 		((3.0, 5.5, 8.0), 14.0),
