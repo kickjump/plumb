@@ -40,6 +40,10 @@ cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclud
 cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
 ```
 
+### Globe imagery
+
+Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+
 ### Local sign-in
 
 Set `AUTH_ENCRYPTION_KEYS` through a local Monosecret provider or in the ignored `.env`. Generate a development key once from the workspace root using Bash:
