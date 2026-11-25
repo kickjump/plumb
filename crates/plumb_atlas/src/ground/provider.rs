@@ -189,7 +189,9 @@ pub(super) fn pdok_scene(request: &GroundCollection) -> Result<Scene, String> {
 			.ok_or("invalid PDOK mosaic year".to_owned())
 	};
 	let acquired = date(1, 1, [0, 0, 0])?;
-	let through = date(12, 31, [23, 59, 59])?;
+	// The National Georegister records linked from the 2021–2026 WMS layers
+	// publish this national data interval. They do not identify a cut-out's flights.
+	let through = date(6, 1, [23, 59, 59])?;
 	let coverage = BBox::new(3.1706, 50.5788, 7.4888, 53.6377)?;
 	if request.to < acquired
 		|| request.from > through
@@ -352,6 +354,35 @@ fn sentinel_asset(raw: &str, scene: &str, filename: &str) -> Option<Url> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn pdok_preserves_the_published_acquisition_window() {
+		let day = |month, day| {
+			NaiveDate::from_ymd_opt(2024, month, day)
+				.unwrap()
+				.and_hms_opt(0, 0, 0)
+				.unwrap()
+				.and_utc()
+		};
+		let mut request = GroundCollection {
+			source: "pdok".to_owned(),
+			detail: BBox::new(4.45, 51.90, 4.51, 51.94).unwrap(),
+			overview: None,
+			from: day(5, 30),
+			to: day(6, 2),
+			limit: 1,
+			max_scene_cloud: 100,
+			scene: Some("2024".to_owned()),
+		};
+		let scene = pdok_scene(&request).unwrap();
+		let Raster::Pdok { through, .. } = scene.raster else {
+			panic!("expected PDOK")
+		};
+		assert_eq!(scene.acquired, day(1, 1));
+		assert_eq!(through.date_naive(), day(6, 1).date_naive());
+		request.from = day(6, 2);
+		assert!(pdok_scene(&request).is_err());
+	}
 
 	#[test]
 	fn aerial_asset_is_keyless_and_keeps_the_flight_date() {

@@ -542,14 +542,14 @@ mod browser {
 			}
 			.to_owned();
 		};
-		let iso = js_sys::Date::new(&JsValue::from_f64(photo.captured as f64 * 1000.0))
-			.to_iso_string()
-			.as_string()
-			.unwrap_or_default();
-		let date = if photo.capture_through.is_some() {
+		let iso = iso_time(photo.captured);
+		let date = if let Some(end) = photo.capture_through {
+			let through = iso_time(end);
 			format!(
-				"{} mosaic · exact flight dates unknown",
-				iso.get(..4).unwrap_or(&iso)
+				"{} mosaic · published window {} to {} · exact flight dates unknown",
+				iso.get(..4).unwrap_or(&iso),
+				iso.get(..10).unwrap_or(&iso),
+				through.get(..10).unwrap_or(&through),
 			)
 		} else if photo.date_only {
 			format!(
@@ -565,10 +565,10 @@ mod browser {
 			let seconds = report.selected_seconds;
 			let nearest = seconds.clamp(photo.captured, end);
 			if nearest == seconds {
-				"Selected date lies in the mosaic's published year".to_owned()
+				"Selected date lies in the published window".to_owned()
 			} else {
 				format!(
-					"{} days from the mosaic year",
+					"{} days from the published window",
 					seconds.abs_diff(nearest).div_ceil(86_400)
 				)
 			}
@@ -627,6 +627,13 @@ mod browser {
 			"{label} · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{pending}",
 			photo.source, photo.native_metres, photo.credit
 		)
+	}
+
+	fn iso_time(seconds: i64) -> String {
+		js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.0))
+			.to_iso_string()
+			.as_string()
+			.unwrap_or_default()
 	}
 
 	fn update_imagery_readout(output: &Element, previous: &RefCell<Option<ImagerySource>>) {

@@ -269,8 +269,10 @@ quarter-quad IDs such as `tx_m_2509707_ne_14_060_20241014` via `--scene`. Each
 quad must have the same flight day and pixel size. NAIP time of day and cloud
 percentage are left unknown. PDOK is a Dutch yearly aerial mosaic provided
 by Samenwerkingsverband Beeldmateriaal under CC BY 4.0. Its open WMS layer
-publishes the mosaic year. The 2026 product was flown in early spring. The
-publisher’s flight index does not list 2026 dates for the cut-out.
+publishes the mosaic year. The National Georegister records linked by the
+2021–2026 layers give 1 January–1 June for each national mosaic. The 2026
+product was flown in early spring. The record gives an acquisition window
+for the dataset and the exact flight dates for the cut-out are unknown.
 Uncertain dates are shown as uncertain and never rounded to a day. Choose
 the sharper mosaic or the dated photograph in the demo. The source catalogue
 stores the licences and the readout supplies the dataset credit.
