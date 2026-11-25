@@ -39,21 +39,8 @@ impl EngineWorkers {
 		job: EngineJob,
 		context: &RequestContext<RoleServer>,
 	) -> Result<CallToolResult> {
-		self.run_with_deadline(job, context.ct.cancelled(), DEADLINE)
-			.await
-	}
-
-	async fn run_with_deadline(
-		&self,
-		job: EngineJob,
-		cancelled: impl Future<Output = ()>,
-		deadline: Duration,
-	) -> Result<CallToolResult> {
-		tokio::pin!(cancelled);
-		tokio::select! {
-			biased;
-			() = &mut cancelled => return Err(CliError::Cancelled),
-			() = std::future::ready(()) => {}
+		if context.ct.is_cancelled() {
+			return Err(CliError::Cancelled);
 		}
 		job.check_inline_size()?;
 		let _permit = self
@@ -100,8 +87,8 @@ impl EngineWorkers {
 		};
 		let result = tokio::select! {
 			biased;
-			() = &mut cancelled => Err(CliError::Cancelled),
-			result = tokio::time::timeout(deadline, exchange) => {
+			() = context.ct.cancelled() => Err(CliError::Cancelled),
+			result = tokio::time::timeout(DEADLINE, exchange) => {
 				result.unwrap_or(Err(CliError::EngineJob("engine evaluation timed out (15-second limit)")))
 			}
 		};

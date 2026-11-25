@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::Command as StdCommand;
+use std::time::Duration;
 
 use plumb_cli::mcp::RESOURCE_BUNDLED_CASES_URI;
 use plumb_cli::mcp::RESOURCE_CASE_SCHEMA_URI;
@@ -13,6 +14,8 @@ use plumb_engine::Verdict;
 use plumb_engine::catalogue;
 use plumb_engine::describe;
 use plumb_shared::case::CaseDocument;
+use plumb_shared::case::ClaimCheck;
+use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
 use plumb_shared::records::VerdictCounts;
@@ -20,17 +23,22 @@ use rmcp::ClientLifecycleMode;
 use rmcp::ClientServiceExt as _;
 use rmcp::RoleClient;
 use rmcp::ServiceExt;
+use rmcp::model::CallToolRequest;
 use rmcp::model::CallToolRequestParams;
 use rmcp::model::ContentBlock;
 use rmcp::model::GetPromptRequestParams;
 use rmcp::model::ProtocolVersion;
 use rmcp::model::ReadResourceRequestParams;
 use rmcp::model::ResourceContents;
+use rmcp::model::ServerResult;
+use rmcp::service::PeerRequestOptions;
 use rmcp::service::RunningService;
 use rmcp::transport::TokioChildProcess;
 use serde_json::json;
+use tokio::io::AsyncBufReadExt as _;
 use tokio::io::AsyncReadExt as _;
 use tokio::io::AsyncWriteExt as _;
+use tokio::io::BufReader;
 use tokio::net::TcpListener;
 use tokio::process::Command as TokioCommand;
 
@@ -154,7 +162,7 @@ async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()
 	);
 }
 
-async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClient, ()>) {
+async fn assert_bad_tool_inputs(client: &RunningService<RoleClient, ()>) {
 	let out_of_range = client
 		.call_tool(
 			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
@@ -189,6 +197,27 @@ async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClie
 		.await
 		.unwrap();
 	assert_eq!(missing_source.is_error, Some(true));
+	assert_strict_tool_inputs(client).await;
+
+	let example = client
+		.call_tool(
+			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(
+				&json!({"instrument": "sound.arrival", "example": true}),
+			)),
+		)
+		.await
+		.unwrap();
+	assert_eq!(example.is_error, Some(false));
+	assert!(
+		example.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.starts_with("Instrument example only.")
+	);
+}
+
+async fn assert_strict_tool_inputs(client: &RunningService<RoleClient, ()>) {
 	for (tool, args, expected) in [
 		(
 			"evaluate_instrument",
@@ -247,24 +276,9 @@ async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClie
 			"{tool}: {result:?}"
 		);
 	}
+}
 
-	let example = client
-		.call_tool(
-			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(
-				&json!({"instrument": "sound.arrival", "example": true}),
-			)),
-		)
-		.await
-		.unwrap();
-	assert_eq!(example.is_error, Some(false));
-	assert!(
-		example.content[0]
-			.as_text()
-			.unwrap()
-			.text
-			.starts_with("Instrument example only.")
-	);
-
+async fn assert_resources_and_prompt(client: &RunningService<RoleClient, ()>) {
 	let resources = client.list_resources(None).await.unwrap();
 	let uris: Vec<&str> = resources.resources.iter().map(|r| r.uri.as_str()).collect();
 	assert!(uris.contains(&RESOURCE_INSTRUMENTS_URI));
@@ -387,13 +401,13 @@ async fn mcp_protocol_offline_tools_resources_prompt_and_bad_inputs() {
 	assert_eq!(samples["maximum"], 2000);
 
 	assert_eval_and_validation_tools(&client).await;
-	assert_bad_inputs_resources_and_prompt(&client).await;
+	assert_bad_tool_inputs(&client).await;
+	assert_resources_and_prompt(&client).await;
 
 	client.cancel().await.unwrap();
 }
 
-#[tokio::test]
-async fn mcp_exposes_server_tools_only_when_server_configured() {
+fn rpc_payloads() -> (Page<CaseSummary>, CaseDetail) {
 	let raw = std::fs::read_to_string(fixture_path()).unwrap();
 	let document = CaseDocument::from_json(&raw).unwrap();
 	let page = Page {
@@ -414,22 +428,44 @@ async fn mcp_exposes_server_tools_only_when_server_configured() {
 		}],
 		next_offset: None,
 	};
+	let findings = document
+		.claims
+		.iter()
+		.filter_map(|claim| {
+			let ClaimCheck::Physics(check) = &claim.check else {
+				return None;
+			};
+			Some((claim.id.clone(), check.finding().unwrap()))
+		})
+		.collect();
+	let detail = CaseDetail {
+		document,
+		public: false,
+		findings,
+	};
+	(page, detail)
+}
+
+#[tokio::test]
+async fn mcp_exposes_server_tools_only_when_server_configured() {
+	let (page, detail) = rpc_payloads();
 	let page_json = serde_json::to_string(&page).unwrap();
+	let detail_json = serde_json::to_string(&detail).unwrap();
 
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let addr = listener.local_addr().unwrap();
 	let mock_task = tokio::spawn(async move {
-		let (mut stream, _) = listener.accept().await.unwrap();
-		let mut buf = vec![0_u8; 8192];
-		let n = stream.read(&mut buf).await.unwrap();
-		let req = String::from_utf8_lossy(&buf[..n]);
-		assert!(req.starts_with("POST /rpc/list_public_cases "));
-		let response = format!(
-			"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-			page_json.len(),
-			page_json
-		);
-		stream.write_all(response.as_bytes()).await.unwrap();
+		for (route, body) in [("list_public_cases", page_json), ("get_case", detail_json)] {
+			let (mut stream, _) = listener.accept().await.unwrap();
+			let headers = read_headers(&mut stream).await;
+			assert!(headers.starts_with(&format!("POST /rpc/{route} ")));
+			assert!(headers.contains("Bearer tok-1"));
+			let response = format!(
+				"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+				body.len()
+			);
+			stream.write_all(response.as_bytes()).await.unwrap();
+		}
 	});
 
 	let url = format!("http://{addr}");
@@ -449,12 +485,90 @@ async fn mcp_exposes_server_tools_only_when_server_configured() {
 		.await
 		.unwrap();
 	assert_eq!(listed.is_error, Some(false));
+	assert!(
+		listed.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.contains("(illustrative)")
+	);
 	let returned: Page<CaseSummary> =
 		serde_json::from_value(listed.structured_content.unwrap()).unwrap();
 	assert_eq!(returned, page);
 
+	let received = client
+		.call_tool(
+			CallToolRequestParams::new("server_get_case")
+				.with_arguments(json_object(&json!({"slug": "harbour-sound"}))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(received.is_error, Some(false));
+	let text = &received.content[0].as_text().unwrap().text;
+	assert!(text.contains("illustrative sample values"));
+	assert!(text.contains("Visibility: private"));
+	assert!(text.contains("Inputs used (SI):"));
+	assert!(text.contains("Assumptions:"));
+	let returned: CaseDetail =
+		serde_json::from_value(received.structured_content.unwrap()).unwrap();
+	assert_eq!(returned, detail);
+
 	client.cancel().await.unwrap();
 	mock_task.await.unwrap();
+}
+
+async fn read_headers(stream: &mut tokio::net::TcpStream) -> String {
+	let mut reader = BufReader::new(stream);
+	let mut headers = String::new();
+	loop {
+		let start = headers.len();
+		let read = reader.read_line(&mut headers).await.unwrap();
+		if read == 0 || &headers[start..] == "\r\n" {
+			return headers;
+		}
+	}
+}
+
+#[tokio::test]
+async fn cancelling_a_server_tool_drops_the_http_request() {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	let (connected, connected_rx) = tokio::sync::oneshot::channel();
+	let mock = tokio::spawn(async move {
+		let (mut stream, _) = listener.accept().await.unwrap();
+		assert!(
+			read_headers(&mut stream)
+				.await
+				.starts_with("POST /rpc/get_case ")
+		);
+		connected.send(()).unwrap();
+		let mut remaining_request = Vec::new();
+		stream.read_to_end(&mut remaining_request).await.unwrap();
+	});
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(Some(&url), None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+	let request = CallToolRequest::new(
+		CallToolRequestParams::new("server_get_case")
+			.with_arguments(json_object(&json!({"slug": "case-one"}))),
+	);
+	let handle = client
+		.peer()
+		.send_request_with_option(request.into(), PeerRequestOptions::no_options())
+		.await
+		.unwrap();
+	tokio::time::timeout(Duration::from_secs(4), connected_rx)
+		.await
+		.unwrap()
+		.unwrap();
+	handle
+		.cancel(Some("cancelled by test client".into()))
+		.await
+		.unwrap();
+	tokio::time::timeout(Duration::from_secs(4), mock)
+		.await
+		.unwrap()
+		.unwrap();
+	client.cancel().await.unwrap();
 }
 
 #[tokio::test]
@@ -472,5 +586,99 @@ async fn mcp_supports_initialize_handshake_for_2025_11_25_clients() {
 	let tools = client.list_tools(None).await.unwrap();
 	assert_eq!(tools.tools.len(), 10);
 
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_keeps_serving_while_engine_jobs_are_busy_and_releases_cancelled_jobs() {
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+	let slow_tool = || {
+		CallToolRequest::new(
+			CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(
+				&json!({ "instrument": "launch.ascent", "example": true, "samples": 2000 }),
+			)),
+		)
+	};
+	let first = client
+		.peer()
+		.send_request_with_option(slow_tool().into(), PeerRequestOptions::no_options())
+		.await
+		.unwrap();
+	let second = client
+		.peer()
+		.send_request_with_option(slow_tool().into(), PeerRequestOptions::no_options())
+		.await
+		.unwrap();
+
+	let call_quickly = |name: &'static str, args| {
+		tokio::time::timeout(
+			Duration::from_secs(4),
+			client.call_tool(CallToolRequestParams::new(name).with_arguments(args)),
+		)
+	};
+	let listing = call_quickly("list_instruments", rmcp::model::JsonObject::new())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(listing.is_error, Some(false));
+	let evaluation = || json_object(&json!({ "instrument": "sound.arrival", "example": true }));
+	let busy = call_quickly("evaluate_instrument", evaluation())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(busy.is_error, Some(true));
+	assert!(
+		busy.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.contains("engine busy")
+	);
+	assert!(busy.structured_content.is_none());
+
+	first
+		.cancel(Some("cancelled by test client".into()))
+		.await
+		.unwrap();
+	let resumed = tokio::time::timeout(Duration::from_secs(4), async {
+		loop {
+			let result = call_quickly("evaluate_instrument", evaluation())
+				.await
+				.unwrap()
+				.unwrap();
+			if result.is_error == Some(false) {
+				break result;
+			}
+			assert!(
+				result.content[0]
+					.as_text()
+					.unwrap()
+					.text
+					.contains("engine busy")
+			);
+			tokio::time::sleep(Duration::from_millis(25)).await;
+		}
+	})
+	.await
+	.unwrap();
+	assert_eq!(resumed.structured_content.unwrap()["verdict"], "holds");
+
+	let response = tokio::time::timeout(Duration::from_secs(18), second.await_response())
+		.await
+		.unwrap()
+		.unwrap();
+	let ServerResult::CallToolResult(timed_out) = response else {
+		panic!("expected an engine timeout: {response:?}");
+	};
+	assert_eq!(timed_out.is_error, Some(true));
+	assert!(timed_out.structured_content.is_none());
+	assert!(
+		timed_out.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.contains("timed out (15-second limit)")
+	);
 	client.cancel().await.unwrap();
 }

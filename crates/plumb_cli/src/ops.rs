@@ -59,6 +59,7 @@ use crate::error::Result;
 use crate::server::ServerClient;
 
 pub(crate) const MAX_CASE_BYTES: usize = 256 * 1024;
+const EXAMPLE_SOURCE_ID: &str = "engine-example";
 
 /// Empty parameter object for tools that take no inputs.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
@@ -296,6 +297,7 @@ pub struct UpstreamBaseline {
 #[serde(deny_unknown_fields)]
 pub struct InlineCaseInput {
 	/// Inline case document JSON text, up to 256 KiB.
+	#[schemars(length(max = 262_144))]
 	pub json: String,
 }
 
@@ -571,6 +573,9 @@ pub fn find_break_point(input: &BreakPointInput) -> Result<BreakPointOutput> {
 	{
 		return Err(invalid("plausible", "expected low <= likely <= high"));
 	}
+	if input.reported.is_some_and(|value| !value.is_finite()) {
+		return Err(invalid("reported", "expected a finite SI value"));
+	}
 	let baseline = evaluate_with(&spec, &input.inputs)?;
 	let request = BreakPointRequest {
 		instrument: input.instrument,
@@ -642,7 +647,11 @@ pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> 
 		seed: input.seed,
 		upstream: upstream_request,
 	};
-	let baseline = sampling_baseline(&spec, &request.inputs)?;
+	let mut baseline = sampling_baseline(&spec, &request.inputs)?;
+	baseline.assumptions.push(Assumption {
+		key: None,
+		text: "Each varied value follows a triangular distribution that peaks at the central value of its range.".to_owned(),
+	});
 	let result = robustness(&request)?;
 	Ok(RobustnessOutput {
 		robustness: result,
@@ -978,20 +987,8 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 	let mut sources = vec![source];
 	let claim = match input.instrument {
 		Some(instrument_id) => {
-			let example_id = "engine-example";
-			sources.push(CaseSource {
-				id: example_id.to_owned(),
-				kind: SourceKind::Measurement,
-				url: None,
-				title: format!("{instrument_id} engine example values"),
-				site: None,
-				author: None,
-				published_at: None,
-				excerpt: Some("Values from the instrument's example. Replace with measurements or labelled estimates for the case.".to_owned()),
-				retrieved_at: now,
-				content_sha256: None,
-			});
-			build_physics_claim(instrument_id, &source_id, example_id, place.clone(), now)
+			sources.push(example_source(instrument_id, now));
+			build_physics_claim(instrument_id, &source_id, place.clone(), now)
 		}
 		None => build_evidence_claim(&source_id, place.clone(), now),
 	};
@@ -1058,15 +1055,30 @@ pub async fn get_server_case(
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Engine`] if the identifier is not in the engine catalogue.
+/// Returns a validation error if the identifier is not in the engine catalogue.
 pub fn parse_instrument_id(raw: &str) -> Result<InstrumentId> {
-	Ok(InstrumentId::from_str(raw)?)
+	InstrumentId::from_str(raw)
+		.map_err(|_| invalid("instrument", format!("unknown instrument {raw:?}")))
+}
+
+fn example_source(instrument: InstrumentId, now: chrono::DateTime<Utc>) -> CaseSource {
+	CaseSource {
+		id: EXAMPLE_SOURCE_ID.to_owned(),
+		kind: SourceKind::Measurement,
+		url: None,
+		title: format!("{instrument} engine example values"),
+		site: None,
+		author: None,
+		published_at: None,
+		excerpt: Some("Values from the instrument's example. Replace with measurements or labelled estimates for the case.".to_owned()),
+		retrieved_at: now,
+		content_sha256: None,
+	}
 }
 
 fn build_physics_claim(
 	instrument_id: InstrumentId,
 	source_id: &str,
-	example_id: &str,
 	place: Place,
 	now: chrono::DateTime<Utc>,
 ) -> Claim {
@@ -1082,7 +1094,7 @@ fn build_physics_claim(
 			InputAssumption {
 				reported: None,
 				plausible: input_spec.plausible,
-				source_ids: vec![example_id.to_owned()],
+				source_ids: vec![EXAMPLE_SOURCE_ID.to_owned()],
 			},
 		);
 		if input_spec.role == InputRole::Quantity && dials.len() < 4 {

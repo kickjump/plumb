@@ -159,8 +159,12 @@ impl ServerClient {
 		struct Body {
 			page: PageRequest,
 		}
-		page.window()
-			.map_err(|error| validation::InvalidField::new("limit", error.message))?;
+		page.window().map_err(|mut error| {
+			if let Some(field) = error.field.strip_prefix("page.") {
+				error.field = field.to_owned();
+			}
+			error
+		})?;
 		self.rpc("list_public_cases", &Body { page }).await
 	}
 
@@ -268,5 +272,177 @@ fn contains_token(value: &serde_json::Value, token: &str) -> bool {
 				.any(|(key, value)| key.contains(token) || contains_token(value, token))
 		}
 		_ => false,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use tokio::io::AsyncBufReadExt as _;
+	use tokio::io::AsyncWriteExt as _;
+	use tokio::io::BufReader;
+	use tokio::net::TcpListener;
+	use tokio::net::TcpStream;
+
+	use super::*;
+
+	const TOKEN: &str = "made-up-test-bearer";
+
+	async fn mock_server() -> (TcpListener, String) {
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let url = format!("http://{}", listener.local_addr().unwrap());
+		(listener, url)
+	}
+
+	async fn request_headers(stream: &mut TcpStream) -> String {
+		let mut reader = BufReader::new(stream);
+		let mut headers = String::new();
+		loop {
+			let start = headers.len();
+			let count = reader.read_line(&mut headers).await.unwrap();
+			if count == 0 || &headers[start..] == "\r\n" {
+				return headers;
+			}
+		}
+	}
+
+	#[test]
+	fn token_requires_secure_transport_and_debug_redacts_it() {
+		assert!(ServerConfig::new("http://example.test", Some(TOKEN.into())).is_err());
+		for url in ["https://example.test", "http://127.0.0.1", "http://[::1]"] {
+			let config = ServerConfig::new(url, Some(TOKEN.into())).unwrap();
+			assert!(!format!("{config:?}").contains(TOKEN));
+			let client = ServerClient::new(config).unwrap();
+			assert!(!format!("{client:?}").contains(TOKEN));
+		}
+	}
+
+	#[tokio::test]
+	async fn a_stalled_request_times_out() {
+		let (listener, url) = mock_server().await;
+		let config = ServerConfig::new(&url, None).unwrap();
+		let client = ServerClient::with_timeout(config, Duration::from_millis(250)).unwrap();
+		let mock = tokio::spawn(async move {
+			let (mut connection, _) = listener.accept().await.unwrap();
+			request_headers(&mut connection).await;
+			std::future::pending::<()>().await;
+		});
+		let error = client.get_case("case-one").await.unwrap_err().to_string();
+		mock.abort();
+		assert!(mock.await.unwrap_err().is_cancelled());
+		assert_eq!(error, "server request failed: request timed out");
+	}
+
+	#[tokio::test]
+	async fn redirect_is_not_followed_and_query_is_not_sent() {
+		let (listener, url) = mock_server().await;
+		let redirect_target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		redirect_target.set_nonblocking(true).unwrap();
+		let redirect = format!("http://{}/target", redirect_target.local_addr().unwrap());
+		let mock = tokio::spawn(async move {
+			let (mut stream, _) = listener.accept().await.unwrap();
+			let headers = request_headers(&mut stream).await;
+			let response = format!(
+				"HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+			);
+			stream.write_all(response.as_bytes()).await.unwrap();
+			headers
+		});
+		let config = ServerConfig::new(
+			&format!("{url}/app/?secret=only-local#fragment"),
+			Some(TOKEN.into()),
+		)
+		.unwrap();
+		let result = ServerClient::new(config)
+			.unwrap()
+			.get_case("case-one")
+			.await;
+		let headers = mock.await.unwrap();
+		assert!(headers.starts_with("POST /app/rpc/get_case HTTP/1.1\r\n"));
+		assert!(!headers.contains("only-local"));
+		assert!(headers.contains(&format!("Bearer {TOKEN}")));
+		assert!(result.unwrap_err().to_string().contains("HTTP 307"));
+		assert_eq!(
+			redirect_target.accept().unwrap_err().kind(),
+			std::io::ErrorKind::WouldBlock
+		);
+	}
+
+	#[tokio::test]
+	async fn chunked_responses_are_bounded_without_a_content_length() {
+		let (listener, url) = mock_server().await;
+		let mock = tokio::spawn(async move {
+			let (mut stream, _) = listener.accept().await.unwrap();
+			request_headers(&mut stream).await;
+			stream
+				.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+				.await
+				.unwrap();
+			let chunk = format!("10000\r\n{}\r\n", " ".repeat(64 * 1024));
+			for _ in 0..=MAX_RESPONSE_BYTES / (64 * 1024) {
+				if stream.write_all(chunk.as_bytes()).await.is_err() {
+					return;
+				}
+			}
+			let _ = stream.write_all(b"0\r\n\r\n").await;
+		});
+		let config = ServerConfig::new(&url, None).unwrap();
+		let error = ServerClient::new(config)
+			.unwrap()
+			.get_case("case-one")
+			.await
+			.unwrap_err();
+		assert!(error.to_string().contains("response too large"));
+		mock.await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn transport_errors_include_the_cause_without_the_url() {
+		let (listener, url) = mock_server().await;
+		drop(listener);
+		let config = ServerConfig::new(&format!("{url}/?query=only-local"), None).unwrap();
+		let error = ServerClient::new(config)
+			.unwrap()
+			.get_case("case-one")
+			.await
+			.unwrap_err()
+			.to_string();
+		assert!(
+			error.to_ascii_lowercase().contains("connection refused"),
+			"{error}"
+		);
+		assert!(!error.contains(&url));
+		assert!(!error.contains("only-local"));
+	}
+
+	#[tokio::test]
+	async fn rpc_messages_cannot_echo_the_token() {
+		for (status, body) in [
+			("500 Internal Server Error", TOKEN),
+			(
+				"200 OK",
+				r#"{"items":[],"next_offset":null,"echo":"made-up-test-bear\u0065r"}"#,
+			),
+		] {
+			let (listener, url) = mock_server().await;
+			let mock = tokio::spawn(async move {
+				let (mut stream, _) = listener.accept().await.unwrap();
+				let headers = request_headers(&mut stream).await;
+				assert!(headers.contains(&format!("Bearer {TOKEN}")));
+				let reply = format!(
+					"HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+					body.len()
+				);
+				stream.write_all(reply.as_bytes()).await.unwrap();
+			});
+			let config = ServerConfig::new(&url, Some(TOKEN.into())).unwrap();
+			let error = ServerClient::new(config)
+				.unwrap()
+				.list_public_cases(PageRequest::default())
+				.await
+				.unwrap_err()
+				.to_string();
+			assert!(!error.contains(TOKEN));
+			mock.await.unwrap();
+		}
 	}
 }

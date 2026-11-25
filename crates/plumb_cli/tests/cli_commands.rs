@@ -46,6 +46,15 @@ fn schema_snapshot_path() -> PathBuf {
 	PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plumb_shared/tests/case.schema.json")
 }
 
+fn sound_inputs() -> String {
+	serde_json::json!({
+		"distance": 3000, "delay": 8.7, "air_temperature": 288.15, "wind_along_path": 0,
+		"delay_timing_tolerance": 0.1, "speed_uncertainty": 0.03, "bearing_to_source": 0,
+		"observer_latitude": 0, "observer_longitude": 0,
+	})
+	.to_string()
+}
+
 #[test]
 fn instruments_list_and_describe_discover_dynamically() {
 	let expected = catalogue();
@@ -104,12 +113,7 @@ fn check_evaluate_break_point_and_robustness_carry_honest_outputs() {
 			"air_temperature=270,288.15,300",
 		],
 	];
-	let inputs = serde_json::json!({
-		"distance": 3000, "delay": 8.7, "air_temperature": 288.15, "wind_along_path": 0,
-		"delay_timing_tolerance": 0.1, "speed_uncertainty": 0.03, "bearing_to_source": 0,
-		"observer_latitude": 0, "observer_longitude": 0,
-	})
-	.to_string();
+	let inputs = sound_inputs();
 	for args in args {
 		let mut check = bin();
 		check
@@ -161,6 +165,44 @@ fn check_evaluate_break_point_and_robustness_carry_honest_outputs() {
 }
 
 #[test]
+fn break_point_requires_a_range_and_a_breaks_verdict_is_success() {
+	let inputs = sound_inputs();
+	let break_without_range = bin()
+		.args([
+			"check",
+			"break-point",
+			"sound.arrival",
+			"--key",
+			"delay",
+			"--inputs-json",
+			&inputs,
+			"--json",
+		])
+		.output()
+		.unwrap();
+	assert_eq!(break_without_range.status.code(), Some(1));
+	let value: serde_json::Value = serde_json::from_slice(&break_without_range.stdout).unwrap();
+	assert_eq!(value["error"]["field"], "plausible");
+
+	let breaks = bin()
+		.args([
+			"check",
+			"evaluate",
+			"sound.arrival",
+			"--inputs-json",
+			&inputs,
+			"-i",
+			"delay=100",
+			"--json",
+		])
+		.output()
+		.unwrap();
+	assert_eq!(breaks.status.code(), Some(0));
+	let value: serde_json::Value = serde_json::from_slice(&breaks.stdout).unwrap();
+	assert_eq!(value["verdict"], "breaks");
+}
+
+#[test]
 fn check_commands_require_inputs_and_label_requested_examples() {
 	for args in [
 		vec!["evaluate"],
@@ -198,6 +240,13 @@ fn check_commands_require_inputs_and_label_requested_examples() {
 	let error: serde_json::Value = serde_json::from_slice(&mistyped.stdout).unwrap();
 	assert_eq!(error["error"]["field"], "inputs.distnace");
 	assert!(error.get("verdict").is_none());
+
+	let usage = bin()
+		.args(["check", "evaluate", "--bad-flag", "--json"])
+		.output()
+		.unwrap();
+	assert_eq!(usage.status.code(), Some(2));
+	assert!(usage.stdout.is_empty());
 }
 
 #[test]
@@ -311,6 +360,8 @@ fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	);
 	let skel_out: CaseSkeletonOutput = serde_json::from_slice(&created.stdout).unwrap();
 	assert!(skel_out.draft);
+	let text = bin().args(["cases", "new"]).output().unwrap();
+	assert!(String::from_utf8_lossy(&text.stdout).starts_with("Draft skeleton only."));
 	assert_eq!(skel_out.document.slug, "draft-harbour");
 	let claim = &skel_out.document.claims[0];
 	let ClaimCheck::Physics(physics) = &claim.check else {
@@ -393,6 +444,31 @@ fn local_file_inputs_are_regular_and_bounded() {
 	std::fs::remove_file(&large).unwrap();
 	assert_eq!(result.status.code(), Some(1));
 	assert!(String::from_utf8_lossy(&result.stderr).contains("exceeds 256 KiB"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn named_pipe_is_rejected_without_waiting_for_a_writer() {
+	let fifo = std::env::temp_dir().join(format!("plumb-cli-fifo-{}", std::process::id()));
+	assert!(
+		Command::new("mkfifo")
+			.arg(&fifo)
+			.status()
+			.unwrap()
+			.success()
+	);
+	let mut command = tokio::process::Command::from(bin());
+	command
+		.kill_on_drop(true)
+		.args(["cases", "validate"])
+		.arg(&fifo);
+	let output = tokio::time::timeout(std::time::Duration::from_secs(3), command.output()).await;
+	std::fs::remove_file(&fifo).unwrap();
+	let output = output
+		.expect("validation must not block on a pipe")
+		.unwrap();
+	assert_eq!(output.status.code(), Some(1));
+	assert!(String::from_utf8_lossy(&output.stderr).contains("expected a regular file"));
 }
 
 #[test]

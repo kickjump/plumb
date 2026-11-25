@@ -144,10 +144,13 @@ preset shows values you can copy into a check. Case commands read regular files
 or stdin up to 256 KiB. Pick a new path for `cases new --output`.
 
 To query a server, configure `--server` or `PLUMB_SERVER_URL`. For authenticated
-reads, sign in to that Plumb deployment and supply the short-lived LeptosKit
-session access token as `PLUMB_SERVER_TOKEN`. Plumb sends it as a bearer token
-over HTTPS or to a literal loopback IP address. Requests stop after 10 seconds
-and responses are capped at 4 MiB.
+reads, set `PLUMB_SERVER_TOKEN` to a short-lived LeptosKit session access token
+from that deployment. The email sign-in API sends a code through
+`POST /auth/email/send`. Complete sign-in through `POST /auth/email/verify`
+with `transport: "bearer"` and your second factor if required. Use the
+completed response's `tokens.access_token`. Plumb sends this token over HTTPS
+or to a literal loopback IP address. Requests stop after 10 seconds and
+responses are capped at 4 MiB.
 
 #### Adding `plumb` to an MCP client
 
