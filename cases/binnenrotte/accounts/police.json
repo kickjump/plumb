@@ -1,7 +1,0 @@
-{
-  "id": "police",
-  "caseId": "binnenrotte",
-  "title": "Police statement: boarded the metro at Beurs",
-  "accepts": ["blast", "beurs", "centraal", "dashcam", "balcony"],
-  "assumptions": ["The CCTV still and the arrest time are accurate to the minute."]
-}

@@ -1,5 +1,5 @@
-# Pinned nightly: rustfmt.toml uses unstable options (hard tabs, import grouping).
+# Matches the nightly LeptosKit pins for new apps; rustfmt.toml uses unstable options.
 [toolchain]
-channel = "nightly-2026-09-07"
+channel = "nightly-2026-10-21"
 components = ["rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown"]

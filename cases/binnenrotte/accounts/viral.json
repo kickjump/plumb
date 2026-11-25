@@ -1,7 +1,0 @@
-{
-  "id": "viral",
-  "caseId": "binnenrotte",
-  "title": "The viral clip is genuine",
-  "accepts": ["blast", "beurs", "bridge", "centraal", "dashcam", "balcony", "bridge-shadow"],
-  "assumptions": ["The viral clip shows the suspect and its caption time is right."]
-}
