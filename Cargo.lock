@@ -3593,6 +3593,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_testing"
+version = "0.3.0"
+source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
+dependencies = [
+ "leptoskit_native",
+ "leptoskit_yoga",
+ "png 0.17.16",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "leptoskit_uikit"
 version = "0.3.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
@@ -4496,6 +4507,9 @@ dependencies = [
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
+ "leptoskit_testing",
+ "plumb_engine",
+ "reactive_graph",
  "wasm-bindgen",
 ]
 

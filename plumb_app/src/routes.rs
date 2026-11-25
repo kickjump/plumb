@@ -5,6 +5,8 @@
 pub mod devices;
 #[path = "routes/index.rs"]
 pub mod index;
+#[path = "routes/kit.rs"]
+pub mod kit;
 #[path = "routes/_layout.rs"]
 pub mod layout;
 #[path = "routes/+not-found.rs"]
@@ -14,6 +16,7 @@ pub mod security;
 #[path = "routes/sign-in.rs"]
 pub mod sign_in;
 pub use index::Home;
+pub use kit::Kit;
 /// Every route in the app, one variant per route file. Parse a URL with
 /// `Route::parse`, and write one with `href`, through
 /// `leptoskit_router::Routable`.
@@ -23,6 +26,8 @@ pub enum Route {
     Home,
     /// `/devices`
     Devices,
+    /// `/kit`
+    Kit,
     /// `/security`
     Security,
     /// `/sign-in`
@@ -35,11 +40,17 @@ impl ::core::convert::From<Home> for Route {
         Self::Home
     }
 }
+impl ::core::convert::From<Kit> for Route {
+    fn from(_: Kit) -> Self {
+        Self::Kit
+    }
+}
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 5] = [
+const PATTERNS: [::leptoskit_router::Pattern; 6] = [
     ::leptoskit_router::Pattern::new(&[]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("devices")]),
+    ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("kit")]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("security")]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")]),
     ::leptoskit_router::Pattern::new(
@@ -52,7 +63,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 5] = [
 const ROUTES: [(
     ::leptoskit_router::__private::Shape,
     ::leptoskit_router::__private::ReadRoute<Route>,
-); 5] = [
+); 6] = [
     (
         ::leptoskit_router::__private::Shape::new(&[], &[]),
         |_, _| ::core::option::Option::Some(Route::Home),
@@ -63,6 +74,13 @@ const ROUTES: [(
             &[],
         ),
         |_, _| ::core::option::Option::Some(Route::Devices),
+    ),
+    (
+        ::leptoskit_router::__private::Shape::new(
+            &[::leptoskit_router::Segment::Static("kit")],
+            &[],
+        ),
+        |_, _| ::core::option::Option::Some(Route::Kit),
     ),
     (
         ::leptoskit_router::__private::Shape::new(
@@ -103,9 +121,10 @@ impl ::leptoskit_router::Routable for Route {
         match self {
             Self::Home => PATTERNS[0].static_href(),
             Self::Devices => PATTERNS[1].static_href(),
-            Self::Security => PATTERNS[2].static_href(),
-            Self::SignIn => PATTERNS[3].static_href(),
-            Self::NotFound(route) => PATTERNS[4].href(route),
+            Self::Kit => PATTERNS[2].static_href(),
+            Self::Security => PATTERNS[3].static_href(),
+            Self::SignIn => PATTERNS[4].static_href(),
+            Self::NotFound(route) => PATTERNS[5].href(route),
         }
     }
 }
@@ -116,7 +135,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
         ::leptoskit_router::Pattern::new(& []).axum_path(),
         ::leptoskit_router::Pattern::new(&
         [::leptoskit_router::Segment::Static("devices")]).axum_path(),
-        ::leptoskit_router::Pattern::new(&
+        ::leptoskit_router::Pattern::new(& [::leptoskit_router::Segment::Static("kit")])
+        .axum_path(), ::leptoskit_router::Pattern::new(&
         [::leptoskit_router::Segment::Static("security")]).axum_path(),
         ::leptoskit_router::Pattern::new(&
         [::leptoskit_router::Segment::Static("sign-in")]).axum_path(),
@@ -146,6 +166,16 @@ impl ::leptoskit_router::Render for Route {
             Self::Devices => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
                     devices::Page(),
+                );
+                ::leptoskit_router::__private::IntoView::into_view(
+                    layout::Layout(
+                        ::leptoskit_router::__private::Fragment::new().with(view),
+                    ),
+                )
+            }
+            Self::Kit => {
+                let view = ::leptoskit_router::__private::IntoView::into_view(
+                    kit::Page(),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::Layout(
