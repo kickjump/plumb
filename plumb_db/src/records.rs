@@ -1,5 +1,6 @@
 //! Cases and the records people add to them.
 
+mod narration;
 #[cfg(feature = "server")]
 mod read_case;
 mod release;
@@ -14,6 +15,7 @@ use leptoskit_db::geo::Geography;
 use leptoskit_db::geo::Point;
 use leptoskit_db::policy;
 use leptoskit_db::table;
+pub use narration::*;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::records::AnswerContent;
 use plumb_shared::records::ClipOrigin;

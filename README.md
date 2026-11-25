@@ -82,6 +82,7 @@ return a continuation offset when another page is available.
 | Records | Operations | Access |
 | ------- | ---------- | ------ |
 | Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
+| Walkthrough audio | `walkthrough_audio` | Released public cases and the caller's own cases |
 | Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
 | Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and the server verifies that the submitted inputs break or rescue the claim |
 | Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
@@ -100,6 +101,48 @@ The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
 or 600 signed-in calls per caller. Tighter limits on `ask_question` and
 `answer_question` would help curb public spam. A lower cap on case-list calls
 would limit expensive batches of physics evaluations if needed.
+
+### Walkthrough narration
+
+Set `ELEVENLABS_API_KEY` in the server's Monosecret provider and restart
+the server to enable narration. Use a paid ElevenLabs plan with Voice
+Library API access. Set `PLUMB_NARRATION_VOICE` to `elara` (default),
+`eldrin`, or `talia`. These are ElevenLabs Infinity stock voices. With no
+key, walkthroughs continue to show captions and previously stored audio
+stays available. [ElevenLabs Voice Library](https://elevenlabs.io/docs/eleven-creative/voices/voice-library).
+
+The signed-in owner calls `POST /walkthrough/narrate` with
+`{"slug":"…","dry_run":true}`. The response counts the characters in distinct
+clip requests to send and those already recorded as `characters_to_send` and
+`characters_already_stored`. Show its `disclosure` to the owner. On
+approval, post the same slug with `dry_run` set to false and the returned
+`confirmation`. If the revision or synthesis settings changed, preview
+again.
+
+Plumb sends the exact playback narration, including contrary evidence, to
+`api.elevenlabs.io`. The request includes the stock voice, model, and
+synthesis settings. Account and case metadata stay on Plumb. ElevenLabs
+uses its standard retention for these requests. Plumb keeps the returned
+MP3s in its SQLite database under hashes of their requests.
+[ElevenLabs API reference](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/)
+and [billing and licensing](https://elevenlabs.io/docs/overview/administration/billing).
+
+The limits are 10,000 characters per walkthrough, 20,000 per account per
+UTC day, and 100,000 per server database per UTC day. Each account can
+run one job at a time. A provider request has 15 seconds and a 2 MiB
+response cap, and the whole job has nine minutes. Attempts count toward
+the budget as soon as they start. A clip whose provider request may have
+been charged without saving audio needs operator review before replay.
+
+Players call `POST /rpc/walkthrough_audio` with `{"slug":"…"}`. Check the
+returned `revision` against the current document, then use the matching
+index in `clips` for each stop from `walkthrough_playback()`. A null entry
+plays with captions alone. The shared `PlaybackStep::narration_text()`
+gives the text for spoken captions. Fetch each available hash from
+`GET /walkthrough-audio/{slug}/{hash}.mp3` using the same session as the
+case. Plumb checks case visibility and current playback text on each
+fetch. Draft audio is uncached. Browsers can keep released audio for a
+year, including copies downloaded before a release was withdrawn.
 
 ### CLI and MCP server
 

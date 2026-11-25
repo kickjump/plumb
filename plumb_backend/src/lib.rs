@@ -11,6 +11,8 @@ use leptoskit::rpc::server::Server;
 #[cfg(feature = "server")]
 use leptoskit::server::axum;
 
+#[cfg(feature = "server")]
+mod narration;
 pub mod rpc;
 
 /// The app's queries and mutations, run on `db`. Every caller is anonymous
@@ -29,14 +31,18 @@ pub fn operations(db: Db) -> Server {
 	Server::new(db).rate_limit(RateLimit::new())
 }
 
-/// Installs `POST /api/<name>` for every query and mutation in
-/// `operations`, and the backend's own axum routes.
+/// Installs the RPC and walkthrough audio routes.
+///
+/// Wrap these routes in the sign-in layer so the audio handlers receive a
+/// database scoped to the caller, including anonymous readers.
 #[cfg(feature = "server")]
 pub fn router<S>(operations: &Server) -> axum::Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
-	operations.router()
+	operations
+		.router()
+		.merge(narration::routes(narration::Narrator::from_env()))
 }
 
 #[cfg(feature = "server")]
