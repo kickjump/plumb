@@ -94,6 +94,109 @@ or 600 signed-in calls per caller. Tighter limits on `ask_question` and
 `answer_question` would help curb public spam. A lower cap on case-list calls
 would limit expensive batches of physics evaluations if needed.
 
+### CLI and MCP server
+
+`crates/plumb_cli` builds the `plumb` binary, exposing one shared set of
+operations from the terminal and over MCP (Model Context Protocol, stdio).
+The root package builds the web server as `plumb-server`. The workspace
+test suite checks that each binary has a unique name.
+Pass `--json` to print the matching MCP tool's structured output. Commands
+exit 0 on success, including physics verdicts of Breaks, and 1 on failure.
+With `--json`, command failures print an `error` object with a message and
+a field when available. An invalid case also has `valid: false`. Usage errors
+are reported on stderr and exit 2.
+
+Build the binary:
+
+```bash
+cargo build --release -p plumb_cli
+```
+
+Commands:
+
+```bash
+# Discover instruments and inspect their SI inputs, ranges, and limits
+plumb instruments list
+plumb instruments describe sound.arrival
+
+# Demonstrate the instruments using their example inputs
+plumb check evaluate sound.arrival --example
+plumb check break-point sound.arrival --example --key delay
+plumb check robustness sound.arrival --example --samples 100 --seed 1
+
+# Work with case documents (pass `-` to read from stdin)
+plumb cases validate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases evaluate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases bundled
+plumb cases schema
+plumb cases new --slug draft-case --title "Draft case" --instrument sound.arrival -o draft.json
+
+# Optional: query a Plumb server (offline unless `--server` or `PLUMB_SERVER_URL` is set)
+PLUMB_SERVER_URL=https://plumb.example plumb server list-cases
+PLUMB_SERVER_URL=https://plumb.example plumb server get-case harbour-sound
+
+# Run the MCP server over stdio (completely offline unless a server URL is configured)
+plumb mcp
+```
+
+For a reported claim, supply every SI input listed by `instruments describe`.
+Give break-point searches an explicit `--plausible LOW,CENTRAL,HIGH` range and
+use `--range KEY=LOW,CENTRAL,HIGH` for each input sampled in robustness. The
+range's central value supplies a baseline when no fixed value is given. A vehicle
+preset shows values you can copy into a check. Case commands read regular files
+or stdin up to 256 KiB. Pick a new path for `cases new --output`.
+
+To query a server, configure `--server` or `PLUMB_SERVER_URL`. For authenticated
+reads, set `PLUMB_SERVER_TOKEN` to a short-lived LeptosKit session access token
+from that deployment. The email sign-in API sends a code through
+`POST /auth/email/send`. Complete sign-in through `POST /auth/email/verify`
+with `transport: "bearer"` and your second factor if required. Use the
+completed response's `tokens.access_token`. Plumb sends this token over HTTPS
+or to a literal loopback IP address. Requests stop after 10 seconds and
+responses are capped at 4 MiB.
+
+#### Adding `plumb` to an MCP client
+
+Build `plumb` once (or install it onto `PATH`), then register `plumb mcp` as a
+stdio MCP server. Your agent uses its own browsing tools to read sources and
+calls Plumb for calibrated physics checks, case validation, resources
+(`plumb://instruments`, `plumb://schema/case`, `plumb://cases`), and the
+`investigate` prompt.
+
+Claude Code:
+
+```bash
+claude mcp add --transport stdio plumb -- /path/to/plumb mcp
+```
+
+Codex:
+
+```bash
+codex mcp add plumb -- /path/to/plumb mcp
+```
+
+Generic MCP client JSON (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "plumb": {
+      "command": "/path/to/plumb",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Pass case JSON inline to the MCP tools, up to 256 KiB. The MCP server runs up
+to two engine calls at a time, with a 15-second limit per call. Use
+`example: true` for an instrument demonstration.
+
+Set `PLUMB_SERVER_URL` in the MCP server's `env` block to expose
+`server_list_public_cases` and `server_get_case`. When you also set
+`PLUMB_SERVER_TOKEN`, `server_get_case` can return private cases your account
+can read. Case text returned by a tool can reach your model provider.
+
 ### Local sign-in
 
 Set `AUTH_ENCRYPTION_KEYS` through a local Monosecret provider or in the ignored `.env`. Generate a development key once from the workspace root using Bash:
@@ -120,16 +223,26 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
-- **Raw response cache:** OpenStreetMap and Copernicus downloads are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`. An OpenStreetMap collection publishes its feature updates and completed survey in one transaction.
+- **Dated world events:** `events_nearby` and `event_counts_by_day` report coverage for each catalogue and the requested scope. USGS supplies earthquake origin times and epicentres. NASA EONET supplies dated observations and representative hazard points. Wikipedia supplies UTC listing dates and, where unambiguous, linked-article points as place hints. Adapted Wikipedia listing text carries daily-page attribution and a [CC BY-SA 4.0 licence](https://creativecommons.org/licenses/by-sa/4.0/).
+- **Indexed news:** `stored_news_for_query` and `news_summary` report links returned by GDELT DOC 2.0, distinct indexed domains, and heuristic headline clusters. Days use GDELT's first-seen timestamp. Publication totals, publication times and source independence are unknown. Summaries expose coverage gaps, say when the fuzzy match limit was reached, and identify the last included UTC day when breakdowns are capped.
+- **Collection:** Collect a window deliberately with the atlas CLI before querying its events or indexed news. The public event and news operations read stored data. Atlas requests use `map-data-client/1.0`, and each source publishes rows with its coverage in one transaction. USGS and EONET coverage stops at the elapsed part of the window available in the fetched response. Use `--force true` to refresh a collection or `--offline true` to replay recorded responses without network access.
+- **Raw response cache:** External HTTP responses (OpenStreetMap, Copernicus, event feeds, and news discovery) are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`. An OpenStreetMap collection publishes its feature updates and completed survey in one transaction.
 
 ```bash
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
 cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
+cargo xtask atlas collect-events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas event-timeline --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas collect-news --query Starship --from 2026-11-12 --to 2026-11-16
+cargo xtask atlas news-summary --query Starship --from 2026-11-12 --to 2026-11-16
 cargo xtask atlas coverage
 cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
 ```
+
+The October example uses the explicit UTC end timestamp from the recorded request. A date-only end includes the entire UTC day through `23:59:59.999Z`.
 
 Feature tiles are built on first access or prewarmed with `build-features`.
 `GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to

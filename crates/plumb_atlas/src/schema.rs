@@ -19,6 +19,7 @@ use leptoskit_db::Json;
 use leptoskit_db::Timestamp;
 use leptoskit_db::geo::Geography;
 use leptoskit_db::geo::Geometry;
+use leptoskit_db::geo::Point;
 use leptoskit_db::geo::Polygon;
 use leptoskit_db::table;
 
@@ -55,8 +56,8 @@ pub struct AtlasSource {
 	/// Source or licence URL.
 	#[db(min_len = 1, max_len = 500)]
 	pub url: String,
-	/// Broad category (`vector`, `terrain`, `imagery`).
-	#[db(one_of("vector", "terrain", "imagery"))]
+	/// Broad category (`vector`, `terrain`, `imagery`, `events`, `news`).
+	#[db(one_of("vector", "terrain", "imagery", "events", "news"))]
 	pub kind: String,
 	/// Creation timestamp.
 	#[db(created_at)]
@@ -241,6 +242,143 @@ pub struct AtlasTile {
 	pub byte_len: i64,
 	/// Raw tile image bytes.
 	pub data: Vec<u8>,
+	/// Creation timestamp.
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	/// Last update timestamp.
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Dated, optionally located world event collected from an open source.
+#[table(
+	name = "atlas_events",
+	index(occurred_at),
+	index(kind, occurred_at),
+	index(source_slug, occurred_at),
+	index(magnitude, occurred_at)
+)]
+pub struct AtlasEvent {
+	/// Primary key.
+	pub id: Id<Self>,
+	/// Deterministic uniqueness key for idempotent upserts (`<source_slug>|<source_event_id>`).
+	#[db(unique, min_len = 1, max_len = 255)]
+	pub event_key: String,
+	/// Foreign key to [`AtlasSource`].
+	#[db(on_delete = restrict)]
+	pub source_id: Id<AtlasSource>,
+	/// Denormalized source slug for licence separation and attribution.
+	#[db(min_len = 1, max_len = 80)]
+	pub source_slug: String,
+	/// The upstream source's own stable identifier for this event.
+	#[db(min_len = 1, max_len = 160)]
+	pub source_event_id: String,
+	/// Top-level event kind (`earthquake`, `storm`, `wildfire`, `volcanic_activity`,
+	/// `launch`, `armed_conflict`, `protest`, `political_event`, `disaster`, `other`).
+	#[db(one_of(
+		"earthquake",
+		"storm",
+		"wildfire",
+		"volcanic_activity",
+		"launch",
+		"armed_conflict",
+		"protest",
+		"political_event",
+		"disaster",
+		"other"
+	))]
+	pub kind: String,
+	/// Concise event title.
+	#[db(min_len = 1, max_len = 400)]
+	pub title: String,
+	/// Short plain-text summary.
+	#[db(max_len = 1200)]
+	pub summary: String,
+	/// When the event occurred (UTC).
+	pub occurred_at: Timestamp,
+	/// Precision of `occurred_at` (`second`, `minute`, `hour`, `day`, `month`).
+	#[db(one_of("second", "minute", "hour", "day", "month"))]
+	pub time_precision: String,
+	/// WGS 84 event point indexed with an R*Tree on SQLite, when located.
+	#[db(geo(index))]
+	pub location: Option<Geography<Point>>,
+	/// Human-readable place label when known.
+	#[db(max_len = 300)]
+	pub place_label: Option<String>,
+	/// Country name or ISO code when known.
+	#[db(max_len = 120)]
+	pub country: Option<String>,
+	/// Upstream reference or event URL.
+	#[db(max_len = 1000)]
+	pub url: Option<String>,
+	/// Optional numeric magnitude (for example earthquake magnitude or wind speed).
+	pub magnitude: Option<f64>,
+	/// Optional unit for `magnitude`.
+	#[db(max_len = 32)]
+	pub magnitude_unit: Option<String>,
+	/// When the atlas fetched this event from its source.
+	pub fetched_at: Timestamp,
+	/// Creation timestamp.
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	/// Last update timestamp.
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Published news article metadata and link about a searched subject.
+///
+/// Stores only link, metadata, and at most a short excerpt — never full article text.
+#[table(
+	name = "atlas_news_items",
+	index(query_key, first_seen_at),
+	index(source_slug, query_key, first_seen_at),
+	index(publisher, first_seen_at)
+)]
+pub struct AtlasNewsItem {
+	/// Primary key.
+	pub id: Id<Self>,
+	/// Deterministic uniqueness key (`<source_slug>|<query_key>|<url_sha256_prefix>`).
+	#[db(unique, min_len = 1, max_len = 255)]
+	pub item_key: String,
+	/// Foreign key to [`AtlasSource`].
+	#[db(on_delete = restrict)]
+	pub source_id: Id<AtlasSource>,
+	/// Denormalized source slug for attribution.
+	#[db(min_len = 1, max_len = 80)]
+	pub source_slug: String,
+	/// Canonical lowercase query string under which this item was collected.
+	#[db(min_len = 1, max_len = 200)]
+	pub query_key: String,
+	/// Published article URL.
+	#[db(min_len = 1, max_len = 1200)]
+	pub url: String,
+	/// Article title or headline.
+	#[db(min_len = 1, max_len = 600)]
+	pub title: String,
+	/// Precomputed normalized headline for near-copy grouping.
+	#[db(max_len = 600)]
+	pub normalized_title: String,
+	/// Optional short excerpt (capped at 400 characters; never full article text).
+	#[db(max_len = 500)]
+	pub excerpt: Option<String>,
+	/// Publisher domain or outlet name.
+	#[db(min_len = 1, max_len = 200)]
+	pub publisher: String,
+	/// Publisher's country when provided by the source.
+	#[db(max_len = 120)]
+	pub publisher_country: Option<String>,
+	/// Article language when provided by the source.
+	#[db(max_len = 80)]
+	pub language: Option<String>,
+	/// Publication timestamp when explicitly supplied by the source.
+	pub published_at: Option<Timestamp>,
+	/// Timestamp when the upstream index first saw the article.
+	pub first_seen_at: Timestamp,
+	/// Places mentioned by the article when supplied by the source.
+	pub mentioned_places: Json<Vec<String>>,
+	/// When the atlas fetched this item.
+	pub fetched_at: Timestamp,
 	/// Creation timestamp.
 	#[db(created_at)]
 	pub created_at: Timestamp,

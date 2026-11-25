@@ -1,0 +1,47 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "normalized": [
+      { "fromencoded": false, "from": "Gaza_Strip", "to": "Gaza Strip" },
+      { "fromencoded": false, "from": "Kerem_Shalom", "to": "Kerem Shalom" }
+    ],
+    "pages": [
+      {
+        "pageid": 12047,
+        "ns": 0,
+        "title": "Gaza Strip",
+        "coordinates": [{ "lat": 31.5, "lon": 34.45, "primary": true, "globe": "earth", "country": "PS" }]
+      },
+      {
+        "pageid": 17747548,
+        "ns": 0,
+        "title": "Be'eri",
+        "coordinates": [{ "lat": 31.42388889, "lon": 34.48972222, "primary": true, "globe": "earth" }]
+      },
+      {
+        "pageid": 467099,
+        "ns": 0,
+        "title": "Sderot",
+        "coordinates": [{ "lat": 31.52277778, "lon": 34.59527778, "primary": true, "globe": "earth", "country": "IL" }]
+      },
+      {
+        "pageid": 5746265,
+        "ns": 0,
+        "title": "Kerem Shalom",
+        "coordinates": [{ "lat": 31.22777778, "lon": 34.28472222, "primary": true, "globe": "earth" }]
+      },
+      {
+        "pageid": 9282173,
+        "ns": 0,
+        "title": "Israel",
+        "coordinates": [{ "lat": 31.0, "lon": 35.0, "primary": true, "globe": "earth", "country": "IL", "type": "country" }]
+      },
+      {
+        "pageid": 31135,
+        "ns": 0,
+        "title": "Tel Aviv",
+        "coordinates": [{ "lat": 32.0853, "lon": 34.7818, "primary": true, "globe": "earth", "country": "IL", "type": "city" }]
+      }
+    ]
+  }
+}

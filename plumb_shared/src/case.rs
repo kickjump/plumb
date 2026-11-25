@@ -357,6 +357,22 @@ impl EvidenceRows {
 	}
 }
 
+impl From<Vec<Evidence>> for EvidenceRows {
+	fn from(observations: Vec<Evidence>) -> Self {
+		Self(
+			observations
+				.into_iter()
+				.map(|observation| {
+					IdentifiedEvidence {
+						id: None,
+						observation,
+					}
+				})
+				.collect(),
+		)
+	}
+}
+
 impl<'a> IntoIterator for &'a EvidenceRows {
 	type IntoIter = std::iter::Map<
 		std::slice::Iter<'a, IdentifiedEvidence>,

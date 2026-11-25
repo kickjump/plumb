@@ -115,7 +115,17 @@ pub async fn register_source(
 ) -> rpc::Result<SourceRecord> {
 	if !matches!(source.kind.as_str(), "vector" | "terrain" | "imagery") {
 		return Err(rpc::Error::invalid(
-			"source kind must be one of `vector`, `terrain`, or `imagery`",
+			"public source registration accepts vector, terrain and imagery sources",
+		));
+	}
+	if crate::context_ingest::resolve_event_source_slug(&source.slug).is_ok()
+		|| source
+			.slug
+			.trim()
+			.eq_ignore_ascii_case(crate::gdelt::SOURCE_GDELT_DOC)
+	{
+		return Err(rpc::Error::invalid(
+			"event and news catalogues are managed by the atlas",
 		));
 	}
 
@@ -123,6 +133,20 @@ pub async fn register_source(
 		.await
 		.map_err(rpc::Error::invalid)?;
 	Ok(source_to_record(saved))
+}
+
+#[cfg(feature = "service")]
+fn spatial_coverage(bbox: BBox) -> leptoskit_db::Query<AtlasCoverage> {
+	let poly = bbox.to_geography_polygon();
+	let context_catalogues: Vec<_> = crate::context_ingest::ALL_EVENT_SOURCES
+		.into_iter()
+		.chain([crate::gdelt::SOURCE_GDELT_DOC])
+		.map(str::to_owned)
+		.collect();
+
+	// Context collectors publish source and time scopes, even when no item has a location.
+	AtlasCoverage::query()
+		.filter(|row| row.area.intersects(&poly) & !row.source_slug.in_list(context_catalogues))
 }
 
 /// Returns the distinct data sources behind everything stored for `bbox`
@@ -134,10 +158,7 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 	let poly = bbox.to_geography_polygon();
 	let mut slugs = BTreeSet::new();
 
-	let coverage = AtlasCoverage::query()
-		.filter(|row| row.area.intersects(&poly))
-		.all(cx.db())
-		.await?;
+	let coverage = spatial_coverage(bbox).all(cx.db()).await?;
 
 	for row in coverage {
 		slugs.insert(row.source_slug);
@@ -150,6 +171,16 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 		.await?;
 
 	for row in features {
+		slugs.insert(row.source_slug);
+	}
+
+	let events = crate::context_ingest::stored_events()
+		.filter(|row| row.location.intersects(&poly))
+		.limit(MAX_PAGE_LIMIT.into())
+		.all(cx.db())
+		.await?;
+
+	for row in events {
 		slugs.insert(row.source_slug);
 	}
 
@@ -169,21 +200,14 @@ pub async fn coverage_for_area(
 	layer: Option<String>,
 ) -> rpc::Result<CoverageReport> {
 	validate_bbox(bbox)?;
-	let poly = bbox.to_geography_polygon();
-
-	let rows = if let Some(layer_name) = layer {
-		AtlasCoverage::query()
-			.filter(|row| row.area.intersects(&poly) & row.layer.eq(layer_name.clone()))
-			.order_by(|row| row.collected_at.desc())
-			.all(cx.db())
-			.await?
-	} else {
-		AtlasCoverage::query()
-			.filter(|row| row.area.intersects(&poly))
-			.order_by(|row| row.collected_at.desc())
-			.all(cx.db())
-			.await?
-	};
+	let mut query = spatial_coverage(bbox);
+	if let Some(layer) = layer {
+		query = query.filter(|row| row.layer.eq(layer));
+	}
+	let rows = query
+		.order_by(|row| row.collected_at.desc())
+		.all(cx.db())
+		.await?;
 
 	let entries: Vec<CoverageEntry> = rows
 		.into_iter()

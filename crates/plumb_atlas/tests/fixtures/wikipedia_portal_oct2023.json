@@ -1,0 +1,43 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "normalized": [
+      { "fromencoded": false, "from": "Portal:Current_events/2023_October_7", "to": "Portal:Current events/2023 October 7" },
+      { "fromencoded": false, "from": "Portal:Current_events/2023_October_8", "to": "Portal:Current events/2023 October 8" }
+    ],
+    "pages": [
+      {
+        "pageid": 74990410,
+        "ns": 100,
+        "title": "Portal:Current events/2023 October 7",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "contentformat": "text/x-wiki",
+                "content": "{{Current events|year=2023|month=10|day=7|content=\n<!-- All news items below this line -->\n'''Armed conflicts and attacks'''\n*[[Gaza–Israel conflict]]\n**[[Gaza war|Israel–Hamas war]]\n***[[Palestinians|Palestinian]] militants launch rockets from the [[Gaza Strip]] into [[Israel]] and attack communities near [[Be'eri]] and [[Sderot]]. [https://apnews.com/article/example-oct7 (AP)]\n***Clashes are reported around [[Kerem Shalom]] along the southern border of [[Israel]]. [https://www.reuters.com/world/middle-east/example-kerem-shalom (Reuters)]\n'''Science and technology'''\n*An orbital rocket launch lifts off from Cape Canaveral carrying communications satellites. [https://example.test/launch (SpaceNews)]\n'''Politics and elections'''\n*Global climate negotiators issue a joint procedural statement online without a host city.\n}}"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 74997101,
+        "ns": 100,
+        "title": "Portal:Current events/2023 October 8",
+        "revisions": [
+          {
+            "slots": {
+              "main": {
+                "contentmodel": "wikitext",
+                "contentformat": "text/x-wiki",
+                "content": "{{Current events|year=2023|month=10|day=8|content=\n'''Armed conflicts and attacks'''\n*[[Gaza war|Israel–Hamas war]]\n**Artillery exchanges occur near [[Sderot]] and the [[Gaza Strip]] border. [https://www.reuters.com/world/middle-east/example-oct8 (Reuters)]\n'''Law and crime'''\n*Thousands join a peaceful protest march in [[Tel Aviv]] calling for emergency relief. [https://example.test/protest (Haaretz)]\n}}"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -131,7 +131,7 @@ pub fn lookup_runtime(key: &str) -> Option<AtlasRuntime> {
 
 /// Built-in open-data source definitions registered automatically on first use.
 pub fn builtin_sources() -> Vec<SourceRecord> {
-	vec![
+	let mut sources = vec![
 		SourceRecord {
 			slug: SOURCE_OSM_OVERPASS.to_owned(),
 			name: "OpenStreetMap (Overpass Attic History)".to_owned(),
@@ -162,7 +162,9 @@ pub fn builtin_sources() -> Vec<SourceRecord> {
 			url: "https://www.earthdata.nasa.gov/data/tools/gibs".to_owned(),
 			kind: "imagery".to_owned(),
 		},
-	]
+	];
+	sources.extend(crate::context_ingest::context_builtin_sources());
+	sources
 }
 
 /// Inserts or updates a source record in `atlas_sources`.
