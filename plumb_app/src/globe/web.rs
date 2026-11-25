@@ -195,11 +195,7 @@ impl Renderer {
 		let Some(clock) = window.performance() else {
 			return;
 		};
-		let reduced_motion = window
-			.match_media("(prefers-reduced-motion: reduce)")
-			.ok()
-			.flatten()
-			.is_some_and(|query| query.matches());
+		let reduced_motion = prefers_reduced_motion(&window);
 
 		self.with(|session| {
 			let mut reveals = session.reveals.borrow_mut();
@@ -279,6 +275,14 @@ impl Renderer {
 	}
 }
 
+fn prefers_reduced_motion(window: &web_sys::Window) -> bool {
+	window
+		.match_media("(prefers-reduced-motion: reduce)")
+		.ok()
+		.flatten()
+		.is_some_and(|query| query.matches())
+}
+
 fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 	let mut last = session.presented.borrow_mut();
 	let old = last.as_ref();
@@ -310,7 +314,8 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 		);
 	}
 
-	let size = web_sys::window().map_or([0.0; 2], |window| {
+	let window = web_sys::window();
+	let size = window.as_ref().map_or([0.0; 2], |window| {
 		[
 			window
 				.inner_width()
@@ -333,6 +338,11 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 				|| (scene.world && old.positions != scene.positions)
 		});
 	if reframe {
+		let seconds = if window.as_ref().is_some_and(prefers_reduced_motion) {
+			0.0
+		} else {
+			0.5
+		};
 		let mut padding =
 			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
 		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
@@ -361,10 +371,10 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 					centre.longitude,
 					if narrow { 24_000_000.0 } else { 13_000_000.0 },
 				),
-				0.5,
+				seconds,
 			);
 		} else {
-			globe.frame(&scene.positions, padding, 0.5);
+			globe.frame(&scene.positions, padding, seconds);
 		}
 	}
 
