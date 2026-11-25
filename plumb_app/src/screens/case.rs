@@ -551,16 +551,17 @@ mod tests {
 			900.0,
 		)
 		.unwrap();
-		assert!(tester.get_by_text("A sound at the harbour").is_ok());
+		let heading = |name| Finder::aria_role(leptoskit::native::Role::Heading, name);
+		assert!(tester.find(&heading("A sound at the harbour")).is_ok());
 		tester.tap(&Finder::test_id("claim-2")).unwrap();
-		assert!(tester.get_by_text("What would settle it").is_ok());
-		assert!(tester.get_by_text("Try to break it").is_err());
+		assert!(tester.find(&heading("What would settle it")).is_ok());
+		assert!(tester.find(&heading("Try to break it")).is_err());
 		tester
 			.tap(&Finder::label("Compare the explanations"))
 			.unwrap();
-		assert!(tester.get_by_text("What the evidence separates").is_ok());
+		assert!(tester.find(&heading("What the evidence separates")).is_ok());
 		tester.tap(&Finder::test_id("pill-unknowns")).unwrap();
-		assert!(tester.get_by_text("Synchronized recording").is_ok());
+		assert!(tester.find(&heading("Synchronized recording")).is_ok());
 	}
 
 	#[test]

@@ -445,13 +445,13 @@ mod tests {
 	#[test]
 	fn at_reported_it_shows_the_bob_chip_metric_and_one_sentence_with_no_buttons() {
 		let (tester, ..) = mounted(at_reported());
-		tester.get_by_text("Holds").expect("the chip");
+		tester.find(&Finder::label("Holds")).expect("the chip");
 		assert_eq!(
 			tester
-				.get_by_text("1.07")
+				.find(&Finder::label("1.07"))
 				.expect("metric")
 				.props
-				.text
+				.accessibility_label
 				.as_deref(),
 			Some("1.07")
 		);
@@ -477,7 +477,7 @@ mod tests {
 		model.headline = "Still strained. It only breaks if the crosswind was 20 km/h stronger than reported. That is still possible, so the uncertainty is real.".into();
 		let (mut tester, saves, resets) = mounted(model);
 		tester
-			.get_by_text("Strained")
+			.find(&Finder::label("Strained"))
 			.expect("the chip follows the verdict");
 		assert!(
 			tester

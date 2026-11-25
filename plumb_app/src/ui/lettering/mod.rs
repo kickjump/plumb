@@ -82,7 +82,8 @@ fn letter(text: String, size: u32, colour: Token) -> Element {
 		.class(format!(
 			"relative h-[{height:.1}px] w-[{width:.1}px] max-w-full"
 		))
-		.child(Text(text).class("absolute opacity-0"))
+		.role(leptoskit::native::Role::Img)
+		.aria_label(text)
 		.child(layer(&drawing))
 }
 

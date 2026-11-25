@@ -192,7 +192,7 @@ mod tests {
 	fn the_row_shows_the_number_title_difficulty_footnote_and_verdict() {
 		let tester = WidgetTester::new(|| ClaimRow(model(Verdict::Strained), || {}), 390.0, 300.0)
 			.expect("the row lays out");
-		tester.get_by_text("2").expect("the ring's number");
+		tester.find(&Finder::label("2")).expect("the ring's number");
 		tester
 			.get_by_text("The booster came back and was caught by the tower arms")
 			.expect("title");
@@ -202,7 +202,9 @@ mod tests {
 		tester
 			.get_by_text("Starbase, Texas · 4 sources")
 			.expect("footnote");
-		tester.get_by_text("Strained").expect("the verdict chip");
+		tester
+			.find(&Finder::label("Strained"))
+			.expect("the verdict chip");
 		let row = tester.find(&Finder::test_id("claim-2")).expect("row");
 		assert!(row.frame.height >= 64.0, "{:?}", row.frame);
 	}
@@ -252,7 +254,7 @@ mod tests {
 			let tester = WidgetTester::new(move || ClaimRow(model(verdict), || {}), 390.0, 300.0)
 				.expect("the row lays out");
 			tester
-				.get_by_text(verdict.label())
+				.find(&Finder::label(verdict.label()))
 				.unwrap_or_else(|error| panic!("{verdict:?}: {error}"));
 		}
 	}

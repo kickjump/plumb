@@ -139,7 +139,6 @@ fn draw_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
 #[cfg(test)]
 mod tests {
 	use leptoskit_testing::Finder;
-	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 
 	use super::*;
@@ -160,7 +159,7 @@ mod tests {
 			let tester = WidgetTester::new(move || VerdictChip(verdict), 390.0, 200.0)
 				.expect("the chip lays out");
 			tester
-				.get_by_text(verdict.label())
+				.find(&Finder::label(verdict.label()))
 				.unwrap_or_else(|error| panic!("{verdict:?}: {error}"));
 		}
 	}

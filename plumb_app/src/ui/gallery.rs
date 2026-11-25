@@ -1106,7 +1106,6 @@ pub fn Gallery() -> Element {
 #[cfg(test)]
 mod tests {
 	use leptoskit_testing::Finder;
-	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 
 	use super::*;
@@ -1121,7 +1120,9 @@ mod tests {
 			for (width, height) in [(390.0, 844.0), (1440.0, 900.0)] {
 				let tester = WidgetTester::new(Gallery, width, height)
 					.unwrap_or_else(|error| panic!("{mode:?} at {width}: {error}"));
-				tester.get_by_text("Plumb UI kit").expect("the title");
+				tester
+					.find(&Finder::label("Plumb UI kit"))
+					.expect("the title");
 			}
 		}
 		Mode::Paper.apply();
@@ -1133,7 +1134,7 @@ mod tests {
 		// Tall, so nothing is scrolled out of the viewport.
 		let tester = WidgetTester::new(Gallery, 390.0, 20000.0).expect("lays out");
 		for word in ["Holds", "Strained", "Breaks", "Can't tell"] {
-			assert!(!tester.find_all(&Finder::text(word)).is_empty(), "{word}");
+			assert!(!tester.find_all(&Finder::label(word)).is_empty(), "{word}");
 		}
 		for id in ["dial-thrust", "dial-wind", "dial-engines", "dial-hover"] {
 			tester

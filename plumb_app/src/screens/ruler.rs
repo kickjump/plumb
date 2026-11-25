@@ -84,10 +84,10 @@ pub(super) fn rulers(
 				})
 				.collect::<Vec<_>>();
 			for (index, plan) in new_plans.iter().enumerate() {
-				let ruler = &mut results[index];
-				if !ruler.pending {
+				if !results[index].pending {
 					continue;
 				}
+				let mut last_published = js_sys::Date::now();
 				for values in plan.values.chunks(4) {
 					if !current() {
 						return;
@@ -98,6 +98,7 @@ pub(super) fn rulers(
 					if !current() {
 						return;
 					}
+					let ruler = &mut results[index];
 					let Some(verdicts) = result else {
 						ruler.unavailable = true;
 						break;
@@ -109,8 +110,16 @@ pub(super) fn rulers(
 							.zip(verdicts)
 							.map(|(value, verdict)| Sample { value, verdict }),
 					);
+					let now = js_sys::Date::now();
+					if now - last_published >= 250.0 && ruler.samples.len() < plan.values.len() {
+						state.try_set(Scan {
+							plans: new_plans.clone(),
+							rulers: results.clone(),
+						});
+						last_published = now;
+					}
 				}
-				ruler.pending = false;
+				results[index].pending = false;
 				state.try_set(Scan {
 					plans: new_plans.clone(),
 					rulers: results.clone(),
