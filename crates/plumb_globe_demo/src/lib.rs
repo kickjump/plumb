@@ -618,8 +618,13 @@ mod browser {
 				"Estimated light for selected UTC · cyan hatch marks predicted shadows · photograph retains its own shadows"
 			}
 		};
+		let label = if report.displayed_metres.is_some() {
+			"Ground photo"
+		} else {
+			"Collected photo below 95 km"
+		};
 		format!(
-			"Ground photo · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{pending}",
+			"{label} · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{pending}",
 			photo.source, photo.native_metres, photo.credit
 		)
 	}

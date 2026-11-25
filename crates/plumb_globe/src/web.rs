@@ -269,8 +269,7 @@ impl WebGlobe {
 	/// Prefers a sharper aerial mosaic with an uncertain date over a dated acquisition.
 	pub fn prefer_ground_mosaic(&self, prefer: bool) {
 		let mut state = self.inner.borrow_mut();
-		state.ground_downloads.prefer_mosaic = prefer;
-		state.ground_downloads.unpin();
+		state.ground_downloads.prefer_mosaic(prefer);
 		state.globe.camera_mut().invalidate();
 		state.request_frame();
 	}

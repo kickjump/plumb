@@ -89,6 +89,15 @@ impl GroundDownloads {
 		self.pinned = None;
 	}
 
+	pub(crate) fn prefer_mosaic(&mut self, prefer: bool) {
+		self.prefer_mosaic = prefer;
+		self.unpin();
+		if self.wanted.is_some() {
+			self.cancel();
+			self.failed = false;
+		}
+	}
+
 	fn target(&self, centre: Position, seconds: i64) -> Option<&GroundCapture> {
 		preferred_ground_capture(
 			&self.catalogue.as_ref()?.photos,
@@ -147,7 +156,7 @@ impl GroundDownloads {
 				.contains(centre.latitude, wrap(centre.longitude))
 		});
 		let current = photograph.map_or(seconds, |photo| photo.captured);
-		let displayed_metres = photograph.map(|photo| {
+		let displayed_metres = photograph.filter(|_| altitude < 95_000.0).map(|photo| {
 			let detail = &photo.detail;
 			if altitude < 14_500.0 && detail.contains(centre.latitude, wrap(centre.longitude)) {
 				detail.metres_per_pixel

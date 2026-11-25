@@ -339,18 +339,19 @@ pub(crate) async fn discover(
 		.filter(|row| row.slug.eq("pdok".to_owned()))
 		.first(db)
 		.await?;
+	let mosaic_slots = if pdok.is_some() { 4 } else { 0 };
 	let before = AtlasGroundPhoto::query()
 		.filter(|row| row.footprint.intersects(&footprint) & row.captured_at.lte(at))
 		.order_by(|row| row.captured_at.desc())
 		.order_by(|row| row.capture_key.asc())
-		.limit(MAX_CAPTURES / 2 - 1)
+		.limit(MAX_CAPTURES / 2 - mosaic_slots)
 		.all(db)
 		.await?;
 	let after = AtlasGroundPhoto::query()
 		.filter(|row| row.footprint.intersects(&footprint) & row.captured_at.gt(at))
 		.order_by(|row| row.captured_at.asc())
 		.order_by(|row| row.capture_key.asc())
-		.limit(MAX_CAPTURES / 2 - 1)
+		.limit(MAX_CAPTURES / 2 - mosaic_slots)
 		.all(db)
 		.await?;
 	let mut rows = before.into_iter().rev().chain(after).collect::<Vec<_>>();
@@ -363,7 +364,8 @@ pub(crate) async fn discover(
 			})
 			.order_by(|row| row.captured_at.desc())
 			.order_by(|row| row.capture_key.asc())
-			.first(db)
+			.limit(mosaic_slots)
+			.all(db)
 			.await?;
 		let after = AtlasGroundPhoto::query()
 			.filter(|row| {
@@ -373,7 +375,8 @@ pub(crate) async fn discover(
 			})
 			.order_by(|row| row.captured_at.asc())
 			.order_by(|row| row.capture_key.asc())
-			.first(db)
+			.limit(mosaic_slots)
+			.all(db)
 			.await?;
 		for row in before.into_iter().chain(after) {
 			if !rows

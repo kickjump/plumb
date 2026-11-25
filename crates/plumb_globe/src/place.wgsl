@@ -217,7 +217,7 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
         color = photograph_and_context(photo_angles, photo) * photo_exposure(up);
         let phase = fract((in.pixel.x + in.pixel.y) / 9.0);
         let strokes = 1.0 - smoothstep(0.045, 0.16, abs(phase - 0.5));
-        let prediction = frame.photo.w * (1.0 - shadow) * strokes * 0.32;
+        let prediction = frame.photo.w * smoothstep(0.38, 0.78, 1.0 - shadow) * strokes * 0.32;
         color = mix(color, vec3f(0.035, 0.67, 0.94), prediction);
     } else if ground {
         let radius = length(physical / scale) / RADIUS_M;

@@ -182,7 +182,7 @@ pub(super) fn pdok_scene(request: &GroundCollection) -> Result<Scene, String> {
 		.and_then(|year| year.parse::<i32>().ok())
 		.filter(|year| (2021..=2026).contains(year))
 		.ok_or("PDOK requires --scene YEAR for a published 2021–2026 high-resolution layer")?;
-	let date = |month, day, [hour, minute, second]| {
+	let date = |month, day, [hour, minute, second]: [u32; 3]| {
 		NaiveDate::from_ymd_opt(year, month, day)
 			.and_then(|date| date.and_hms_opt(hour, minute, second))
 			.map(|time| time.and_utc())
