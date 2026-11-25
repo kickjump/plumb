@@ -12,7 +12,6 @@ use leptoskit::server::GracefulShutdown;
 use leptoskit::server::Readiness;
 use leptoskit::server::leptos_axum::LeptosRoutes;
 use leptoskit::server::tokio;
-use plumb_app::App;
 use plumb_app::routes;
 use plumb_app::shell;
 

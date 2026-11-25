@@ -11,7 +11,6 @@ use leptoskit::prelude::Element;
 
 /// Renders a surface. This app has one screen, so every surface shows it.
 pub fn main(_surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
-	crate::provide();
 	let navigation = crate::routes::Navigation::new(crate::routes::Route::Home);
 
 	move || navigation.render()

@@ -69,13 +69,19 @@ cargo xtask lk -- new "$starter/plumb" --name plumb
 cp "$starter/plumb/android/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/
 ```
 
+On macOS, select the Xcode SDK explicitly when building from a shell that does not already set `SDKROOT`.
+
+```bash
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo xtask lk -- build --platform macos
+```
+
 | Platform  | Scaffold                    | Verification on this Mac             |
 | --------- | --------------------------- | ------------------------------------ |
 | Web       | SSR and Wasm hydration      | Release build and local smoke test   |
-| iOS       | SwiftUI host                | Simulator build attempted            |
+| iOS       | SwiftUI host                | Built an arm64 simulator app        |
 | Android   | Gradle and Kotlin host      | APK build attempted                  |
 | macOS     | SwiftUI host                | App build attempted                  |
-| Windows   | Win32 host                  | Requires Windows and MSVC            |
-| Linux     | GTK 4 host                  | Requires Linux and GTK 4             |
-| Extension | Chromium and Firefox popup  | Build and Chromium smoke test        |
+| Windows   | Win32 host                  | Windows and MSVC build required     |
+| Linux     | GTK 4 host                  | Linux host checked in CI            |
+| Extension | Chromium and Firefox popup  | Built both, passed the Chromium smoke test |
 | HarmonyOS | Not started                 | Experimental separate starter        |

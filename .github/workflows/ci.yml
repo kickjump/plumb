@@ -31,7 +31,7 @@ jobs:
       - name: Check the SDK pin
         id: sdk
         run: |
-          rev="$(cargo xtask lk --revision)"
+          rev="$(cargo run --locked --quiet --package xtask -- lk --revision)"
           printf 'rev=%s\n' "$rev" >> "$GITHUB_OUTPUT"
           printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$rev" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2016
