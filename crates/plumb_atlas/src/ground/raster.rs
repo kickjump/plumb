@@ -1,5 +1,6 @@
 use std::io::Cursor;
 use std::io::Read;
+use std::io::Seek;
 use std::path::Path;
 use std::process::Command;
 use std::process::Stdio;
@@ -451,7 +452,6 @@ fn run(cmd: &mut Command, directory: &Path) -> Result<(), String> {
 			Ok(Some(status)) if status.success() => return Ok(()),
 			Ok(Some(_)) => {
 				let mut stderr = stderr;
-				use std::io::Seek;
 				stderr.rewind().map_err(|error| error.to_string())?;
 				let mut diagnostic = Vec::new();
 				stderr
@@ -481,6 +481,23 @@ fn run(cmd: &mut Command, directory: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(unix)]
+	#[test]
+	fn gdal_does_not_receive_proxy_or_credential_settings() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut probe = Command::new("/bin/sh");
+		probe
+			.env("GDAL_HTTP_USERPWD", "synthetic")
+			.env("https_proxy", "synthetic")
+			.env("GDAL_CONFIG_FILE", "synthetic")
+			.args([
+				"-c",
+				r#"test -z "$GDAL_HTTP_USERPWD" && test -z "$https_proxy" &&
+					test "$GDAL_CONFIG_FILE" = "$HOME/no-gdal-config""#,
+			]);
+		run(&mut probe, dir.path()).unwrap();
+	}
 
 	#[test]
 	fn pdok_blank_and_incomplete_images_are_not_photographs() {

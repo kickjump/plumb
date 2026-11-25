@@ -594,7 +594,7 @@ impl Globe {
 		requests
 	}
 
-	fn context_photo(&self) -> Option<&crate::GroundCapture> {
+	pub(crate) fn context_photo(&self) -> Option<&crate::GroundCapture> {
 		(self.place_style == crate::PlaceStyle::Plain
 			&& self.camera.position().altitude < crate::ground::MAX_GROUND_ALTITUDE)
 			.then(|| self.ground_photo())

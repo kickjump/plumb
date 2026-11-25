@@ -182,6 +182,7 @@ pub async fn collect_ground(
 			};
 			let collected_through = coverage_end(acquired_at, capture.capture_through, fetched_at)?;
 			prepared.push(PreparedCapture {
+				result_index: captures.len(),
 				key,
 				acquired_at,
 				collected_through,
@@ -196,7 +197,7 @@ pub async fn collect_ground(
 		}
 	}
 	if !prepared.is_empty() {
-		publish(db, source, prepared).await?;
+		publish(db, source, prepared, &mut captures).await?;
 	}
 	Ok(GroundCollectionResult {
 		captures,
@@ -335,6 +336,7 @@ async fn existing_capture(
 }
 
 struct PreparedCapture {
+	result_index: usize,
 	key: String,
 	acquired_at: DateTime<Utc>,
 	collected_through: DateTime<Utc>,
@@ -346,6 +348,7 @@ async fn publish(
 	db: &Db,
 	source: provider::Source,
 	prepared: Vec<PreparedCapture>,
+	results: &mut [GroundCapture],
 ) -> Result<(), String> {
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
 	let source = upsert_source(&tx, &source.record()).await?;
@@ -359,6 +362,7 @@ async fn publish(
 		return Err("ground photo store is full".to_owned());
 	}
 	for PreparedCapture {
+		result_index,
 		key,
 		acquired_at,
 		collected_through,
@@ -366,13 +370,13 @@ async fn publish(
 		images,
 	} in prepared
 	{
-		if AtlasGroundPhoto::query()
+		if let Some(existing) = AtlasGroundPhoto::query()
 			.filter(|row| row.capture_key.eq(key.clone()))
 			.first(&tx)
 			.await
 			.map_err(|error| error.to_string())?
-			.is_some()
 		{
+			results[result_index] = existing.manifest.0;
 			continue;
 		}
 		let footprint = photo_bbox(capture.footprint())?;

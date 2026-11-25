@@ -14,6 +14,7 @@ use crate::types::BBox;
 use crate::types::SourceRecord;
 
 const EARTH_SEARCH: &str = "https://earth-search.aws.element84.com/v1/search";
+const MAX_CATALOGUE_PAGES: usize = 16;
 const SENTINEL_BUCKET: &str = "sentinel-cogs.s3.us-west-2.amazonaws.com";
 const SENTINEL_CREDIT: &str = "Contains modified Copernicus Sentinel data";
 
@@ -309,13 +310,12 @@ async fn search_sentinel(
 	if let Some(id) = &request.scene {
 		url.query_pairs_mut().append_pair("ids", id);
 	}
-	const MAX_PAGES: usize = 16;
 	let mut acquisitions: BTreeMap<_, (u32, f32, Scene)> = BTreeMap::new();
 	let mut cursors = BTreeSet::new();
 	let mut page = url.clone();
 	let mut seen = 0;
 	let mut matched = 0;
-	for _ in 0..MAX_PAGES {
+	for _ in 0..MAX_CATALOGUE_PAGES {
 		let response = http
 			.get_tile(page.as_str(), MAX_CATALOGUE_BYTES, |_| true)
 			.await
@@ -368,7 +368,7 @@ async fn search_sentinel(
 		page.query_pairs_mut().append_pair("next", &cursor);
 	}
 	Err(format!(
-		"imagery catalogue exceeded {MAX_PAGES} pages. Narrow the area or date range"
+		"imagery catalogue exceeded {MAX_CATALOGUE_PAGES} pages. Narrow the area or date range"
 	))
 }
 

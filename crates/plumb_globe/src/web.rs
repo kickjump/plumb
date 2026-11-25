@@ -240,7 +240,7 @@ impl WebGlobe {
 			crate::web_ground::centre(&state),
 			state.globe.selected_seconds(),
 			state.globe.camera().position().altitude,
-			state.globe.ground_photo(),
+			state.globe.context_photo(),
 			state.globe.ground_lighting(),
 		)
 	}
