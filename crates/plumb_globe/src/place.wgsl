@@ -2,18 +2,21 @@ struct PlaceFrame {
     origin: vec4f, // ECEF origin and size of a shadow texel in metres
     clip: mat4x4f,
     shadow_clip: mat4x4f,
-    local_eye: vec4f,
+    local_eye: vec4f, // w is inverse shadow depth range
     parameters: vec4f, // place opacity, time fade, sketch flag, shadow quality
-    times: vec4u, // current, previous, comparison and whether a comparison is enabled
+    times: vec4u, // ordered high/low words for current and previous seconds
+    comparison: vec4u, // ordered high/low words and the enabled flag
+    survey_limits: vec4u, // ends of the current and reference rectangle lists
 }
 
 @group(1) @binding(0) var<uniform> place: PlaceFrame;
 @group(1) @binding(1) var shadow_map: texture_depth_2d;
 @group(1) @binding(2) var shadow_sampler: sampler_comparison;
+@group(1) @binding(3) var<uniform> survey_bounds: array<vec4f, 864>;
 
 struct PlaceVertex {
     @location(0) local_up: vec4f,
-    @location(1) interval: vec2u,
+    @location(1) interval: vec4u,
     @location(2) material: u32,
     @location(3) opacity: f32,
     @location(4) normal: vec4f,
@@ -24,7 +27,7 @@ struct PlaceFragment {
     @location(0) local_up: vec4f,
     @location(1) @interpolate(flat) material: u32,
     @location(2) opacity: f32,
-    @location(3) @interpolate(flat) interval: vec2u,
+    @location(3) @interpolate(flat) interval: vec4u,
     @location(4) normal: vec3f,
 }
 
@@ -38,13 +41,37 @@ struct PlaceFragment {
     return PlaceFragment(clip, in.local_up, in.material, in.opacity, in.interval, vec3f(0.0));
 }
 
-fn present(interval: vec2u, seconds: u32) -> bool {
-    return seconds >= interval.x && seconds < interval.y;
+fn earlier(a: vec2u, b: vec2u) -> bool {
+    return a.x < b.x || (a.x == b.x && a.y < b.y);
+}
+
+fn present(interval: vec4u, seconds: vec2u) -> bool {
+    return !earlier(seconds, interval.xy) && (earlier(seconds, interval.zw) || all(interval.zw == vec2u(0xffffffffu)));
+}
+
+fn geographic_angles(physical: vec3f) -> vec2f {
+    let polar = frame.right.w;
+    let eccentricity = 1.0 - polar * polar;
+    let p = length(physical.xy);
+    let auxiliary = atan2(physical.z, polar * p);
+    let s = sin(auxiliary);
+    let c = cos(auxiliary);
+    let latitude = atan2(physical.z + eccentricity * RADIUS_M / polar * s * s * s,
+        p - eccentricity * RADIUS_M * c * c * c);
+    return vec2f(atan2(physical.y, physical.x), latitude);
+}
+
+fn surveyed(position: vec2f, start: u32, end: u32) -> bool {
+    for (var index = start; index < end; index++) {
+        let bounds = survey_bounds[index];
+        if all(position >= bounds.xy) && all(position <= bounds.zw) { return true; }
+    }
+    return false;
 }
 
 @fragment fn shadow_fragment(in: PlaceFragment) {
-    let current = present(in.interval, place.times.x);
-    let previous = present(in.interval, place.times.y);
+    let current = present(in.interval, place.times.xy);
+    let previous = present(in.interval, place.times.zw);
     // Switch the shadow caster when the visible transition passes its midpoint.
     let caster = select(previous, current, place.parameters.y >= 0.5);
     if (in.material != 0u && !caster) || (in.material >= 3u && in.material <= 6u) {
@@ -62,7 +89,7 @@ fn light_at(local: vec3f, scale: f32) -> f32 {
     }
 
     let uv = clip.xy * vec2f(0.5, -0.5) + 0.5;
-    let z = clip.z - (0.18 + 0.32 * (1.0 - scale)) / 24000.0;
+    let z = clip.z - (0.18 + 0.32 * (1.0 - scale)) * place.local_eye.w;
     let center = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, z);
     if place.parameters.w < 2.0 {
         return center;
@@ -106,21 +133,9 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let stroke = (0.5 - abs(fract(pencil) - 0.5));
     let width = fwidth(pencil);
     let hatch = (1.0 - smoothstep(0.06, 0.15 + width, stroke)) * (1.0 - smoothstep(0.45, 1.0, width));
-    let body_ink = select(0.38, 0.27, material <= 2u);
+    let body_ink = select(select(0.38, 0.27, material == 1u), 0.34, material == 2u);
     let material_ink = select(0.0, body_ink, material > 0u);
     return mix(stock, ink, clamp(material_ink + (1.0 - light) * (0.13 + hatch * 0.25) + roof_edge * 0.45, 0.0, 0.92));
-}
-
-fn diffuse_imagery(up: vec3f, altitude: f32, direct: f32, shadow: f32) -> vec3f {
-    let uv = vec2f(0.5 + atan2(up.y, up.x) / (2.0 * PI), 0.5 - asin(up.z) / PI);
-    let background = textureSampleLevel(day_map, earth_sampler, uv, 0.0).rgb;
-    var albedo = background;
-    if frame.imagery.w > 0.0 {
-        let mosaic = daily_sample(uv);
-        albedo = mix(background, mosaic.rgb, mosaic.a);
-    }
-    let beam = sunlight(altitude, 1.0, 0.0);
-    return albedo * (vec3f(0.077, 0.088, 0.12) + beam * direct * shadow);
 }
 
 @fragment fn place_fragment(in: PlaceFragment) -> @location(0) vec4f {
@@ -143,13 +158,19 @@ fn diffuse_imagery(up: vec3f, altitude: f32, direct: f32, shadow: f32) -> vec3f 
     // stripes from the coarse DEM. Keep flat-ground shadow measurements unbiased.
     let relief_bias = select(0.0, place.origin.w * smoothstep(0.025, 0.24, 1.0 - dot(normal, up)), ground);
     let shadow = light_at(local + normal * relief_bias, direct);
-    let old = present(in.interval, place.times.y);
-    let now = present(in.interval, place.times.x);
-    let before = present(in.interval, place.times.z);
-    let comparing = !ground && place.times.w != 0u;
+    let old = ground || present(in.interval, place.times.zw);
+    let now = ground || present(in.interval, place.times.xy);
+    let before = present(in.interval, place.comparison.xy);
+    var comparison_surveyed = true;
+    if place.comparison.z != 0u {
+        let angular = geographic_angles(physical);
+        comparison_surveyed = surveyed(angular, 0u, place.survey_limits.x)
+            && surveyed(angular, place.survey_limits.x, place.survey_limits.y);
+    }
+    let comparing = !ground && place.comparison.z != 0u && comparison_surveyed;
     let removed = comparing && before && !now;
     let added = comparing && !before && now;
-    let visibility = mix(f32(old), f32(now || removed), place.parameters.y);
+    let visibility = mix(f32(old || (comparing && before)), f32(now || removed), place.parameters.y);
     let sketch = place.parameters.z > 0.5;
     let boundary = select(1.0, max(in.opacity, 1.0 - shadow), ground && !sketch);
     let alpha = place.parameters.x * visibility * boundary;
@@ -164,12 +185,10 @@ fn diffuse_imagery(up: vec3f, altitude: f32, direct: f32, shadow: f32) -> vec3f 
         let shaded = min(1.0, (max(0.1, direct) * shadow + 0.1) / max(0.3, altitude + 0.1));
         color = paper(local, shaded, in.material, inked);
     } else if ground {
-        if place.local_eye.w > 0.0 && place.parameters.x >= 1.0 && in.opacity >= 0.999 && altitude > 0.0 {
-            color = diffuse_imagery(up, altitude, direct, shadow) * air;
-        } else {
-            color = reflectance_lit(at, eye, sun, vec3f(air), vec4f(normal, in.opacity), shadow);
-        }
-        let haze = vec3f(0.12, 0.20, 0.32) * (1.0 - air) * smoothstep(0.0, 0.3, altitude);
+        let radius = length(physical / scale) / RADIUS_M;
+        let transmission = transmit(densities(0.5 * (radius + length(frame.eye.xyz))) * distance);
+        color = reflectance_lit(at, eye, sun, transmission, vec4f(normal, in.opacity), shadow);
+        let haze = vec3f(0.12, 0.20, 0.32) * (vec3f(1.0) - transmission) * smoothstep(0.0, 0.3, altitude);
         color += haze;
     } else {
         let beam = sunlight(dot(at, sun), 1.0, 0.0);
@@ -177,13 +196,18 @@ fn diffuse_imagery(up: vec3f, altitude: f32, direct: f32, shadow: f32) -> vec3f 
         color = model_color(in.material) * (diffuse + beam * direct * shadow) * air;
     }
 
+    if ground && !comparison_surveyed {
+        let stripe = (in.pixel.x + in.pixel.y) / 12.0;
+        let hatch = 1.0 - smoothstep(0.11, 0.19, abs(fract(stripe) - 0.5));
+        color = mix(color, vec3f(dot(color, vec3f(0.2126, 0.7152, 0.0722))), 0.6) * (1.0 - 0.2 * hatch);
+    }
     if added { color = mix(color, vec3f(0.07, 0.56, 0.33), 0.72); }
     if removed { color = mix(color, vec3f(0.75, 0.23, 0.10), 0.70); }
 
     // Discard fully inactive geometry without writing its depth.
     if alpha <= 0.001 { discard; }
-    let exposure = 1.0 + 0.73 * smoothstep(-0.035, 0.04, dot(up, frame.sun.xyz))
-        * (1.0 - smoothstep(0.10, 0.32, altitude));
+    let observer_sun = dot(frame.eye.xyz, sun) * inverseSqrt(frame.eye.w + 1.0);
+    let exposure = 1.0 + 0.38 * (1.0 - smoothstep(-0.45, 0.10, observer_sun));
     let encoded = encode_display(color * select(exposure, 1.0, sketch), in.pixel.xy);
     return vec4f(encoded.rgb, alpha * select(1.0, 0.61, removed));
 }
@@ -241,7 +265,7 @@ fn reflectance_lit(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f, re
     }
 
     let sky = mix(vec3f(0.40, 0.56, 0.91), vec3f(0.9, 0.45, 0.23), 1.0 - smoothstep(0.0, 0.14, sun_cosine));
-    let diffuse = sky * (mix(0.075, 0.18, relief.w) * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
+    let diffuse = sky * (0.075 * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
     let reflected_sky = water * (1.0 - cloud) * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
     let city = night * night * 0.43 * vec3f(1.0, 0.55, 0.27) * (1.0 - smoothstep(-0.16, -0.035, sun_cosine));
     return visibility * (direct + highlight) + (diffuse + reflected_sky + city) * transmission;

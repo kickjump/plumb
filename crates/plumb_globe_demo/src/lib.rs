@@ -97,10 +97,8 @@ mod browser {
 		let width = f64::from(canvas.client_width());
 		let height = f64::from(canvas.client_height().max(1));
 		let altitude = 2_850_000.0 * (height / width.max(1.0)).max(1.0);
-		let search = web_sys::window()
-			.ok_or("window unavailable")?
-			.location()
-			.search()?;
+		let location = web_sys::window().ok_or("window unavailable")?.location();
+		let search = location.search()?;
 		let params = web_sys::UrlSearchParams::new_with_str(&search)?;
 		let preset = params.get("place");
 		let initial = preset
@@ -132,6 +130,7 @@ mod browser {
 		);
 		let atlas = params
 			.get("atlas")
+			.and_then(|url| atlas_override(&location.href().ok()?, &url))
 			.or_else(|| {
 				document
 					.query_selector("meta[name=atlas-base]")
@@ -313,6 +312,20 @@ mod browser {
 		Ok([fly, redraw, changes])
 	}
 
+	fn atlas_override(page: &str, supplied: &str) -> Option<String> {
+		let page = web_sys::Url::new(page).ok()?;
+		let target = web_sys::Url::new_with_base(supplied, &page.href()).ok()?;
+		(super::atlas_origin_allowed(
+			&target.protocol(),
+			(&page.origin(), &page.hostname()),
+			(&target.origin(), &target.hostname()),
+		) && target.username().is_empty()
+			&& target.password().is_empty()
+			&& target.search().is_empty()
+			&& target.hash().is_empty())
+		.then(|| target.href())
+	}
+
 	fn update_place_readout(output: &Element, previous: &Cell<Option<PlaceCoverage>>) {
 		let report = APP.with(|app| app.borrow().as_ref()?.host.centre_place_coverage());
 		if previous.replace(report) == report {
@@ -337,17 +350,38 @@ mod browser {
 				)
 			}
 		};
-		if let Some([from, through]) = report.survey_extent {
+		if let Some([from, through]) = report.current_survey {
 			let date = |seconds: i64| {
-				js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.0))
-					.to_iso_string()
+				let date = js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.0));
+				if !date.get_time().is_finite() {
+					return "date out of range".to_owned();
+				}
+				date.to_iso_string()
 					.as_string()
 					.unwrap_or_default()
 					.chars()
 					.take(10)
 					.collect::<String>()
 			};
-			message.push_str(&format!(" · collected {} to {}", date(from), date(through)));
+			message.push_str(&format!(
+				" · current survey {} to {}",
+				date(from),
+				date(through)
+			));
+		}
+		if let Some(reference) = report.comparison_features {
+			let condition = match (report.features, reference) {
+				(FeatureCoverage::Surveyed, FeatureCoverage::Surveyed) => "Both dates surveyed",
+				(FeatureCoverage::Unsurveyed, _) => "Selected date not surveyed",
+				(_, FeatureCoverage::Unsurveyed) => "Reference date not surveyed",
+				(_, FeatureCoverage::Failed) => "Reference date survey unavailable",
+				(_, FeatureCoverage::Loading) => "Loading reference date survey…",
+				_ => "Comparison coverage unavailable",
+			};
+			if !message.is_empty() {
+				message.push_str(" · ");
+			}
+			message.push_str(condition);
 		}
 		if let Some(attribution) = report.terrain_attribution {
 			message.push_str(" · ");
@@ -489,5 +523,37 @@ mod browser {
 			Some(interval) => format!("{interval:.1} ms frame · {:.1} ms submit", timing.submit_ms),
 			None => format!("{:.1} ms submit", timing.submit_ms),
 		}
+	}
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn atlas_origin_allowed(
+	protocol: &str,
+	(page_origin, page_host): (&str, &str),
+	(target_origin, target_host): (&str, &str),
+) -> bool {
+	let loopback = |host| matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+	matches!(protocol, "http:" | "https:")
+		&& (target_origin == page_origin || (loopback(page_host) && loopback(target_host)))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::atlas_origin_allowed;
+
+	#[test]
+	fn atlas_override_cannot_send_requests_to_a_third_party() {
+		let deployed = ("https://maps.example", "maps.example");
+		let local = ("http://localhost:8000", "localhost");
+		let atlas = ("http://127.0.0.1:9000", "127.0.0.1");
+		assert!(atlas_origin_allowed("https:", deployed, deployed));
+		assert!(atlas_origin_allowed("http:", local, atlas));
+		assert!(!atlas_origin_allowed("http:", deployed, atlas));
+		assert!(!atlas_origin_allowed(
+			"https:",
+			deployed,
+			("https://unknown.example", "unknown.example")
+		));
+		assert!(!atlas_origin_allowed("file:", deployed, deployed));
 	}
 }

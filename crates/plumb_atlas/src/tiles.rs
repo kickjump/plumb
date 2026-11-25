@@ -5,10 +5,8 @@
 //!
 //! - `GET /features/{z}/{x}/{y}` — resolves the current survey revision of a
 //!   drawing tile to its immutable stored URL, or returns 404 for no survey.
-//! - `GET /tiles/{layer}/{time_key}/{z}/{x}/{y}` — serves any stored raster or
-//!   terrain tile (e.g. `/tiles/copernicus-glo-30/static/12/2098/1351.png`) from
-//!   `atlas_tiles` with `Cache-Control: public, max-age=31536000, immutable`
-//!   and a strong SHA-256 `ETag`.
+//! - `GET /tiles/{layer}/{time_key}/{z}/{x}/{y}` — serves stored tiles with a
+//!   strong SHA-256 `ETag`. Only content-addressed feature tiles are immutable.
 //! - `GET /gibs/{layer}/{date}/{z}/{row}/{col}` — pull-through cache for NASA
 //!   GIBS EPSG:4326 WMTS tiles (accepting an optional `.jpeg`/`.png` suffix on
 //!   `{col}`). Serves from `atlas_tiles` on hit (`X-Atlas-Cache: HIT`) without
@@ -30,31 +28,60 @@ use leptoskit_axum::axum::response::IntoResponse;
 use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_db::Db;
+use tokio::sync::Mutex;
+use tokio::sync::Semaphore;
 
 use crate::elevation::XyzTile;
+use crate::feature_tiles::OVERSIZED;
 use crate::feature_tiles::feature_tile;
 use crate::feature_wire::FEATURE_LAYER;
 use crate::feature_wire::FEATURE_ZOOM;
+use crate::feature_wire::MAX_TILE_BYTES;
+use crate::gibs::find_gibs_layer;
+use crate::gibs::gibs_date_for_layer;
+use crate::gibs::validate_gibs_address;
 use crate::ingest::AtlasRuntime;
+use crate::ingest::GIBS_CACHE_FULL;
 use crate::ingest::fetch_or_get_gibs_tile;
 use crate::ingest::tile_key;
 use crate::schema::AtlasTile;
+use crate::terrain::COPERNICUS_TERRAIN_LAYER;
+use crate::terrain::COPERNICUS_TERRAIN_TIME_KEY;
 
-/// Immutable caching directive for content-addressed / dated tiles that never change.
+/// Immutable caching directive for content-addressed tiles.
 pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
-#[derive(Clone)]
+const REVALIDATE: &str = "public, max-age=300";
+const WORK_SLOTS: usize = 16;
+
 struct TileRouterState {
 	db: Db,
-	runtime: Arc<AtlasRuntime>,
+	runtime: AtlasRuntime,
+	active: Semaphore,
+	in_flight: [Mutex<()>; WORK_SLOTS],
+}
+
+impl TileRouterState {
+	fn gate(&self, x: u32, y: u32) -> &Mutex<()> {
+		&self.in_flight[(x.wrapping_add(y.wrapping_mul(31)) as usize) % WORK_SLOTS]
+	}
+}
+
+fn busy() -> Response {
+	tile_status(
+		StatusCode::SERVICE_UNAVAILABLE,
+		"atlas tile service is busy",
+	)
 }
 
 /// Builds the Axum router serving feature tiles, terrain and the pull-through GIBS cache.
 pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
-	let state = TileRouterState {
+	let state = Arc::new(TileRouterState {
 		db,
-		runtime: Arc::new(runtime),
-	};
+		runtime,
+		active: Semaphore::new(WORK_SLOTS),
+		in_flight: std::array::from_fn(|_| Mutex::new(())),
+	});
 
 	Router::new()
 		.route("/features/{z}/{x}/{y}", get(get_feature_tile))
@@ -70,13 +97,24 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 }
 
 async fn get_feature_tile(
-	State(state): State<TileRouterState>,
-	Path((z, x, y)): Path<(u8, u32, u32)>,
+	State(state): State<Arc<TileRouterState>>,
+	Path((z, x, y)): Path<(String, String, String)>,
 ) -> Response {
+	let Some((z, x, y)) = zoom(&z)
+		.zip(decimal(&x))
+		.zip(decimal(&y))
+		.map(|((z, x), y)| (z, x, y))
+	else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid feature tile address");
+	};
 	if z != FEATURE_ZOOM || x >= 1 << z || y >= 1 << z {
 		return tile_status(StatusCode::BAD_REQUEST, "invalid feature tile address");
 	}
 
+	let Ok(_permit) = state.active.try_acquire() else {
+		return busy();
+	};
+	let _build = state.gate(x, y).lock().await;
 	match feature_tile(&state.db, XyzTile { z, x, y }).await {
 		Ok(Some(tile)) => {
 			let location = format!(
@@ -94,6 +132,9 @@ async fn get_feature_tile(
 				.into_response()
 		}
 		Ok(None) => tile_status(StatusCode::NOT_FOUND, "atlas has no features survey here"),
+		Err(error) if error == OVERSIZED => {
+			tile_status(StatusCode::UNPROCESSABLE_ENTITY, OVERSIZED)
+		}
 		Err(_) => {
 			tile_status(
 				StatusCode::INTERNAL_SERVER_ERROR,
@@ -116,68 +157,130 @@ fn tile_status(status: StatusCode, text: &str) -> Response {
 }
 
 async fn get_stored_tile(
-	State(state): State<TileRouterState>,
-	Path((layer, time_key, z, x, y_raw)): Path<(String, String, i32, i32, String)>,
+	State(state): State<Arc<TileRouterState>>,
+	Path((layer, time_key, z, x, y_raw)): Path<(String, String, String, String, String)>,
 	headers: HeaderMap,
 ) -> Response {
-	let Ok(y) = parse_coord_with_optional_ext(&y_raw) else {
-		return (StatusCode::BAD_REQUEST, "invalid tile y coordinate").into_response();
+	let Some((z, x)) = zoom(&z).zip(decimal(&x)) else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid stored tile address");
 	};
-
-	let key = tile_key(&layer, &time_key, z, x, y);
+	let Some((y, format)) = stored_address(&layer, &time_key, z, x, &y_raw) else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid stored tile address");
+	};
+	let Ok(_permit) = state.active.try_acquire() else {
+		return busy();
+	};
+	let key = tile_key(&layer, &time_key, i32::from(z), x as i32, y as i32);
 	let tile = match AtlasTile::query()
-		.filter(|row| row.tile_key.eq(key.clone()))
+		.filter(|row| {
+			row.tile_key.eq(key)
+				& row.format.eq(format.to_owned())
+				& row.byte_len.lte(MAX_TILE_BYTES as i64)
+		})
 		.first(&state.db)
 		.await
 	{
 		Ok(Some(tile)) => tile,
 		Ok(None) => return tile_status(StatusCode::NOT_FOUND, "tile not found"),
-		Err(error) => {
-			return (
-				StatusCode::INTERNAL_SERVER_ERROR,
-				format!("tile lookup failed: {error}"),
-			)
-				.into_response();
-		}
+		Err(_) => return tile_status(StatusCode::INTERNAL_SERVER_ERROR, "tile lookup failed"),
 	};
+	let immutable = layer == FEATURE_LAYER;
+	if immutable && tile.etag.get(..32) != time_key.get(32..) {
+		return tile_status(StatusCode::NOT_FOUND, "tile not found");
+	}
+	tile_response(tile, true, immutable, &headers)
+}
 
-	tile_response(&tile, true, &headers)
+fn stored_address(
+	layer: &str,
+	time_key: &str,
+	z: u8,
+	x: u32,
+	y_raw: &str,
+) -> Option<(u32, &'static str)> {
+	if let Some(id) = layer.strip_prefix("gibs/") {
+		let spec = find_gibs_layer(id)?;
+		let y = coordinate(y_raw, spec.format, false)?;
+		gibs_date_for_layer(spec, time_key).ok()?;
+		validate_gibs_address(z, y, x).ok()?;
+		return Some((y, spec.format));
+	}
+	let format = match layer {
+		FEATURE_LAYER
+			if z == FEATURE_ZOOM
+				&& time_key.len() == 64
+				&& time_key
+					.bytes()
+					.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+		{
+			"plf"
+		}
+		COPERNICUS_TERRAIN_LAYER if time_key == COPERNICUS_TERRAIN_TIME_KEY && z <= 14 => "png",
+		_ => return None,
+	};
+	let y = coordinate(y_raw, format, false)?;
+	(x < 1 << z && y < 1 << z).then_some((y, format))
 }
 
 async fn get_or_fetch_gibs_tile(
-	State(state): State<TileRouterState>,
-	Path((layer, date, z, row, col_raw)): Path<(String, String, u8, u32, String)>,
+	State(state): State<Arc<TileRouterState>>,
+	Path((layer, date, z, row, col_raw)): Path<(String, String, String, String, String)>,
 	headers: HeaderMap,
 ) -> Response {
-	let Ok(col_i32) = parse_coord_with_optional_ext(&col_raw) else {
-		return (StatusCode::BAD_REQUEST, "invalid GIBS column").into_response();
+	let Some((z, row)) = zoom(&z).zip(decimal(&row)) else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid GIBS tile address");
 	};
-	let Ok(col) = u32::try_from(col_i32) else {
-		return (StatusCode::BAD_REQUEST, "negative GIBS column").into_response();
+	let Some(col) = find_gibs_layer(&layer).and_then(|spec| {
+		let col = coordinate(&col_raw, spec.format, true)?;
+		gibs_date_for_layer(spec, &date).ok()?;
+		validate_gibs_address(z, row, col).ok()?;
+		Some(col)
+	}) else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid GIBS tile address");
 	};
-
+	let Ok(_permit) = state.active.try_acquire() else {
+		return busy();
+	};
+	let _fetch = state.gate(col, row).lock().await;
 	match fetch_or_get_gibs_tile(&state.db, &state.runtime, &layer, &date, z, row, col).await {
-		Ok(outcome) => tile_response(&outcome.tile, outcome.cache_hit, &headers),
-		Err(message) => {
-			let status = if message.starts_with("unsupported")
-				|| message.starts_with("invalid")
-				|| message.contains("out of range")
-			{
-				StatusCode::BAD_REQUEST
-			} else {
-				StatusCode::BAD_GATEWAY
-			};
-			tile_status(status, &message)
+		Ok(outcome) => tile_response(outcome.tile, outcome.cache_hit, false, &headers),
+		Err(message) if message == GIBS_CACHE_FULL => {
+			tile_status(StatusCode::SERVICE_UNAVAILABLE, GIBS_CACHE_FULL)
 		}
+		Err(_) => tile_status(StatusCode::BAD_GATEWAY, "GIBS tile unavailable"),
 	}
 }
 
-fn parse_coord_with_optional_ext(raw: &str) -> Result<i32, ()> {
-	let stem = raw.split('.').next().unwrap_or(raw);
-	stem.parse::<i32>().map_err(|_| ())
+fn coordinate(raw: &str, format: &str, optional: bool) -> Option<u32> {
+	let digits = match raw.split_once('.') {
+		Some((digits, extension)) if extension == format => digits,
+		None if optional => raw,
+		_ => return None,
+	};
+	decimal(digits)
 }
 
-fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap) -> Response {
+fn zoom(raw: &str) -> Option<u8> {
+	u8::try_from(decimal(raw)?).ok()
+}
+
+fn decimal(digits: &str) -> Option<u32> {
+	(digits.len() <= 10 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+		.then(|| digits.parse().ok())
+		.flatten()
+}
+
+fn tile_response(
+	tile: AtlasTile,
+	cache_hit: bool,
+	immutable: bool,
+	request_headers: &HeaderMap,
+) -> Response {
+	let cache_control = if immutable {
+		IMMUTABLE_CACHE_CONTROL
+	} else {
+		REVALIDATE
+	};
 	let quoted_etag = format!("\"{}\"", tile.etag);
 	let cache_header = if cache_hit { "HIT" } else { "MISS" };
 
@@ -188,7 +291,7 @@ fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap)
 	{
 		let mut builder = Response::builder()
 			.status(StatusCode::NOT_MODIFIED)
-			.header(header::CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL)
+			.header(header::CACHE_CONTROL, cache_control)
 			.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
 			.header(header::ETAG, &quoted_etag)
 			.header(HeaderName::from_static("x-atlas-cache"), cache_header)
@@ -219,7 +322,7 @@ fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap)
 	let mut response = Response::builder()
 		.status(StatusCode::OK)
 		.header(header::CONTENT_TYPE, tile.content_type.as_str())
-		.header(header::CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL)
+		.header(header::CACHE_CONTROL, cache_control)
 		.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
 		.header(header::ETAG, &quoted_etag)
 		.header(HeaderName::from_static("x-atlas-cache"), cache_header)
@@ -231,7 +334,7 @@ fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap)
 			HeaderName::from_static("x-atlas-acquired-at"),
 			tile.acquired_at.to_rfc3339(),
 		)
-		.body(Body::from(tile.data.clone()))
+		.body(Body::from(tile.data))
 		.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
 
 	if let Some(actual_layer) = &tile.actual_layer

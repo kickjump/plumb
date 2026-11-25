@@ -113,6 +113,8 @@ pub struct Globe {
 	date: Option<time::Date>,
 	unix_seconds: f64,
 	places: Option<Place>,
+	place_style: crate::PlaceStyle,
+	place_comparison: Option<i64>,
 	place_renderer: Option<PlaceRenderer>,
 	pub(crate) camera: Camera,
 	pub(crate) overlays: OverlayRenderer,
@@ -192,6 +194,8 @@ impl Globe {
 			date: imagery::utc_date(unix_seconds),
 			unix_seconds,
 			places: None,
+			place_style: crate::PlaceStyle::default(),
+			place_comparison: None,
 			place_renderer: None,
 			camera,
 			overlays: OverlayRenderer::new(device, format),
@@ -241,7 +245,10 @@ impl Globe {
 	/// requests from [`Self::place_requests`] and supplies [`crate::PlaceTileData`].
 	pub fn enable_places(&mut self) {
 		if self.places.is_none() {
-			self.places = Some(Place::new(self.unix_seconds.floor() as i64));
+			let mut place = Place::new(self.unix_seconds.floor() as i64);
+			place.style = self.place_style;
+			place.set_comparison(self.place_comparison);
+			self.places = Some(place);
 			self.camera.invalidate();
 		}
 	}
@@ -253,8 +260,8 @@ impl Globe {
 			.map_or_else(Vec::new, |places| places.requests(&self.camera))
 	}
 
-	#[cfg(all(feature = "web", target_arch = "wasm32"))]
-	pub(crate) fn wants_place_tile(&self, tile: crate::PlaceTile) -> bool {
+	/// Whether a pending place download is still needed after updating the request queue.
+	pub fn wants_place_tile(&self, tile: crate::PlaceTile) -> bool {
 		Place::opacity(&self.camera) > 0.0
 			&& self.places.as_ref().is_some_and(|place| place.wants(tile))
 	}
@@ -265,6 +272,14 @@ impl Globe {
 		self.imagery = None;
 		self.place_renderer = None;
 		self.rebind_textures();
+	}
+
+	/// Allows failed downloads to be requested again by [Self::place_requests].
+	pub fn retry_failed_place_tiles(&mut self) {
+		if let Some(places) = &mut self.places {
+			places.retry_failed();
+			self.camera.invalidate();
+		}
 	}
 
 	/// Installs a tile if the current camera still requests it.
@@ -278,6 +293,7 @@ impl Globe {
 
 	/// Changes the material style of the near-field place model.
 	pub fn set_place_style(&mut self, style: crate::PlaceStyle) {
+		self.place_style = style;
 		if let Some(places) = &mut self.places {
 			places.style = style;
 			self.camera.invalidate();
@@ -287,6 +303,7 @@ impl Globe {
 	/// Highlights versions added since a reference UTC second in green and
 	/// versions present only at the reference time in orange. Pass `None` to clear.
 	pub fn set_place_comparison(&mut self, reference_unix_second: Option<i64>) {
+		self.place_comparison = reference_unix_second;
 		if let Some(places) = &mut self.places {
 			places.set_comparison(reference_unix_second);
 			self.camera.invalidate();
@@ -538,10 +555,16 @@ impl Globe {
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 				label: Some("globe"),
 			});
-		let places = self
-			.places
-			.as_mut()
-			.filter(|places| Place::opacity(&self.camera) > 0.0 && places.has_geometry());
+		let places = self.places.as_mut().and_then(|place| {
+			if Place::opacity(&self.camera) <= 0.0 {
+				place.evict();
+				return None;
+			}
+			place.has_geometry().then_some(place)
+		});
+		if places.is_none() {
+			self.place_renderer = None;
+		}
 		let covered = places
 			.as_ref()
 			.is_some_and(|place| place.covers_view(&self.camera));

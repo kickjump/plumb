@@ -103,7 +103,14 @@ buffers, 8 MiB for the shadow texture and a viewport-sized depth attachment
 (about 14 MiB at 2560 × 1440). These are separate from the existing satellite
 imagery atlas. At most nine terrain tiles and nine feature tiles are held for
 the active area. A missing or failed tile restores the analytic background
-and is exposed separately in the coverage readout.
+and is exposed separately in the coverage readout. Leaving the close-range
+altitude band releases place tiles and their render resources. Native hosts
+can check `wants_place_tile` after planning requests to cancel stale downloads
+and call `retry_failed_place_tiles` to retry after a transient failure.
+
+Comparison colours appear where both dates have completed surveys. In the
+comparison view, hatch marks identify ground where one or both dates lack a
+completed survey. The coverage readout reports each date separately.
 
 Use `--atlas=http://127.0.0.1:3101/_leptoskit/services/atlas` with the native
 snapshot example to stream all three tile layers through the service. Add

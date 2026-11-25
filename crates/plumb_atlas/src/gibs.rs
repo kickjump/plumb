@@ -82,6 +82,17 @@ pub fn parse_gibs_date(date: &str) -> Result<NaiveDate, String> {
 		.map_err(|_| format!("invalid GIBS date `{date}`; expected YYYY-MM-DD"))
 }
 
+pub(crate) fn gibs_date_for_layer(layer: &GibsLayerSpec, date: &str) -> Result<NaiveDate, String> {
+	let parsed = parse_gibs_date(date)?;
+	if parsed.format("%Y-%m-%d").to_string() != date
+		|| parsed < parse_gibs_date(layer.earliest_date)?
+		|| parsed > chrono::Utc::now().date_naive()
+	{
+		return Err("invalid GIBS date for this layer".to_owned());
+	}
+	Ok(parsed)
+}
+
 /// Validates a GIBS EPSG:4326 `(z, row, col)` tile address.
 ///
 /// # Errors

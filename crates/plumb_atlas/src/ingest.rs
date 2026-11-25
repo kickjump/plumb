@@ -14,6 +14,7 @@ use leptoskit_db::Db;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
 use leptoskit_db::Read;
+use leptoskit_db::Sum;
 use sha2::Digest;
 use sha2::Sha256;
 
@@ -21,6 +22,7 @@ use crate::elevation::XyzTile;
 use crate::elevation::xyz_tiles_for_bbox;
 use crate::gibs::GIBS_BASE_URL;
 use crate::gibs::find_gibs_layer;
+use crate::gibs::gibs_date_for_layer;
 use crate::gibs::gibs_storage_layer;
 use crate::gibs::gibs_tile_bbox;
 use crate::gibs::gibs_upstream_url;
@@ -65,6 +67,12 @@ pub const SOURCE_COPERNICUS_GLO30: &str = "copernicus-glo-30";
 
 /// Source slug for NASA GIBS satellite imagery tiles.
 pub const SOURCE_NASA_GIBS: &str = "nasa-gibs";
+
+const GIBS_TILE_BYTES: usize = 1024 * 1024;
+const GIBS_CACHE_BYTES: i64 = 512 * 1024 * 1024;
+const GIBS_CACHE_TILES: u64 = 16_384;
+const GIBS_MAX_CONCURRENT: i64 = 16;
+pub(crate) const GIBS_CACHE_FULL: &str = "GIBS tile cache is full";
 
 /// Default coverage layer name for OpenStreetMap historical vector features.
 pub const LAYER_OSM_HISTORY: &str = "osm_history";
@@ -247,43 +255,51 @@ pub struct OsmIngestSummary {
 	pub earliest_feature_at: Option<DateTime<Utc>>,
 }
 
-/// Executes one Overpass history step (`Baseline` or `Adiff`) idempotently and
-/// returns `(versions_written, deletions_recorded, earliest_timestamp)`.
-///
-/// # Errors
-///
-/// Returns an error on HTTP failure, parse failure, or database error.
-pub async fn run_osm_step(
-	db: &Db,
-	runtime: &AtlasRuntime,
-	source_id: Id<AtlasSource>,
-	source_slug: &str,
-	bbox: BBox,
-	step: &HistoryStep,
-) -> Result<(u64, u64, Option<DateTime<Utc>>), String> {
+fn osm_request(bbox: BBox, step: &HistoryStep) -> String {
 	let query = match *step {
 		HistoryStep::Baseline { at } => build_baseline_query(bbox, at, 120),
 		HistoryStep::Adiff { from, to } => build_adiff_query(bbox, from, to, 120),
 	};
-	let form = encode_overpass_form(&query);
-	let response = runtime
+	encode_overpass_form(&query)
+}
+
+pub(crate) async fn fetch_osm_step(
+	runtime: &AtlasRuntime,
+	bbox: BBox,
+	step: &HistoryStep,
+) -> Result<(), String> {
+	runtime
 		.http
-		.post_form_cached(&runtime.overpass_url, &form)
+		.post_form_cached(&runtime.overpass_url, &osm_request(bbox, step))
 		.await
 		.map_err(|error| format!("Overpass request failed: {error}"))?;
+	Ok(())
+}
 
+async fn apply_osm_step(
+	conn: &impl Connection,
+	runtime: &AtlasRuntime,
+	source: &AtlasSource,
+	bbox: BBox,
+	step: &HistoryStep,
+) -> Result<(u64, u64, Option<DateTime<Utc>>), String> {
+	let response = runtime
+		.http
+		.cached_form(&runtime.overpass_url, &osm_request(bbox, step))
+		.await
+		.map_err(|error| format!("Overpass cached response failed: {error}"))?;
 	match *step {
 		HistoryStep::Baseline { at } => {
-			store_osm_baseline(db, source_id, source_slug, &response.body, at).await
+			store_osm_baseline(conn, source.id, &source.slug, &response.body, at).await
 		}
 		HistoryStep::Adiff { to, .. } => {
-			store_osm_adiff(db, source_id, source_slug, &response.body, to).await
+			store_osm_adiff(conn, source.id, &source.slug, &response.body, to).await
 		}
 	}
 }
 
 async fn store_osm_baseline(
-	db: &Db,
+	tx: &impl Connection,
 	source_id: Id<AtlasSource>,
 	source_slug: &str,
 	body: &[u8],
@@ -291,35 +307,17 @@ async fn store_osm_baseline(
 ) -> Result<(u64, u64, Option<DateTime<Utc>>), String> {
 	let parsed = parse_overpass_json(body, at)?;
 	let earliest = parsed.iter().map(|f| f.timestamp).min();
-	let source_slug = source_slug.to_owned();
+	for feature in &parsed {
+		upsert_osm_version(tx, source_id, source_slug, feature, feature.timestamp, None)
+			.await
+			.map_err(|error| format!("failed to store OSM baseline: {error}"))?;
+	}
 
-	let written = db
-		.transaction(async move |tx| {
-			let mut count = 0_u64;
-
-			for feature in &parsed {
-				upsert_osm_version(
-					tx,
-					source_id,
-					&source_slug,
-					feature,
-					feature.timestamp,
-					None,
-				)
-				.await?;
-				count += 1;
-			}
-
-			Ok::<u64, leptoskit_db::DbError>(count)
-		})
-		.await
-		.map_err(|error| format!("failed to store OSM baseline: {error}"))?;
-
-	Ok((written, 0, earliest))
+	Ok((parsed.len() as u64, 0, earliest))
 }
 
 async fn store_osm_adiff(
-	db: &Db,
+	tx: &impl Connection,
 	source_id: Id<AtlasSource>,
 	source_slug: &str,
 	body: &[u8],
@@ -328,9 +326,8 @@ async fn store_osm_adiff(
 	let xml_text = std::str::from_utf8(body)
 		.map_err(|error| format!("Overpass adiff XML was not UTF-8: {error}"))?;
 	let actions = parse_overpass_adiff_xml(xml_text, to)?;
-	let source_slug = source_slug.to_owned();
 
-	db.transaction(async move |tx| {
+	let written = async {
 		let mut written = 0_u64;
 		let mut deletions = 0_u64;
 		let mut earliest: Option<DateTime<Utc>> = None;
@@ -342,7 +339,7 @@ async fn store_osm_adiff(
 			match action {
 				OsmDiffAction::Create { new } => {
 					note_ts(new.timestamp);
-					upsert_osm_version(tx, source_id, &source_slug, new, new.timestamp, None)
+					upsert_osm_version(tx, source_id, source_slug, new, new.timestamp, None)
 						.await?;
 					written += 1;
 				}
@@ -357,7 +354,7 @@ async fn store_osm_adiff(
 						upsert_osm_version(
 							tx,
 							source_id,
-							&source_slug,
+							source_slug,
 							old_feat,
 							old_feat.timestamp,
 							Some(*effective_at),
@@ -366,15 +363,14 @@ async fn store_osm_adiff(
 						written += 1;
 					}
 
-					close_prior_versions(tx, &source_slug, source_feature_id, *effective_at)
-						.await?;
+					close_prior_versions(tx, source_slug, source_feature_id, *effective_at).await?;
 
 					if let Some(new_feat) = new {
 						note_ts(*effective_at);
 						upsert_osm_version(
 							tx,
 							source_id,
-							&source_slug,
+							source_slug,
 							new_feat,
 							*effective_at,
 							None,
@@ -395,7 +391,7 @@ async fn store_osm_adiff(
 						upsert_osm_version(
 							tx,
 							source_id,
-							&source_slug,
+							source_slug,
 							old_feat,
 							old_feat.timestamp,
 							Some(*deleted_at),
@@ -404,7 +400,7 @@ async fn store_osm_adiff(
 						written += 1;
 					}
 
-					close_prior_versions(tx, &source_slug, source_feature_id, *deleted_at).await?;
+					close_prior_versions(tx, source_slug, source_feature_id, *deleted_at).await?;
 					deletions += 1;
 				}
 			}
@@ -413,9 +409,10 @@ async fn store_osm_adiff(
 		Ok::<(u64, u64, Option<DateTime<Utc>>), leptoskit_db::DbError>((
 			written, deletions, earliest,
 		))
-	})
-	.await
-	.map_err(|error| format!("failed to store OSM adiff: {error}"))
+	};
+	written
+		.await
+		.map_err(|error| format!("failed to store OSM adiff: {error}"))
 }
 
 /// Runs a complete OpenStreetMap history ingest directly (used by CLI and tests),
@@ -432,16 +429,31 @@ pub async fn ingest_osm_history(
 	to: DateTime<Utc>,
 	window_days: i64,
 ) -> Result<OsmIngestSummary, String> {
-	let source = ensure_builtin_source(db, SOURCE_OSM_OVERPASS).await?;
 	let steps = plan_history_steps(from, to, window_days);
+	for step in &steps {
+		fetch_osm_step(runtime, bbox, step).await?;
+	}
+	publish_osm_history(db, runtime, bbox, from, to, &steps).await
+}
 
+async fn publish_osm_history(
+	db: &Db,
+	runtime: &AtlasRuntime,
+	bbox: BBox,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+	steps: &[HistoryStep],
+) -> Result<OsmIngestSummary, String> {
+	let source = ensure_builtin_source(db, SOURCE_OSM_OVERPASS).await?;
+	// Publish features and the corresponding survey revision together.
+	let tx = db.begin().await.map_err(|error| error.to_string())?;
 	let mut total_written = 0_u64;
 	let mut total_deletions = 0_u64;
 	let mut earliest: Option<DateTime<Utc>> = None;
 
-	for step in &steps {
+	for step in steps {
 		let (written, deletions, step_earliest) =
-			run_osm_step(db, runtime, source.id, &source.slug, bbox, step).await?;
+			apply_osm_step(&tx, runtime, &source, bbox, step).await?;
 		total_written += written;
 		total_deletions += deletions;
 
@@ -451,7 +463,7 @@ pub async fn ingest_osm_history(
 	}
 
 	record_coverage(
-		db,
+		&tx,
 		&source,
 		LAYER_OSM_HISTORY,
 		bbox,
@@ -472,6 +484,7 @@ pub async fn ingest_osm_history(
 	)
 	.await?;
 
+	tx.commit().await.map_err(|error| error.to_string())?;
 	Ok(OsmIngestSummary {
 		versions_written: total_written,
 		deletions_recorded: total_deletions,
@@ -799,7 +812,7 @@ pub async fn fetch_or_get_gibs_tile(
 ) -> Result<GibsFetchOutcome, String> {
 	let spec = find_gibs_layer(layer_id)
 		.ok_or_else(|| format!("unsupported NASA GIBS layer `{layer_id}`"))?;
-	let parsed_date = parse_gibs_date(date)?;
+	let parsed_date = gibs_date_for_layer(spec, date)?;
 	validate_gibs_address(z, row, col)?;
 
 	let canonical_date = parsed_date.format("%Y-%m-%d").to_string();
@@ -812,32 +825,59 @@ pub async fn fetch_or_get_gibs_tile(
 		row as i32,
 	);
 
-	if let Some(existing) = AtlasTile::query()
-		.filter(|tile| tile.tile_key.eq(key.clone()))
+	let now = Utc::now();
+	let mature = (now.date_naive() - parsed_date).num_days() >= 2;
+	let existing = AtlasTile::query()
+		.filter(|tile| tile.tile_key.eq(key) & tile.byte_len.lte(GIBS_TILE_BYTES as i64))
 		.first(db)
 		.await
-		.map_err(|e| format!("failed to query tile cache: {e}"))?
+		.map_err(|e| format!("failed to query tile cache: {e}"))?;
+	let matching_date = |actual: Option<&str>| {
+		actual.and_then(|time| time.get(..10)) == Some(canonical_date.as_str())
+	};
+	let stored = existing.is_some();
+	if let Some(tile) = existing
+		&& ((mature
+			&& matching_date(tile.actual_time.as_deref())
+			&& (tile.fetched_at.date_naive() - parsed_date).num_days() >= 2)
+			|| (now - tile.fetched_at).num_seconds() < 300)
 	{
 		return Ok(GibsFetchOutcome {
-			tile: existing,
+			tile,
 			cache_hit: true,
 		});
 	}
 
+	check_gibs_cache_budget(db, stored).await?;
+
 	let url = gibs_upstream_url(&runtime.gibs_base_url, spec, &canonical_date, z, row, col);
 	let response = runtime
 		.http
-		.get_cached(&url)
+		.get_tile(&url, GIBS_TILE_BYTES, |response| {
+			mature
+				&& matching_date(response.header("layer-time-actual"))
+				&& (response.fetched_at.date_naive() - parsed_date).num_days() >= 2
+		})
 		.await
 		.map_err(|error| format!("NASA GIBS upstream request failed: {error}"))?;
+	let magic: &[u8] = if spec.format == "png" {
+		b"\x89PNG\r\n\x1a\n"
+	} else {
+		&[0xff, 0xd8, 0xff]
+	};
+	if !response.body.starts_with(magic) {
+		return Err("NASA GIBS returned an unexpected tile format".to_owned());
+	}
 
 	let actual_layer = response
 		.header("layer-identifier-actual")
+		.filter(|value| value.len() <= 200)
 		.map(str::to_owned);
-	let actual_time = response.header("layer-time-actual").map(str::to_owned);
-	let content_type = response
-		.header("content-type")
-		.map_or_else(|| spec.content_type.to_owned(), str::to_owned);
+	let actual_time = response
+		.header("layer-time-actual")
+		.filter(|value| value.len() <= 64)
+		.map(str::to_owned);
+	let content_type = spec.content_type.to_owned();
 
 	let acquired_at = actual_time
 		.as_deref()
@@ -852,7 +892,7 @@ pub async fn fetch_or_get_gibs_tile(
 		source.id,
 		&source.slug,
 		StoreTileParams {
-			layer: storage_layer.clone(),
+			layer: storage_layer,
 			time_key: canonical_date,
 			z: i32::from(z),
 			x: col as i32,
@@ -867,6 +907,42 @@ pub async fn fetch_or_get_gibs_tile(
 	)
 	.await?;
 
+	if !stored {
+		record_gibs_coverage(db, &source, spec, z, row, col, acquired_at).await?;
+	}
+	Ok(GibsFetchOutcome {
+		tile,
+		cache_hit: false,
+	})
+}
+
+async fn check_gibs_cache_budget(db: &Db, stored: bool) -> Result<(), String> {
+	let cached =
+		|| AtlasTile::query().filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()));
+	let bytes = cached()
+		.aggregate(|tile| Sum(tile.byte_len), db)
+		.await
+		.map_err(|e| e.to_string())?
+		.unwrap_or_default();
+	if bytes > GIBS_CACHE_BYTES - GIBS_MAX_CONCURRENT * GIBS_TILE_BYTES as i64
+		|| (!stored
+			&& cached().count(db).await.map_err(|e| e.to_string())?
+				>= GIBS_CACHE_TILES - GIBS_MAX_CONCURRENT as u64)
+	{
+		return Err(GIBS_CACHE_FULL.to_owned());
+	}
+	Ok(())
+}
+
+async fn record_gibs_coverage(
+	db: &Db,
+	source: &AtlasSource,
+	spec: &crate::gibs::GibsLayerSpec,
+	z: u8,
+	row: u32,
+	col: u32,
+	acquired_at: DateTime<Utc>,
+) -> Result<(), String> {
 	let bbox = gibs_tile_bbox(z, row, col);
 	let earliest_layer_date = parse_gibs_date(spec.earliest_date)
 		.ok()
@@ -875,8 +951,8 @@ pub async fn fetch_or_get_gibs_tile(
 
 	record_coverage(
 		db,
-		&source,
-		&storage_layer,
+		source,
+		&gibs_storage_layer(spec.id),
 		bbox,
 		Some(acquired_at),
 		Some(acquired_at),
@@ -889,11 +965,7 @@ pub async fn fetch_or_get_gibs_tile(
 		)),
 	)
 	.await?;
-
-	Ok(GibsFetchOutcome {
-		tile,
-		cache_hit: false,
-	})
+	Ok(())
 }
 
 /// Inserts a new entry in `atlas_coverage`.

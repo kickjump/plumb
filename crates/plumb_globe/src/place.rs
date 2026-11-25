@@ -18,8 +18,10 @@ use crate::place_mesh::Terrain;
 
 pub(crate) const TERRAIN_ZOOM: u8 = 12;
 pub(crate) const HEIGHT_EDGE: usize = 256;
+pub(crate) const COMPARISON_RECTS: usize = 9 * crate::feature_wire::MAX_SURVEYS * 2;
 const FAR_ALTITUDE: f64 = 32_000.0;
 const NEAR_ALTITUDE: f64 = 5_000.0;
+const MERCATOR_LIMIT: f64 = 85.051_128_779_806_6;
 const FADE_SECONDS: f32 = 0.24;
 
 /// Appearance of the near-field place model.
@@ -52,6 +54,21 @@ impl PlaceTile {
 		}
 	}
 
+	/// Zoom level of the tile.
+	pub const fn zoom(self) -> u8 {
+		self.z
+	}
+
+	/// Column of the tile.
+	pub const fn x(self) -> u32 {
+		self.x
+	}
+
+	/// Row of the tile.
+	pub const fn y(self) -> u32 {
+		self.y
+	}
+
 	/// Whether the response is a Terrarium PNG instead of a feature payload.
 	pub const fn is_terrain(self) -> bool {
 		self.z == TERRAIN_ZOOM
@@ -75,9 +92,7 @@ impl PlaceTile {
 
 	pub(crate) fn world(point: Position, z: u8) -> DVec2 {
 		let side = f64::from(1_u32 << z);
-		let latitude = point
-			.latitude
-			.clamp(-85.051_128_779_806_6, 85.051_128_779_806_6);
+		let latitude = point.latitude.clamp(-MERCATOR_LIMIT, MERCATOR_LIMIT);
 		DVec2::new(
 			(point.longitude + 180.0).rem_euclid(360.0) / 360.0 * side,
 			(1.0 - latitude.to_radians().tan().asinh() / PI) * 0.5 * side,
@@ -124,7 +139,7 @@ pub enum PlaceTileData<'a> {
 /// Collection status at a surface position and the globe's selected time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FeatureCoverage {
-	/// The place layer is outside its altitude range or is not enabled.
+	/// The place layer is disabled or the point is outside the active requests.
 	#[default]
 	Inactive,
 	/// The query has not completed.
@@ -142,6 +157,10 @@ pub enum FeatureCoverage {
 pub struct PlaceCoverage {
 	/// Collection status at the selected time.
 	pub features: FeatureCoverage,
+	/// Collection status at the reference time, when a comparison is enabled.
+	pub comparison_features: Option<FeatureCoverage>,
+	/// A completed collection that covers the current date and position.
+	pub current_survey: Option<[i64; 2]>,
 	/// Extent of the available collections, as inclusive UTC Unix seconds.
 	/// Gaps can occur between the endpoints.
 	pub survey_extent: Option<[i64; 2]>,
@@ -225,17 +244,48 @@ impl Place {
 		self.fade < 1.0
 	}
 
-	pub(crate) fn times(&self) -> ([u32; 4], f32) {
-		let second = |s| u32::try_from(s).unwrap_or(0);
+	pub(crate) fn comparison_rects(&self, bounds: &mut [[f32; 4]; COMPARISON_RECTS]) -> [u32; 2] {
+		let Some(reference) = self.comparison else {
+			return [0, 0];
+		};
+		let mut end = 0;
+		[self.current, reference].map(|second| {
+			let start = end;
+			for survey in self.features().flat_map(|(_, tile)| &tile.surveys) {
+				if (survey.from..=survey.through).contains(&second) {
+					let rect = survey
+						.bounds
+						.map(|value| (f64::from(value) / COORD_SCALE).to_radians() as f32);
+					if !bounds[start..end].contains(&rect) {
+						bounds[end] = rect;
+						end += 1;
+					}
+				}
+			}
+			end as u32
+		})
+	}
+
+	pub(crate) fn times(&self) -> ([[u32; 2]; 4], f32) {
 		(
 			[
-				second(self.current),
-				second(self.previous),
-				self.comparison.map_or(0, second),
-				u32::from(self.comparison.is_some()),
+				time_words(self.current),
+				time_words(self.previous),
+				time_words(self.comparison.unwrap_or(0)),
+				[u32::from(self.comparison.is_some()), 0],
 			],
 			self.fade,
 		)
+	}
+
+	pub(crate) fn evict(&mut self) {
+		self.tiles.clear();
+		self.dirty = true;
+		self.estimated.set(None);
+	}
+
+	pub(crate) fn retry_failed(&mut self) {
+		self.tiles.retain(|(_, data)| !matches!(data, Data::Failed));
 	}
 
 	pub(crate) fn opacity(camera: &Camera) -> f32 {
@@ -251,13 +301,14 @@ impl Place {
 	}
 
 	pub(crate) fn requests(&mut self, camera: &Camera) -> Vec<PlaceTile> {
-		if Self::opacity(camera) <= 0.0 {
-			self.tiles
-				.retain(|(_, data)| !matches!(data, Data::Pending));
+		let Some(focus) = (Self::opacity(camera) > 0.0)
+			.then(|| Self::focus(camera))
+			.filter(|point| point.latitude.abs() < MERCATOR_LIMIT)
+		else {
+			self.evict();
 			return Vec::new();
-		}
+		};
 
-		let focus = Self::focus(camera);
 		let mut wanted = Vec::with_capacity(18);
 		for z in [TERRAIN_ZOOM, FEATURE_ZOOM] {
 			let center = PlaceTile::locate(PlaceTile::world(focus, z), z);
@@ -299,7 +350,11 @@ impl Place {
 	}
 
 	pub(crate) fn finish(&mut self, tile: PlaceTile, data: PlaceTileData<'_>) -> bool {
-		let Some((_, entry)) = self.tiles.iter_mut().find(|(key, _)| *key == tile) else {
+		let Some((_, entry)) = self
+			.tiles
+			.iter_mut()
+			.find(|(key, entry)| *key == tile && matches!(entry, Data::Pending))
+		else {
 			return false;
 		};
 		*entry = match data {
@@ -317,9 +372,10 @@ impl Place {
 		true
 	}
 
-	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	pub(crate) fn wants(&self, tile: PlaceTile) -> bool {
-		self.tiles.iter().any(|(key, _)| *key == tile)
+		self.tiles
+			.iter()
+			.any(|(key, entry)| *key == tile && matches!(entry, Data::Pending))
 	}
 
 	pub(crate) fn has_geometry(&self) -> bool {
@@ -352,7 +408,10 @@ impl Place {
 		// feather, and the slightly shifted footprint from below-datum relief.
 		let start = (min - 0.2).floor();
 		let end = (max + 0.2).floor();
-		if (end - start).max_element() > 2.0 {
+		if start.y < 0.0
+			|| end.y >= f64::from(1_u32 << TERRAIN_ZOOM)
+			|| (end - start).max_element() > 2.0
+		{
 			return false;
 		}
 		for y in start.y as i32..=end.y as i32 {
@@ -398,19 +457,21 @@ impl Place {
 			return PlaceCoverage::default();
 		}
 		let mut result = PlaceCoverage {
-			features: FeatureCoverage::Loading,
+			comparison_features: self.comparison.map(|_| FeatureCoverage::Inactive),
 			..PlaceCoverage::default()
 		};
 		let feature = PlaceTile::locate(PlaceTile::world(position, FEATURE_ZOOM), FEATURE_ZOOM);
 		let terrain = PlaceTile::locate(PlaceTile::world(position, TERRAIN_ZOOM), TERRAIN_ZOOM);
 
 		let point = [
-			(position.longitude * COORD_SCALE).round() as i32,
+			(wrapped_longitude(position.longitude) * COORD_SCALE).round() as i32,
 			(position.latitude * COORD_SCALE).round() as i32,
 		];
 		for (key, data) in &self.tiles {
 			if *key == terrain && matches!(data, Data::Terrain(_)) {
-				result.terrain_attribution = Some("Contains modified Copernicus DEM data");
+				result.terrain_attribution = Some(
+					"© DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.",
+				);
 			}
 			if *key != feature {
 				continue;
@@ -418,6 +479,7 @@ impl Place {
 			result.features = match data {
 				Data::Features(tile) => {
 					let mut status = FeatureCoverage::Unsurveyed;
+					let mut reference_surveyed = false;
 					for survey in &tile.surveys {
 						let [west, south, east, north] = survey.bounds;
 						if (west..=east).contains(&point[0]) && (south..=north).contains(&point[1])
@@ -429,12 +491,25 @@ impl Place {
 							extent[1] = extent[1].max(survey.through);
 							if (survey.from..=survey.through).contains(&self.current) {
 								status = FeatureCoverage::Surveyed;
+								result
+									.current_survey
+									.get_or_insert([survey.from, survey.through]);
 							}
+							reference_surveyed |= self.comparison.is_some_and(|second| {
+								(survey.from..=survey.through).contains(&second)
+							});
 						}
 					}
 					if status == FeatureCoverage::Surveyed {
 						result.feature_layer = Some(FEATURE_LAYER);
 						result.feature_attribution = Some("© OpenStreetMap contributors");
+					}
+					if self.comparison.is_some() {
+						result.comparison_features = Some(if reference_surveyed {
+							FeatureCoverage::Surveyed
+						} else {
+							FeatureCoverage::Unsurveyed
+						});
 					}
 					status
 				}
@@ -442,6 +517,9 @@ impl Place {
 				Data::Unavailable => FeatureCoverage::Unsurveyed,
 				_ => FeatureCoverage::Loading,
 			};
+			if self.comparison.is_some() && !matches!(data, Data::Features(_)) {
+				result.comparison_features = Some(result.features);
+			}
 		}
 
 		result.estimated_buildings = self.estimated.get().unwrap_or_else(|| {
@@ -463,7 +541,7 @@ impl Place {
 
 	pub(crate) fn height_at(&self, position: Position) -> Option<PlaceHeight> {
 		let point = [
-			position.longitude * COORD_SCALE,
+			wrapped_longitude(position.longitude) * COORD_SCALE,
 			position.latitude * COORD_SCALE,
 		];
 		self.features()
@@ -482,6 +560,15 @@ impl Place {
 				}
 			})
 	}
+}
+
+pub(crate) const fn time_words(second: i64) -> [u32; 2] {
+	// Bias the signed high word so unsigned lexicographic ordering is chronological.
+	[((second >> 32) as u32) ^ 0x8000_0000, second as u32]
+}
+
+fn wrapped_longitude(longitude: f64) -> f64 {
+	(longitude + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn inside([x, y]: [f64; 2], ring: &[[i32; 2]]) -> bool {

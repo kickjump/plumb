@@ -224,6 +224,11 @@ impl WebGlobe {
 		imagery
 	}
 
+	/// Retries failed terrain and feature tile downloads.
+	pub fn retry_failed_place_tiles(&self) {
+		self.update(Globe::retry_failed_place_tiles);
+	}
+
 	/// Sets the near-field surface and building materials.
 	pub fn set_place_style(&self, style: crate::PlaceStyle) {
 		self.update(|globe| globe.set_place_style(style));

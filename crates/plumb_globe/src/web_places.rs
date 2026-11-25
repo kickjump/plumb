@@ -8,12 +8,14 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::AbortController;
+use web_sys::ReadableStreamDefaultReader;
 use web_sys::RequestInit;
 use web_sys::Response;
 use web_sys::Window;
 
 use crate::PlaceTile;
 use crate::PlaceTileData;
+use crate::feature_wire::fits_tile_bytes;
 use crate::place::HEIGHT_EDGE;
 use crate::web::State;
 
@@ -118,6 +120,36 @@ async fn fetch(
 			.map(Some)
 			.ok_or_else(|| JsValue::from_str("invalid Terrarium image"));
 	}
-	let buffer = JsFuture::from(response.array_buffer()?).await?;
-	Ok(Some(js_sys::Uint8Array::new(&buffer).to_vec()))
+	let oversized = || JsValue::from_str("atlas feature tile exceeds the byte limit");
+	if response
+		.headers()
+		.get("content-length")?
+		.and_then(|value| value.parse::<usize>().ok())
+		.is_some_and(|len| !fits_tile_bytes(0, len))
+	{
+		controller.abort();
+		return Err(oversized());
+	}
+	let body = response
+		.body()
+		.ok_or_else(|| JsValue::from_str("atlas response has no body"))?;
+	let reader = ReadableStreamDefaultReader::new(&body)?;
+	let mut bytes = Vec::new();
+	loop {
+		let chunk = JsFuture::from(reader.read()).await?;
+		let done = js_sys::Reflect::get(&chunk, &JsValue::from_str("done"))?;
+		if done.as_bool() == Some(true) {
+			return Ok(Some(bytes));
+		}
+		let value: js_sys::Uint8Array =
+			js_sys::Reflect::get(&chunk, &JsValue::from_str("value"))?.dyn_into()?;
+		let len = value.length() as usize;
+		if !fits_tile_bytes(bytes.len(), len) {
+			controller.abort();
+			return Err(oversized());
+		}
+		let previous = bytes.len();
+		bytes.resize(previous + len, 0);
+		value.copy_to(&mut bytes[previous..]);
+	}
 }

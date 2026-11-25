@@ -1,7 +1,11 @@
 //! Materializes drawing tiles from completed OpenStreetMap history collections.
 
+use geo::CoordsIter;
 use geo::TriangulateEarcut;
+use leptoskit_db::Connection;
 use leptoskit_db::Db;
+use leptoskit_db::Max;
+use leptoskit_db::Sum;
 use leptoskit_db::geo::Geometry;
 use leptoskit_db::geo::LineString;
 use leptoskit_db::geo::Polygon;
@@ -16,6 +20,11 @@ use crate::feature_wire::FEATURE_ZOOM;
 use crate::feature_wire::FeatureTile;
 use crate::feature_wire::Kind;
 use crate::feature_wire::MAGIC;
+use crate::feature_wire::MAX_HEIGHT_CM;
+use crate::feature_wire::MAX_POINTS;
+use crate::feature_wire::MAX_SHAPES;
+use crate::feature_wire::MAX_SURVEYS;
+use crate::feature_wire::MAX_TILE_BYTES;
 use crate::feature_wire::Shape;
 use crate::feature_wire::Survey;
 use crate::ingest::LAYER_OSM_HISTORY;
@@ -26,19 +35,43 @@ use crate::schema::AtlasCoverage;
 use crate::schema::AtlasFeature;
 use crate::schema::AtlasTile;
 
-/// Resolves the current drawing tile at an XYZ address, building it on cache miss.
+const FEATURE_STORE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+const FEATURE_STORE_TILES: u64 = 131_072;
+
+pub(crate) const OVERSIZED: &str = "feature tile exceeds its budget";
+
+/// Metadata needed to locate a materialized feature tile.
+#[derive(Debug)]
+pub struct FeatureTileRevision {
+	/// Revision digest followed by the content digest.
+	pub time_key: String,
+	/// Stored tile payload size.
+	pub byte_len: i64,
+}
+
+/// Resolves a drawing tile, materializing its current survey revision on a miss.
 /// Returns `None` when the tile intersects no completed collection.
 ///
 /// # Errors
-///
 /// Returns database errors, invalid addresses, or oversized drawing tiles.
-pub async fn feature_tile(db: &Db, address: XyzTile) -> Result<Option<AtlasTile>, String> {
+pub async fn feature_tile(
+	db: &Db,
+	address: XyzTile,
+) -> Result<Option<FeatureTileRevision>, String> {
 	if address.z != FEATURE_ZOOM || address.x >= 1 << address.z || address.y >= 1 << address.z {
 		return Err("invalid feature tile address".to_owned());
 	}
+	let tx = db.begin().await.map_err(|err| err.to_string())?;
+	let result = resolve(&tx, address).await?;
+	tx.commit().await.map_err(|err| err.to_string())?;
+	result
+}
 
-	let bounds = xyz_tile_bounds(address);
-	let area = bounds.to_geography_polygon();
+async fn resolve(
+	db: &impl Connection,
+	address: XyzTile,
+) -> Result<Result<Option<FeatureTileRevision>, String>, String> {
+	let area = xyz_tile_bounds(address).to_geography_polygon();
 	let coverage = AtlasCoverage::query()
 		.filter(|row| {
 			row.source_slug.eq(SOURCE_OSM_OVERPASS.to_owned())
@@ -48,56 +81,66 @@ pub async fn feature_tile(db: &Db, address: XyzTile) -> Result<Option<AtlasTile>
 		})
 		.order_by(|row| row.collected_at.desc())
 		.order_by(|row| row.id.asc())
+		.limit(MAX_SURVEYS as u64 + 1)
 		.all(db)
 		.await
 		.map_err(|err| err.to_string())?;
 	let (surveyed, revision) = survey_metadata(&coverage);
 	let Some(latest) = coverage.first().filter(|_| !surveyed.is_empty()) else {
-		return Ok(None);
+		return Ok(Ok(None));
 	};
 	let (z, x, y) = (i32::from(address.z), address.x as i32, address.y as i32);
-	if let Some(cached) = AtlasTile::query()
-		.filter(|row| {
-			row.layer.eq(FEATURE_LAYER.to_owned())
-				& row.z.eq(z)
-				& row.x.eq(x)
-				& row.y.eq(y)
-				& row.time_key.ilike(&format!("{revision}%"))
+	let stored = || {
+		AtlasTile::query().filter(|row| {
+			row.layer.eq(FEATURE_LAYER.to_owned()) & row.z.eq(z) & row.x.eq(x) & row.y.eq(y)
 		})
-		.first(db)
+	};
+	let rejected_key = format!("{revision}z");
+	if let Some(time_key) = stored()
+		.filter(|row| row.time_key.gte(revision.clone()) & row.time_key.lt(format!("{revision}~")))
+		.aggregate(|row| Max(row.time_key), db)
 		.await
 		.map_err(|err| err.to_string())?
 	{
-		return Ok(Some(cached));
+		if time_key == rejected_key {
+			return Ok(Err(OVERSIZED.to_owned()));
+		}
+		let byte_len = stored()
+			.filter(|row| row.time_key.eq(time_key.clone()))
+			.aggregate(|row| Max(row.byte_len), db)
+			.await
+			.map_err(|err| err.to_string())?
+			.ok_or_else(|| "feature tile metadata disappeared".to_owned())?;
+		return Ok(Ok(Some(FeatureTileRevision { time_key, byte_len })));
 	}
 
-	let rows = AtlasFeature::query()
-		.filter(|row| {
-			row.source_slug.eq(SOURCE_OSM_OVERPASS.to_owned())
-				& row
-					.kind
-					.in_list(["building", "road", "railway", "barrier"].map(str::to_owned))
-				& row.geometry.intersects(&area)
-		})
-		.order_by(|row| row.version_key.asc())
-		.all(db)
+	let features = || AtlasTile::query().filter(|row| row.layer.eq(FEATURE_LAYER.to_owned()));
+	let stored_bytes = features()
+		.aggregate(|row| Sum(row.byte_len), db)
 		.await
-		.map_err(|err| err.to_string())?;
-	let shapes = rows
-		.into_iter()
-		.flat_map(shapes)
-		.flat_map(|shape| surveyed_shapes(shape, &surveyed))
-		.collect();
-	let tile = FeatureTile {
-		surveys: surveyed,
-		shapes,
-	};
-	let data = encode(&tile);
-	if data.len() > 8 * 1024 * 1024 {
-		return Err("feature tile exceeds eight MiB".to_owned());
+		.map_err(|err| err.to_string())?
+		.unwrap_or_default();
+	if stored_bytes > FEATURE_STORE_BYTES - MAX_TILE_BYTES as i64
+		|| features().count(db).await.map_err(|err| err.to_string())? >= FEATURE_STORE_TILES
+	{
+		return Ok(Err("feature tile store is full".to_owned()));
 	}
-	let time_key = format!("{revision}{}", hex::encode(&Sha256::digest(&data)[..16]));
-	store_tile(
+	let data = if surveyed.len() <= MAX_SURVEYS {
+		build(db, address, &surveyed).await?
+	} else {
+		None
+	};
+	let (time_key, format, data) = data.map_or_else(
+		|| (rejected_key, "limit", Vec::new()),
+		|bytes| {
+			(
+				format!("{revision}{}", hex::encode(&Sha256::digest(&bytes)[..16])),
+				"plf",
+				bytes,
+			)
+		},
+	);
+	let tile = store_tile(
 		db,
 		latest.source_id,
 		SOURCE_OSM_OVERPASS,
@@ -107,7 +150,7 @@ pub async fn feature_tile(db: &Db, address: XyzTile) -> Result<Option<AtlasTile>
 			z,
 			x,
 			y,
-			format: "plf".to_owned(),
+			format: format.to_owned(),
 			content_type: "application/octet-stream".to_owned(),
 			acquired_at: latest.collected_at,
 			actual_layer: None,
@@ -115,12 +158,79 @@ pub async fn feature_tile(db: &Db, address: XyzTile) -> Result<Option<AtlasTile>
 			data,
 		},
 	)
-	.await
-	.map(Some)
+	.await?;
+	Ok(if format == "plf" {
+		Ok(Some(FeatureTileRevision {
+			time_key: tile.time_key,
+			byte_len: tile.byte_len,
+		}))
+	} else {
+		Err(OVERSIZED.to_owned())
+	})
+}
+
+async fn build(
+	db: &impl Connection,
+	address: XyzTile,
+	surveyed: &[Survey],
+) -> Result<Option<Vec<u8>>, String> {
+	const BATCH: u64 = 1024;
+	let area = xyz_tile_bounds(address).to_geography_polygon();
+	let mut count = 0;
+	let mut body = Vec::new();
+	let mut scratch = Vec::new();
+	for offset in (0..=MAX_SHAPES as u64).step_by(BATCH as usize) {
+		let rows = AtlasFeature::query()
+			.filter(|row| {
+				row.source_slug.eq(SOURCE_OSM_OVERPASS.to_owned())
+					& row
+						.kind
+						.in_list(["building", "road", "railway", "barrier"].map(str::to_owned))
+					& row.geometry.intersects(&area)
+			})
+			.order_by(|row| row.version_key.asc())
+			.limit(BATCH)
+			.offset(offset)
+			.all(db)
+			.await
+			.map_err(|err| err.to_string())?;
+		let end = rows.len() < BATCH as usize;
+		if offset + rows.len() as u64 > MAX_SHAPES as u64 {
+			return Ok(None);
+		}
+		for row in rows {
+			if row.geometry.0.coords_count() > MAX_POINTS {
+				return Ok(None);
+			}
+			for mut shape in shapes(row) {
+				for [from, until] in surveyed_intervals(&shape, surveyed) {
+					shape.from = from;
+					shape.until = until;
+					scratch.clear();
+					encode_shape(&mut scratch, &shape);
+					count += 1;
+					if count > MAX_SHAPES || scratch.len() > MAX_TILE_BYTES - body.len() {
+						return Ok(None);
+					}
+					body.extend_from_slice(&scratch);
+				}
+			}
+		}
+		if end {
+			break;
+		}
+	}
+	let mut bytes = encode_header(surveyed, count);
+	if body.len() > MAX_TILE_BYTES - bytes.len() {
+		return Ok(None);
+	}
+	bytes.extend(body);
+	Ok(FeatureTile::decode(&bytes).map(|_| bytes))
 }
 
 fn survey_metadata(coverage: &[AtlasCoverage]) -> (Vec<Survey>, String) {
 	let mut revision = Sha256::new();
+	revision.update(b"PLF v1 bounded build");
 	let surveyed = coverage
 		.iter()
 		.filter_map(|row| {
@@ -142,7 +252,7 @@ fn survey_metadata(coverage: &[AtlasCoverage]) -> (Vec<Survey>, String) {
 	(surveyed, hex::encode(&revision.finalize()[..16]))
 }
 
-fn surveyed_shapes(shape: Shape, surveys: &[Survey]) -> Vec<Shape> {
+fn surveyed_intervals(shape: &Shape, surveys: &[Survey]) -> Vec<[i64; 2]> {
 	let mut minimum = [i32::MAX; 2];
 	let mut maximum = [i32::MIN; 2];
 	for &[x, y] in shape.paths.iter().flatten() {
@@ -174,25 +284,7 @@ fn surveyed_shapes(shape: Shape, surveys: &[Survey]) -> Vec<Shape> {
 			merged.push([from, until]);
 		}
 	}
-	let Some([from, until]) = merged.pop() else {
-		return Vec::new();
-	};
-	let mut pieces = merged
-		.into_iter()
-		.map(|[from, until]| {
-			Shape {
-				from,
-				until,
-				..shape.clone()
-			}
-		})
-		.collect::<Vec<_>>();
-	pieces.push(Shape {
-		from,
-		until,
-		..shape
-	});
-	pieces
+	merged
 }
 
 fn quantize(degrees: f64) -> i32 {
@@ -208,8 +300,8 @@ fn coordinates(line: &LineString<f64>, closed: bool) -> Vec<[i32; 2]> {
 }
 
 fn height(height: Option<f64>, levels: Option<f64>, subtype: &str) -> (Kind, u32) {
-	let positive = |m: &f64| m.is_finite() && *m > 0.0;
-	let (kind, metres) = if let Some(height) = height.filter(positive) {
+	let plausible = |m: &f64| (0.0..=f64::from(MAX_HEIGHT_CM) / 100.0).contains(m) && *m > 0.0;
+	let (kind, metres) = if let Some(height) = height.filter(plausible) {
 		(Kind::Building, height)
 	} else {
 		let (storey, fallback) = match subtype {
@@ -221,7 +313,10 @@ fn height(height: Option<f64>, levels: Option<f64>, subtype: &str) -> (Kind, u32
 		};
 		(
 			Kind::Estimated,
-			levels.filter(positive).map_or(fallback, |n| n * storey),
+			levels
+				.map(|n| n * storey)
+				.filter(plausible)
+				.unwrap_or(fallback),
 		)
 	};
 	(kind, (metres * 100.0).round().max(1.0) as u32)
@@ -337,10 +432,10 @@ fn var(out: &mut Vec<u8>, mut value: u32) {
 	out.push(value as u8);
 }
 
-fn encode(tile: &FeatureTile) -> Vec<u8> {
+fn encode_header(surveys: &[Survey], count: usize) -> Vec<u8> {
 	let mut data = MAGIC.to_vec();
-	var(&mut data, tile.surveys.len() as u32);
-	for survey in &tile.surveys {
+	var(&mut data, surveys.len() as u32);
+	for survey in surveys {
 		for coordinate in survey.bounds {
 			data.extend(coordinate.to_le_bytes());
 		}
@@ -348,35 +443,45 @@ fn encode(tile: &FeatureTile) -> Vec<u8> {
 		data.extend(survey.through.to_le_bytes());
 	}
 
-	var(&mut data, tile.shapes.len() as u32);
+	var(&mut data, count as u32);
+	data
+}
+
+fn encode_shape(data: &mut Vec<u8>, shape: &Shape) {
+	data.extend(shape.id.to_le_bytes());
+	data.push(shape.kind as u8);
+	data.extend(shape.from.to_le_bytes());
+	data.extend(shape.until.to_le_bytes());
+	let small = u16::try_from(shape.height_cm).unwrap_or(u16::MAX);
+	data.extend(small.to_le_bytes());
+	if small == u16::MAX {
+		var(data, shape.height_cm);
+	}
+	var(data, shape.paths.len() as u32);
+	for path in &shape.paths {
+		var(data, path.len() as u32);
+		let mut last = [0_i32; 2];
+		for point in path {
+			for axis in 0..2 {
+				let delta = point[axis].wrapping_sub(last[axis]);
+				var(data, ((delta << 1) ^ (delta >> 31)) as u32);
+			}
+			last = *point;
+		}
+	}
+	if shape.kind.building() {
+		var(data, shape.roof.len() as u32);
+		for index in &shape.roof {
+			var(data, u32::from(*index));
+		}
+	}
+}
+
+#[cfg(test)]
+fn encode(tile: &FeatureTile) -> Vec<u8> {
+	let mut data = encode_header(&tile.surveys, tile.shapes.len());
 	for shape in &tile.shapes {
-		data.extend(shape.id.to_le_bytes());
-		data.push(shape.kind as u8);
-		data.extend(shape.from.to_le_bytes());
-		data.extend(shape.until.to_le_bytes());
-		let small = u16::try_from(shape.height_cm).unwrap_or(u16::MAX);
-		data.extend(small.to_le_bytes());
-		if small == u16::MAX {
-			var(&mut data, shape.height_cm);
-		}
-		var(&mut data, shape.paths.len() as u32);
-		for path in &shape.paths {
-			var(&mut data, path.len() as u32);
-			let mut last = [0_i32; 2];
-			for point in path {
-				for axis in 0..2 {
-					let delta = point[axis].wrapping_sub(last[axis]);
-					var(&mut data, ((delta << 1) ^ (delta >> 31)) as u32);
-				}
-				last = *point;
-			}
-		}
-		if shape.kind.building() {
-			var(&mut data, shape.roof.len() as u32);
-			for index in &shape.roof {
-				var(&mut data, u32::from(*index));
-			}
-		}
+		encode_shape(&mut data, shape);
 	}
 	data
 }

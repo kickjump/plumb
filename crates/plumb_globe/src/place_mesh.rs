@@ -12,14 +12,17 @@ use crate::Position;
 use crate::earth::direction;
 use crate::feature_wire::COORD_SCALE;
 use crate::feature_wire::FeatureTile;
+use crate::feature_wire::GEOMETRY_BUDGET;
 use crate::feature_wire::Kind;
+use crate::feature_wire::MAX_PIECES;
 use crate::feature_wire::Shape;
+use crate::feature_wire::VERTEX_BYTES;
 use crate::place::HEIGHT_EDGE;
 use crate::place::PlaceTile;
 use crate::place::TERRAIN_ZOOM;
+use crate::place::time_words;
 
 pub(crate) const GRID: usize = 128;
-pub(crate) const GEOMETRY_BUDGET: usize = 24 * 1024 * 1024;
 const EDGE_FEATHER: f64 = 0.13;
 
 #[repr(C)]
@@ -27,11 +30,13 @@ const EDGE_FEATHER: f64 = 0.13;
 pub(crate) struct Vertex {
 	local: [f32; 3],
 	meters_up: f32,
-	interval: [u32; 2],
+	interval: [u32; 4],
 	material: u32,
 	opacity: f32,
 	normal: [i8; 4],
 }
+
+const _: () = assert!(size_of::<Vertex>() == VERTEX_BYTES);
 
 #[derive(Default)]
 pub(crate) struct Mesh {
@@ -184,15 +189,11 @@ impl Mesh {
 					}
 					let vertices = mesh.vertices.len();
 					let indices = mesh.indices.len();
-					mesh.feature(shape, terrain, origin);
-					let bytes = mesh.vertices.len() * size_of::<Vertex>()
-						+ mesh.indices.len() * size_of::<u32>();
-					if bytes > GEOMETRY_BUDGET {
+					if !mesh.feature(shape, terrain, origin) {
 						mesh.vertices.truncate(vertices);
 						mesh.indices.truncate(indices);
 						return mesh;
 					}
-					if buildings {}
 				}
 			}
 		}
@@ -243,7 +244,7 @@ impl Mesh {
 				self.vertices.push(Vertex {
 					local: (point.to_ecef() - origin).as_vec3().to_array(),
 					meters_up: 0.0,
-					interval: [0, u32::MAX],
+					interval: [0; 4],
 					material: 0,
 					opacity: fade as f32,
 					normal: normal
@@ -263,11 +264,10 @@ impl Mesh {
 		}
 	}
 
-	fn feature(&mut self, shape: &Shape, terrain: &Terrain<'_>, origin: DVec3) {
-		let interval = [
-			u32::try_from(shape.from).unwrap_or(0),
-			u32::try_from(shape.until).unwrap_or(u32::MAX),
-		];
+	fn feature(&mut self, shape: &Shape, terrain: &Terrain<'_>, origin: DVec3) -> bool {
+		let [start_hi, start_lo] = time_words(shape.from);
+		let [end_hi, end_lo] = time_words(shape.until);
+		let interval = [start_hi, start_lo, end_hi, end_lo];
 		let material = u32::from(shape.kind as u8) + 1;
 		let vertex = |ecef: DVec3, elevation: f32| {
 			Vertex {
@@ -287,6 +287,10 @@ impl Mesh {
 			)
 		};
 		if shape.kind.building() {
+			let points = shape.paths.iter().map(Vec::len).sum::<usize>();
+			if !self.fits(points * 5, points * 6 + shape.roof.len()) {
+				return false;
+			}
 			let base = self.vertices.len() as u32;
 			let mut roof: f64 = f64::NEG_INFINITY;
 			let positions = shape
@@ -339,6 +343,9 @@ impl Mesh {
 				if shape.kind == Kind::Gate
 					&& let [at] = path.as_slice()
 				{
+					if !self.fits(8, 12) {
+						return false;
+					}
 					let mut p = position(at);
 					p.altitude = terrain.ground(p);
 					let center = p.to_ecef();
@@ -360,10 +367,13 @@ impl Mesh {
 				for pair in path.windows(2) {
 					let a = position(&pair[0]);
 					let b = position(&pair[1]);
-					self.segment(a, b, terrain, shape.kind, vertex);
+					if !self.segment(a, b, terrain, shape.kind, vertex) {
+						return false;
+					}
 				}
 			}
 		}
+		true
 	}
 
 	fn segment(
@@ -373,15 +383,18 @@ impl Mesh {
 		terrain: &Terrain<'_>,
 		kind: Kind,
 		vertex: impl Fn(DVec3, f32) -> Vertex,
-	) {
+	) -> bool {
 		let from = a.to_ecef();
 		let to = b.to_ecef();
 		let length = from.distance(to);
 		if length < 0.02 {
-			return;
+			return true;
 		}
 		let pieces = (length / 22.0).ceil() as u32;
-		let pieces = pieces.clamp(1, 2048);
+		let pieces = pieces.clamp(1, MAX_PIECES as u32);
+		if !self.fits(pieces as usize * 4, pieces as usize * 6) {
+			return false;
+		}
 		let point = |i: u32| {
 			let from_to = from.lerp(to, f64::from(i) / f64::from(pieces));
 			let mut p = Position::from_ecef(from_to).unwrap_or(a);
@@ -429,6 +442,13 @@ impl Mesh {
 			self.quad(corners);
 			last = next;
 		}
+		true
+	}
+
+	fn fits(&self, vertices: usize, indices: usize) -> bool {
+		(self.vertices.len() + vertices) * VERTEX_BYTES
+			+ (self.indices.len() + indices) * size_of::<u32>()
+			<= GEOMETRY_BUDGET
 	}
 
 	fn quad(&mut self, corners: [Vertex; 4]) {
