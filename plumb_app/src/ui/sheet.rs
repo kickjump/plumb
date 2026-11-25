@@ -5,13 +5,11 @@
 //! of a wide screen, from 760 px up. [`floating`] renders both and lets the width pick, so a
 //! screen never asks which one it is in.
 //!
-//! Both are `surface` boxes with a full 1 px `rim` border, never `line`, which vanishes on
-//! imagery, and with all four corners rounded to 24, because native has no per-corner radius.
-//! Elevation is the border: no shadows.
+//! Both use a paper surface and a seeded Skribble outline with a lifted corner.
 //!
 //! # Detents
 //!
-//! A sheet sits at one of four heights: `peek` (196 px), `half` (54%), `tall` (64%, for claims)
+//! A sheet sits at one of four heights: `peek` (196 px), `half` (54%), `tall` (82%, for claims)
 //! and `full`. Tapping the handle moves to the next one. Dragging is a web enhancement the kit
 //! does not need, because drag does not fire outside scroll views on every platform.
 //!
@@ -22,7 +20,7 @@
 use leptoskit::prelude::*;
 
 use super::controls::Divider;
-use super::theme::Radius;
+use super::ink;
 use super::theme::Timing;
 use super::theme::classes;
 use super::theme::color;
@@ -38,7 +36,7 @@ pub enum Detent {
 	/// 54% of the screen.
 	#[default]
 	Half,
-	/// 64% of the screen. Claims open here.
+	/// 82% of the screen. Claims open here.
 	Tall,
 	/// Everything below the omnibox.
 	Full,
@@ -74,7 +72,7 @@ impl Detent {
 		match self {
 			Self::Peek => "bottom-0 h-[204px]",
 			Self::Half => "bottom-0 h-[54%]",
-			Self::Tall => "bottom-0 h-[64%]",
+			Self::Tall => "bottom-0 h-[82%]",
 			Self::Full => "top-0 bottom-0 pt-safe-offset-19",
 		}
 	}
@@ -89,6 +87,10 @@ pub struct SurfaceContent {
 	pub head: Option<Element>,
 	/// The body, in a scroll view.
 	pub body: Element,
+	/// Separate slips on the desktop home screen.
+	pub loose: bool,
+	/// Names the content below the phone fold.
+	pub more: Option<&'static str>,
 }
 
 impl SurfaceContent {
@@ -99,7 +101,15 @@ impl SurfaceContent {
 			omnibox: None,
 			head: None,
 			body,
+			loose: false,
+			more: None,
 		}
+	}
+
+	/// Shows the desktop home catalogue as separate slips.
+	pub fn loose(mut self) -> Self {
+		self.loose = true;
+		self
 	}
 
 	/// With an omnibox.
@@ -113,6 +123,13 @@ impl SurfaceContent {
 	#[must_use]
 	pub fn head(mut self, head: Element) -> Self {
 		self.head = Some(head);
+		self
+	}
+
+	/// Keeps a cue visible while the rest of a claim can scroll.
+	#[must_use]
+	pub fn more(mut self, label: &'static str) -> Self {
+		self.more = Some(label);
 		self
 	}
 }
@@ -138,15 +155,21 @@ fn inner(head: Option<Element>, body: Element, head_top: &str) -> Vec<Element> {
 	parts
 }
 
-/// The box: `surface`, a 1 px `rim` border, radius 24.
+/// The paper box and its drawn outline.
 fn card(extra: &str) -> Element {
-	View().class(classes(&[
-		"flex-col overflow-hidden border",
-		Radius::X3l.class(),
-		color::SURFACE.bg,
-		color::RIM.border,
-		extra,
-	]))
+	View()
+		.class(classes(&[
+			"flex-col overflow-hidden",
+			color::SURFACE.bg,
+			extra,
+		]))
+		.child(ink::frame(
+			450.0,
+			720.0,
+			ink::SHEET,
+			ink::seed("investigation slip"),
+			None,
+		))
 }
 
 /// The omnibox over a phone's sheet: 12 px from each side, below the top inset.
@@ -174,12 +197,19 @@ fn handle(detent: RwSignal<Detent>) -> Element {
 
 /// The sheet's own box, without the omnibox: handle, head, divider and body.
 fn sheet_box(detent: RwSignal<Detent>, content: SurfaceContent) -> Element {
+	let cue = content.more.map(|label| {
+		View()
+			.class(classes(&["px-4 py-2 justify-center", color::SURFACE.bg]))
+			.test_id("sheet-more")
+			.child(Text(label).class(classes(&["text-xs", color::INK_2.text])))
+	});
 	card("flex-1")
 		.test_id("sheet")
 		.class(Timing::Sheet.class())
 		.layout_transition(Timing::Sheet.curve())
 		.child(handle(detent))
 		.children(inner(content.head, content.body, "pt-0"))
+		.children(cue)
 }
 
 /// The omnibox and the layer a sheet sits in. `extra` is added to both, to hide them on wide
@@ -189,6 +219,8 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 		omnibox,
 		head,
 		body,
+		more,
+		..
 	} = content;
 	let layer = View()
 		.class(classes(&[
@@ -203,6 +235,8 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 				omnibox: None,
 				head,
 				body,
+				loose: false,
+				more,
 			},
 		));
 	omnibox
@@ -224,10 +258,48 @@ pub fn sheet(detent: RwSignal<Detent>, content: SurfaceContent) -> Fragment {
 }
 
 /// The panel, with `extra` classes on its root.
+fn home_panel(content: SurfaceContent, extra: &str) -> Element {
+	use plumb_engine::Verdict;
+
+	use super::bob::PlumbBob;
+	use super::lettering;
+
+	View()
+		.class(format!("absolute left-6 top-6 bottom-6 w-[450px] {extra}"))
+		.test_id("panel")
+		.child(
+			View()
+				.class("flex-row items-center gap-3 pb-4")
+				.child(
+					View()
+						.class("relative h-11 w-11 justify-center items-center")
+						.child(ink::ellipse(
+							44.0,
+							44.0,
+							ink::tone(color::ON_GLOBE),
+							Some(ink::THEME.paper()),
+							11,
+						))
+						.child(PlumbBob(Verdict::CantTell, 27, None)),
+				)
+				.child(lettering::lettering("Plumb".into(), 38, color::ON_GLOBE)),
+		)
+		.children(content.omnibox)
+		.child(
+			ScrollView()
+				.class("flex-1")
+				.test_id("surface-body")
+				.child(content.body),
+		)
+}
+
 fn panel(content: SurfaceContent, wide: bool, extra: &str) -> Element {
-	let width = if wide { "w-[620px]" } else { "w-[440px]" };
+	if content.loose {
+		return home_panel(content, extra);
+	}
+	let width = if wide { "w-[620px]" } else { "w-[450px]" };
 	let mut panel =
-		card(&format!("absolute left-4 top-4 bottom-4 {width} {extra}")).test_id("panel");
+		card(&format!("absolute left-6 top-6 bottom-6 {width} {extra}")).test_id("panel");
 	if let Some(omnibox) = content.omnibox {
 		panel = panel.child(View().class("m-3").child(omnibox));
 	}
@@ -346,7 +418,7 @@ mod tests {
 			.expect("sheet")
 			.frame
 			.height;
-		assert!((tall - (0.64 * 844.0 - 8.0)).abs() < 1.5, "{tall}");
+		assert!((tall - (0.82 * 844.0 - 8.0)).abs() < 1.5, "{tall}");
 	}
 
 	#[test]
@@ -391,16 +463,16 @@ mod tests {
 	}
 
 	#[test]
-	fn the_panel_docks_left_at_440_and_holds_the_omnibox_inside() {
+	fn the_panel_docks_left_at_450_and_holds_the_omnibox_inside() {
 		let _owner = crate::ui::testing::owner();
 		let tester = WidgetTester::new(screen(|| one(Panel(content(), false))), 1440.0, 900.0)
 			.expect("the panel lays out");
 		let panel = tester.find(&Finder::test_id("panel")).expect("panel");
-		assert!((panel.frame.x - 16.0).abs() < 0.5 && (panel.frame.y - 16.0).abs() < 0.5);
-		assert!((panel.frame.width - 440.0).abs() < 0.5, "{:?}", panel.frame);
+		assert!((panel.frame.x - 24.0).abs() < 0.5 && (panel.frame.y - 24.0).abs() < 0.5);
+		assert!((panel.frame.width - 450.0).abs() < 0.5, "{:?}", panel.frame);
 		assert!(
-			(panel.frame.height - 868.0).abs() < 0.5,
-			"16 px from top and bottom"
+			(panel.frame.height - 852.0).abs() < 0.5,
+			"24 px from top and bottom"
 		);
 		let omnibox = tester
 			.find(&Finder::test_id("omnibox-stand-in"))
@@ -463,16 +535,17 @@ mod tests {
 	}
 
 	#[test]
-	fn the_border_is_rim_not_line() {
+	fn the_sheet_outline_covers_the_paper() {
 		let _owner = crate::ui::testing::owner();
 		let detent = RwSignal::new(Detent::Half);
 		let tester = WidgetTester::new(screen(move || sheet(detent, content())), 390.0, 844.0)
 			.expect("the sheet lays out");
 		let sheet = tester.find(&Finder::test_id("sheet")).expect("sheet");
-		assert_eq!(sheet.props.border_color, Color::hex(color::RIM.paper));
-		assert_eq!(sheet.props.border_width, Some(1.0));
+		let outline = tester
+			.find(&Finder::test_id("plumb-ink-layer"))
+			.expect("the sheet has a Skribble outline");
+		assert_eq!(outline.frame, sheet.frame);
 		assert_eq!(sheet.props.background, Color::hex(color::SURFACE.paper));
-		assert_eq!(sheet.props.corner_radius, Some(24.0));
 	}
 
 	#[test]
@@ -499,18 +572,19 @@ pub(crate) fn globe_insets(
 
 	if width >= f64::from(PANEL_FROM) {
 		return Insets {
-			left: if wide_panel { 652.0 } else { 472.0 },
+			left: if wide_panel { 662.0 } else { 492.0 },
 			top: 64.0,
 			right: 28.0,
 			bottom: 24.0,
 		};
 	}
 	Insets {
-		top: 172.0,
+		top: if detent == Detent::Tall { 76.0 } else { 172.0 },
 		bottom: match detent {
 			Detent::Peek => 210.0,
 			Detent::Half => height * 0.54 + 8.0,
-			Detent::Tall | Detent::Full => height * 0.64 + 8.0,
+			Detent::Tall => height * 0.82 + 8.0,
+			Detent::Full => height - 68.0,
 		},
 		left: 24.0,
 		right: 24.0,

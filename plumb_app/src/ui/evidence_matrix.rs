@@ -47,8 +47,8 @@ fn separates(marks: &[Fit]) -> bool {
 #[component]
 fn Mark(fit: Fit, active: bool, faded: bool) -> Element {
 	let (glyph, words, token) = match fit {
-		Fit::Fits => ("●", "Fits", color::HOLDS),
-		Fit::DoesNotFit => ("×", "Doesn't fit", color::BREAKS),
+		Fit::Fits => ("✓", "Fits", color::INK),
+		Fit::DoesNotFit => ("×", "Doesn't fit", color::INK),
 		Fit::SaysNothing => ("−", "Says nothing", color::INK_3),
 	};
 	View()
@@ -219,8 +219,8 @@ pub fn EvidenceMatrix(
 		)),
 		View().class("flex-row flex-wrap gap-2").children(
 			[
-				("●", "fits", color::HOLDS),
-				("×", "doesn't fit", color::BREAKS),
+				("✓", "fits", color::INK),
+				("×", "doesn't fit", color::INK),
 				("−", "says nothing", color::INK_3),
 			]
 			.into_iter()
@@ -273,7 +273,7 @@ mod tests {
 		)
 		.unwrap();
 		assert!(tester.semantics().contains("doesn't tell them apart"));
-		assert!(tester.get_by_text("●").is_ok() || tester.semantics().contains("Fits"));
+		assert!(tester.get_by_text("✓").is_ok() || tester.semantics().contains("Fits"));
 		assert!(tester.semantics().contains("Doesn't fit"));
 		tester.tap(&Finder::label("A, Ferry signal")).unwrap();
 		assert!(tester.get_by_text("The sound came from the ferry.").is_ok());

@@ -16,10 +16,11 @@ use crate::ui::controls::ActionButton;
 use crate::ui::controls::ButtonKind;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::CaseCard;
-use crate::ui::investigation::CopyText;
+use crate::ui::investigation::CatalogueNote;
 use crate::ui::investigation::InvestigationFrame;
 use crate::ui::investigation::Loading;
 use crate::ui::investigation::MapPin;
+use crate::ui::investigation::PaperSwitch;
 use crate::ui::investigation::Problem;
 use crate::ui::investigation::Title;
 use crate::ui::omnibox::Omnibox;
@@ -109,10 +110,12 @@ fn HomeScreen(
 		Load::Ready(page) | Load::Offline(page) => {
 			let mut rows = Vec::new();
 			if offline {
-				rows.push(CopyText("Offline. You can browse bundled cases.".into()));
+				rows.push(CatalogueNote(
+					"Offline. You can browse bundled cases.".into(),
+				));
 			}
 			if asked.get() {
-				rows.push(CopyText("Plumb can find existing cases. Answering new questions needs an analyst that isn't available yet.".into()));
+				rows.push(CatalogueNote("Plumb can find existing cases. Answering new questions needs an analyst that isn't available yet.".into()));
 			}
 			let cases: Vec<_> = page
 				.items
@@ -124,7 +127,7 @@ fn HomeScreen(
 				})
 				.collect();
 			if cases.is_empty() {
-				rows.push(CopyText(if needle.is_empty() {
+				rows.push(CatalogueNote(if needle.is_empty() {
 					"No cases are available yet.".into()
 				} else {
 					"No cases match that search.".into()
@@ -162,10 +165,11 @@ fn HomeScreen(
 				));
 			}
 			if !offline {
-				rows.push(CopyText(
+				rows.push(CatalogueNote(
 					"Search existing cases. Asking a new question needs an analyst.".into(),
 				));
 			}
+			rows.push(PaperSwitch());
 			Body(rows)
 		}
 	};
@@ -176,6 +180,7 @@ fn HomeScreen(
 	InvestigationFrame(
 		detent,
 		SurfaceContent::new(body)
+			.loose()
 			.head(Title("Cases".into()))
 			.omnibox(omnibox),
 		false,
@@ -231,7 +236,10 @@ mod tests {
 		)
 		.unwrap();
 		tester
-			.tap(&Finder::label("A sound at the harbour"))
+			.tap(&Finder::aria_role(
+				leptoskit::native::Role::Button,
+				"A sound at the harbour",
+			))
 			.unwrap();
 		assert_eq!(
 			navigation.current(),
