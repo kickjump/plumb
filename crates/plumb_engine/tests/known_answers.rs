@@ -164,17 +164,20 @@ fn horizon_for_an_eye_at_1_7_metres() {
 
 #[test]
 fn horizon_for_the_iss() {
-	// Geometry: sqrt(2 R h + h^2) for h = 408 km is 2 316 km. Light bends only in the lowest few
-	// kilometres, so it adds well under 1% at that height.
+	// Geometry: from height h the horizon lies at the angle θ = arccos(R / (R + h)) from the
+	// observer, so it is R·θ = 2 221 km away along the ground for h = 408 km. The straight line from
+	// the eye down to it, √(2Rh + h²), is 2 316 km. The instrument reports the distance along the
+	// ground, which is what a claimed distance is; the two agree closely only for a low eye. Light
+	// bends only in the lowest few kilometres, so it adds well under 1% at that height.
 	let f = evaluate(
 		InstrumentId::SightHorizon,
 		&Inputs::new().with("observer_height", 408_000.0),
 	)
 	.unwrap();
 	let d = fact(&f, "horizon_distance") / 1_000.0;
-	assert!((d - 2_316.0).abs() < 15.0, "{d}");
+	assert!((d - 2_221.0).abs() < 15.0, "{d}");
 	let plain = fact(&f, "horizon_distance_without_bending") / 1_000.0;
-	assert!((plain - 2_316.0).abs() < 1.0);
+	assert!((plain - 2_221.0).abs() < 1.0, "{plain}");
 }
 
 #[test]
