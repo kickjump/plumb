@@ -17,7 +17,6 @@ use plumb_cli::ops::EvaluateOutput;
 use plumb_cli::ops::InstrumentListOutput;
 use plumb_cli::ops::RobustnessOutput;
 use plumb_cli::ops::ValidateCaseOutput;
-use plumb_engine::Finding;
 use plumb_engine::Verdict;
 use plumb_engine::catalogue;
 use plumb_shared::case::CaseDocument;
@@ -137,7 +136,7 @@ fn check_evaluate_break_point_and_robustness_carry_honest_outputs() {
 		assert_eq!(value["inputs"]["distance"], 3000.0);
 		assert_eq!(value["defaulted"], serde_json::json!([]));
 		assert_eq!(value["example"], false);
-		assert!(!value["assumptions"].as_array().unwrap().is_empty());
+		assert_ne!(value["assumptions"].as_array().unwrap().as_slice(), []);
 
 		match args[0] {
 			"evaluate" => {
@@ -213,7 +212,7 @@ fn check_commands_require_inputs_and_label_requested_examples() {
 		check.arg("check").args(args).arg("sound.arrival");
 		let missing = check.output().unwrap();
 		assert_eq!(missing.status.code(), Some(1));
-		assert!(missing.stdout.is_empty());
+		assert_eq!(missing.stdout, [] as [u8; 0]);
 		assert!(String::from_utf8_lossy(&missing.stderr).contains("distance"));
 		let example = check.arg("--example").output().unwrap();
 		assert!(
@@ -236,7 +235,7 @@ fn check_commands_require_inputs_and_label_requested_examples() {
 		.output()
 		.unwrap();
 	assert_eq!(mistyped.status.code(), Some(1));
-	assert!(mistyped.stderr.is_empty());
+	assert_eq!(mistyped.stderr, [] as [u8; 0]);
 	let error: serde_json::Value = serde_json::from_slice(&mistyped.stdout).unwrap();
 	assert_eq!(error["error"]["field"], "inputs.distnace");
 	assert!(error.get("verdict").is_none());
@@ -246,7 +245,7 @@ fn check_commands_require_inputs_and_label_requested_examples() {
 		.output()
 		.unwrap();
 	assert_eq!(usage.status.code(), Some(2));
-	assert!(usage.stdout.is_empty());
+	assert_eq!(usage.stdout, [] as [u8; 0]);
 }
 
 #[test]

@@ -92,7 +92,7 @@ async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()
 		serde_json::from_value(structured.clone()).unwrap();
 	assert_eq!(finding.finding.verdict, Verdict::Holds);
 	assert!(!finding.example);
-	assert!(finding.finding.defaulted.is_empty());
+	assert_eq!(finding.finding.defaulted, [] as [String; 0]);
 
 	let cli_out = StdCommand::new(env!("CARGO_BIN_EXE_plumb"))
 		.args([
