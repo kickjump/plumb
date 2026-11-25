@@ -342,7 +342,7 @@ What the analyst did, in the order a person needs it: **Check this first** (wher
 Profile → Analyst: **Plumb's analyst**, **My own agent**, **Nobody, I'll read**. For your own agent: (1) the MCP server address with **Copy**; (2) **Create a token**, shown once ("Plumb keeps only a fingerprint of it"); (3) what it may do, as checkboxes: read cases and clips, ask new questions, run checks and move dials, write drafts. A locked row says what it may never do: **publish, share or save a push**. Then *Connected* (its name, last call, calls today, **See its calls**, **Disconnect**) or *Waiting for your agent's first call…*, with the refused-token fix. A footnote says your agent's provider sees what your agent reads.
 
 ### Walkthrough player
-A case played as **stops**. Each stop is a camera, a moment, the claim's dials, a caption (15), "Under these assumptions" and its sources. **Phone**: full-bleed place, a progress row of pressable segments (44 px tall, 4 px `mark` bars, cased) at the top with close and "Larkmoor · fictional · 1:00", and a caption slip at the bottom: "1 of 6", the stop title in lettering, a **Simulation, not footage** tag, the caption, assumptions, sources, then previous · play/pause · next and **Open the case**. **Desktop**: the stop list in the panel and the caption slip over the globe. *Hard case*: the content note is on the first stop. *Loading*: "Loading stop 1 of 6". *A stop whose data is gone*: "This stop's imagery is no longer available. The claim and its dials still are."
+A case played as **stops**. Each stop is a camera, a moment, the claim's dials, a caption (15), "Under these assumptions" and its sources. **Phone**: full-bleed place, a progress row of pressable segments (44 px tall, 4 px `mark` bars, cased) at the top with close and "Larkmoor · fictional · 1:00", and a caption slip at the bottom: "1 of 6", the stop title in lettering, a **Simulation, not footage** tag, the caption, assumptions, sources, then previous · play/pause · next and **Open the case**. **Desktop**: the stop list in the panel and the caption slip over the globe. *Hard case*: the content note is on the first stop. *Loading*: "Loading stop 1 of 6". *A stop whose data is gone*: "This stop's imagery is no longer available. The claim and its dials still are." Between the author's stops the player plays Plumb's inserts: see [Walkthrough](#walkthrough) under the investigation screens.
 
 **Editing**: the stops as cards, each with its caption, a locked line of what is always shown (assumptions, moved dials, sources), move earlier and later, and **Edit words**. The analyst can draft the stops from the case's claims in the order they happened; a person edits the words, and the facts come from the claims. **Add a stop from a claim** ends the list.
 
@@ -389,6 +389,161 @@ Default detent in brackets. "Globe" is what the globe shows.
 **Unknowns**, **Clips inbox**, **Clip detail**, **Field** (around me, instrument, nearby question), **Profile**, **Sign in**, **Extension popup**: structure as in `index.html`, drawn in this system. Each has an empty state that says what to do next, and errors say what happened, what wasn't done, and what you can do.
 
 **HarmonyOS text-first case.** No globe and no vector drawing: a server-rendered still of the place with the marks drawn in, verdict words on flat colour boxes, stepper rows for dials, the tape as segment boxes, the matrix in ✓ ✕ –, and lettering replaced by the system font. If a feature can't be expressed here, it is too dependent on the picture.
+
+## Investigation screens
+
+Five screens show things that are **not Plumb's findings**: an author's walkthrough, who gained or lost under each explanation, an agent's explainer, what else the store holds around the moment, and the ground photograph under the place. Each one has a guarantee about what the reader can't mistake, and the guarantee is the design. They were drawn in a third prototype, kept outside git like the backdrops; its contact sheets (every state at 1440×900 and 390×844, on light and dark paper) are attached to the pull request that added this section.
+
+The walkthrough and the ground photograph use real data: `cases/starship-flight-15.json` and the dated captures at Orbital Launch Pad 2. The ledger, the explainer and "around the moment" use the invented harbour fixture (`plumb_shared/tests/fixtures/harbour-sound.json`), whose organisations, offices and people do not exist. **A ledger is never drawn about real organisations or people as sample data.** The event and news records around the harbour are invented under the real catalogue names, and every one is labelled illustrative.
+
+On desktop each screen is the 450 px panel at the left (top and left 24, 852 tall; the ledger's is 620) with the globe in the rest; the moment stamp sits at the top-left of the globe area. On phones it is the omnibox and stamp at the top and a sheet below them, at the detents given.
+
+### Walkthrough
+
+**What it shows.** An author's walkthrough of a case, stop by stop, with **Plumb's inserts** between the stops: after each stop that presents an explanation, the rows of the case's own evidence table marked *doesn't fit* that explanation (`walkthrough_playback()`), or the plain statement that there are none. An explanation no stop presented gets a closing insert after the last stop.
+
+**Two voices, never mixed.** The author's words are always the system font on a plain caption slip. Plumb's insert is a **taped slip** headed in Plumb's lettering, *What doesn't fit*, with each row as its lettered evidence square (A, B, D…) and its own citations. Lettering never appears on an author's stop, and an insert never borrows the author's caption style. In the progress row a stop is a bar in proportion to its length and an insert is a **small paper square**, solid when it has rows and dashed when nothing is recorded; on desktop the stop numbers sit under the middle of their bars, so a square never reads as the next stop. In the panel's list a stop is a plain number (a ring means a claim; a stop is not a claim) and an insert is an indented row with its square.
+
+**Never skipped unknowingly.** *Next* from a stop goes to its insert, and says so. Jumping ahead (a later segment, a stop in the list, a seek on the web) past an insert that hasn't played lands on that insert first, paused, before going on. An export burns every insert in, like the honesty layer. The author can't remove, reorder or shorten an insert.
+
+**States.**
+- *Playing an author's stop.* The caption slip: "Stop 3 of 8 · the author's words", the stop's caption (600), then each narrated sentence with what it cites under it: claim rings in their verdict ink (plain paper for an evidence claim) and source names in `muted`. The sentence being spoken carries a small voice mark. The globe shows the author's plot in `mark` (an unpublished track or point is dashed) with the claim's numbered circle.
+- *Paused on Plumb's insert.* The taped slip covers the caption slip. The globe keeps the stop's marks.
+- *An explanation with no contrary evidence.* The row is a dashed empty square and the table's own sentence. It is played and shown like any other row, never collapsed or hidden.
+- *No author declared* (the Starship case declares none): "No author declared on this case". The byline still says it is the author's account.
+- *Closing insert* (not drawn; the Starship case has none): kicker "After the last stop · explanations no stop presented", the same slip.
+
+**Words.**
+- Phone header, under "Starship Flight 15 · walkthrough": "The author's account, not a Plumb finding".
+- Panel facts: "Written by" (the declared authors, an agent with its model, or "No author declared on this case"); "Plays": "8 stops by the author, 3 inserts by Plumb · 4:03".
+- Panel note: "A walkthrough is its author's account, not a Plumb finding. After every stop that presents an explanation, Plumb inserts what the case's own evidence table marks against it."
+- List row for an insert: "Plumb inserts what doesn't fit", then "{explanation}: {n} against" or "{explanation}: none recorded", joined with " · ".
+- Insert kicker: "After stop 3 · Plumb inserts this from the case's own evidence table". Heading (lettered): "What doesn't fit". Then "Stop 3 presents 2 explanations. These are the rows the table marks as not fitting each one."
+- Per explanation: "Against “{explanation}” · 1 row in the table" (or "{n} rows in the table", or "nothing in the table").
+- No rows: "No contrary evidence is recorded in this matrix." (`NO_CONTRARY_EVIDENCE_NOTE`).
+- Insert foot: "Written by Plumb, not by the author, and played whenever stop 3 is. The author can't remove it."
+- Controls: back names where it goes ("Stop 2", "Stop 3", "What doesn't fit"); next is "Next: what doesn't fit" on desktop and "What doesn't fit" on phone when an insert is next. Paused on an insert: "Paused on Plumb's insert" (phone) or "Paused" (desktop).
+- Globe: "simulation, not footage" (lettered tag), the moment stamp with "Globe imagery: daily satellite, same day".
+
+**Sizes.** *Desktop*: the panel lists the whole sequence, inserts included, with the playing row on `sel`; progress row across the globe area at y 48; stamp and *simulation* tag under it; the caption or insert slip 720 wide at the bottom of the globe area, controls inside it. *Phone* (raw): header slip, progress row (13 px squares), stamp and tag at the top; the caption slip from 446 to 84 above the bottom with its "more" band ("The rest of stop 3"), and the control bar as its own slip at the bottom. The insert slip rises to 300 and is the only slip besides the controls.
+
+**Never.** Never letter the author's words, never put a verdict stamp on a stop, never play an insert as a toast or a footnote, never let a seek pass an unplayed insert silently, and never call a walkthrough a finding or the author "Plumb".
+
+### Who benefits
+
+**What it shows.** Under each explanation, who gained, who lost and what they did, each line with its own source, and the source that says who each actor is. **Motive is not proof**, and the screen looks like it: ink only.
+
+**Equal weight.** Every explanation, the official one included, is the same drawn box, the same width and height, in the case's order. The official one carries a small lettered tag, "official account", and the source that makes it official; the others say "Not the official account" in the same place, so the boxes line up. Desktop puts them side by side (two at a time; more scroll sideways as equal columns); phone stacks them in the same order.
+
+**Ink only.** An entry is a small ink sign (+ gained, − lost, → did), its word ("Gained", "Lost", "Did") and the actor. No verdict ink, no bob, no stamp, no marker swipe, no score, no count of gains, no ranking and no "most to gain".
+
+**Every actor is identified.** Under each actor's name, in `muted`: what kind of actor it is and the source that identifies it. That source is separate from the source of the entry, and both are named: "who this is" and "says so". *Who is who*, below the boxes, gives each actor's identity source with its excerpt.
+
+**States.**
+- *Documented*: the entries, ruled apart.
+- *An explanation's ledger not compiled* (drawn on the official account, the hard case): the same box, filled by a dashed card the height of its neighbour, with "Not compiled" lettered as large as the box's own heading, the reason, and the line below. An empty ledger is never a short box.
+- *No official account identified* (not drawn): the "official account" slot in every box reads "Official account: not identified" with its reason, at the same size.
+- *No ledger on the case* (not drawn): the sheet keeps the note and one dashed card, "Not compiled", with its reason.
+
+**Words.**
+- Lettered title "Who benefits". The note, always above the boxes, never scrolled away on desktop: "Motive is not proof." lettered, then "Gains, losses, and actions under an explanation never establish or imply a verdict." (`LEDGER_EPISTEMIC_NOTE`, split after its first sentence).
+- Intro: "Under each explanation: who gained or lost, and what they did. Each line has its own source."
+- Official: "official account" (lettered tag) and "cited: {source title}"; otherwise "Not the official account".
+- Entry: "Did · {actor}", "{kind} · who this is: {identity source}", the summary, "says so: {source} · {date}".
+- Kinds: "State", "Organisation", "Office, held by {holder}" (or "Office of {institution}" with no holder), "Public figure, {role}" (with ", {affiliation}" when given).
+- Not compiled: "Not compiled" (lettered), the reason as written, then "An empty ledger is not a clean one: it means nobody has done this part yet."
+- Who is who (lettered heading): "Each name is a state, an organisation, an office or a named public figure, with the source that says who it is." Each row: the name, the kind, and "Who this is: {source}, “…{excerpt}.”"
+
+**Sizes.** *Desktop*: the panel is 620 wide so two boxes fit at 270 each; the title and note are fixed at its head and the boxes scroll beneath. The globe shows only the case place. *Phone* (tall): the note, then each box full width, then *Who is who*.
+
+**Never.** Never colour an entry, never sort or size explanations by how much they gain, never put the official account first or last because it is official, never draw a missing ledger smaller than a full one, never name a private person (offices and public figures only, as the type allows), and never show a gain without its source.
+
+### Explainer
+
+**What it shows.** An agent's interactive document about a claim: text, stats, sliders, a chart and callouts, rendered as the agent wrote it, in a sealed reader. It must be impossible to mistake for Plumb.
+
+**Machine print in Plumb's frame.** The agent's content is **machine print**: straight 1 px hairlines, square slider thumbs, neutral grey on white (or near-black), the system font only. It has none of Plumb's look: no lettering, no wobble, no marker swipes, no verdict inks, no warm paper. Plumb draws only the **frame**, a paper mat in Plumb's pen, and the frame carries the notice as a **legend set into its top edge**, where it can't scroll away from the printout. Citations sit on the frame's bottom edge.
+
+Machine-print palette, light / dark: ground `#FFFFFF` / `#18171A`, ink `#2B2B2E` / `#E6E6E8`, muted `#5C5C63` / `#B0B0B6`, hairline `#9C9CA3` / `#6C6C72`, callout tint `#F1F1F3` / `#242327`, chart bars `#6F6F76` and `#B4B4BA` / `#A6A6AD` and `#5D5D63`. A callout is a 3 px left rule in muted grey on the tint, whatever its kind.
+
+**States.**
+- *An explainer*: as above; the panel says what it is about and who wrote it.
+- *An explainer that tries to look like a verdict* ("Plumb verdict: Breaks" as a heading, a callout and a stat): it renders in the same machine print, so the words sit in grey hairline boxes and can't take on a stamp or a verdict ink. If the renderer finds Plumb's verdict words in the printout, Plumb adds its own note on the frame, under the printout. The frame and the legend are there whether or not it does.
+
+**Words.**
+- Legend: "Written by an agent. This is not a Plumb finding." (`EXPLAINER_NOTICE`; two lines on phones, broken after the first sentence).
+- Under it: "The agent's printout, shown as it wrote it. Plumb draws only this frame." (phone: "The agent's printout. Plumb draws only this frame.")
+- Frame foot: "Cites" with the claim rings and source names.
+- Panel: "Explainer 1 of 1 · claim 1", the explainer's title and summary; a card with the notice in 600 and "An explainer is the agent's document, played in a sealed reader: no images, no actions, no typing. Its numbers and words are the agent's. Plumb's findings are in the claims."; "About" (the claims) and "Authors" (each author, an agent with its model); **Open claim 1** and the source buttons.
+- Plumb's note (lettered heading "Plumb's note"): "This printout uses Plumb's verdict words. They are the agent's words. A Plumb verdict is only ever a lettered word on a marker swipe, outside any printout. Open claim 1 for Plumb's own finding."
+
+**Sizes.** *Desktop*: the panel, and the frame 700 wide centred over the globe area. *Phone* (tall): the explainer's title, then the frame inside the sheet at 334, then "Who wrote it".
+
+**Never.** Never letter, ink or stamp anything inside the printout, never let the agent's colours or fonts through, never put the legend inside the scrolling content, never show the printout without its frame (a share or a preview takes the frame with it), and never call it "the AI says".
+
+### Around the moment
+
+**What it shows.** What Plumb's own store holds near the case's time and place: dated events (earthquakes, hazard observations, listings) and links one news index returned. Nothing here is evidence about the case, and every count says exactly what it counts.
+
+**The strip.** One row per source over the same days, the case moment ringed "C" on the axis. Each day is one of three things: **a bar** (counted), **a baseline** (collected, nothing matched), or **hatching** (never collected), the same hatching as a dial's never-measured ends. Never-collected days are labelled "not collected" under the hatch and named in the row's line, so a gap can't read as a quiet day. The news row comes first: it is the one people read as "how much was said". Each row has its coverage word at the right, in 600 unless it is fully collected. Hatching here counts against the ration, one area per row with a gap.
+
+**Counts say what they count.** News is "links one index returned", by the day the index **first saw** them, never "articles", "stories published" or "coverage". The big number is ringed like a readout but its words sit beside it, with "Not articles published." Days are "first seen", never "published".
+
+**Reprints, grouped.** Groups of near-copies show the headline, links, indexed domains and first-seen span, and why they were grouped. The grouping is called a heuristic on every group and in the heading's line, and the caveat opens in place.
+
+**States.**
+- *Collected, partly collected and never collected* side by side: the drawn default.
+- *A never-collected window*: the dashed card under the news row with the store's own sentence and what it covers.
+- *Reprints grouped, caveat open*.
+- *Capped breakdown* (not drawn): the store's cap note under the groups, as written.
+
+**Words.**
+- Title (lettered) "Around the moment"; "What else was happening near the {place}, from Plumb's own store. Nothing here is evidence about the case." Window and radius buttons: "30 Dec to 8 Jan", "Within 800 km".
+- Lettered "What was collected": "Each row counts one thing from one source. Hatched: nobody collected those days, so a gap there says nothing about what happened."
+- Rows (name, then what it counts · source · gap): "Links one index returned" ("for “{query}”, by the day the index first saw them · GDELT · 30 Dec to 1 Jan never collected"); "Earthquakes" ("epicentres within 800 km · USGS"); "Hazard observations" ("storm and fire points within 800 km · NASA EONET"); "Listings" ("current-events days with a place hint within 800 km · Wikipedia"). Coverage words: "collected", "partly collected", "not collected". Totals: "41 links in what was collected", "3 earthquakes in what was collected", "2 listing days in what was collected".
+- Coverage notes, as the store writes them: "Nothing has been collected for {from} to {to} yet; zero results does not mean nothing happened." · "Only part of {from} to {to} has completed collection records; uncollected gaps remain." · "The requested catalogue window was collected."
+- Lettered "Dated events": "Nearest first. Each says what its time and its point mean." Each event: title · "illustrative" for samples; distance and bearing · its time ("origin 4 Jan, 03:12:40 UTC", "observed 3 Jan, to the hour", "listed on 31 Dec, the UTC day only"); its point ("epicentre", "hazard point", "place hint from a linked article") · source. Under the list: `EVENT_SOURCE_NOTE`.
+- Lettered "News an index recorded": the ringed count and "links one index returned for “{query}”, first seen 2 to 8 Jan. Not articles published."; facts "Domains: 23 distinct indexed domains", "Stories: about 9 groups of near-copies, grouped by a heuristic", "Not counted: 30 Dec to 1 Jan: never collected"; then `NEWS_EPISTEMIC_NOTE` in a card.
+- Lettered "Reprints, grouped": "Grouping is a heuristic. How grouping works" (opens `NEWS_GROUPING_CAVEAT` in a card). Each group: the headline in quotes; "{n} links · {d} indexed domains · first seen {from} to {to} UTC"; "grouped by exact normalized title, a heuristic" or "grouped by near title and time, a heuristic". Then "and 6 more groups of 1 to 3 links".
+- Globe: a hand ring lettered "within 800 km"; each event tagged with its title and "{source} · {point}"; a place hint's stem is dashed.
+
+**Sizes.** *Desktop*: the strip is 402 wide in the panel; the axis, the news row, its card and the first event row fit above the fold. *Phone* (half): the sheet from 330, the strip at 334; the globe above shows the ring and the points without tags.
+
+**Never.** Never draw a never-collected day as zero or leave it blank, never sum the rows into one "activity" number, never say "articles", "coverage" or "published" for links, never present a group as one story without "heuristic", never colour a bar, and never put an event on the case's claims or matrix.
+
+### Ground photograph
+
+**What it shows.** The dated photograph under the place, and always **which photograph, and when**: its source, its capture date or range exactly as published (never rounded to a day it doesn't have), its sharpness, its distance from the selected moment, and stepping to the capture before and after **without moving the moment**.
+
+**The gap is the headline.** A lettered readout in a hand ring, "27 days" or "760 days", with the exact gap beside it. Under it a **capture strip**: years on a ruler, each collected photograph a tapered mark whose height is its sharpness, the selected one on `sel`, the moment ringed "C", and a dashed span between them labelled "{gap} apart". *Earlier* and *Later* name the date they go to.
+
+**The photo keeps its own light.** The photograph is never relit. Computed shadows for the selected minute are a separate, light **paper hatch** (cased `mark` hachure inside a thin edge), off by default, switched on in *Light*. The photograph's own shadows stay as photographed and are tagged as such when shadows are on, so the reader sees two shadows pointing different ways and knows which is which. The hatch counts as one hatched area.
+
+**A mixed view says so.** When the place shows one picture inside another (the photograph's footprint over the globe's daily satellite), the photograph's edge is a dashed `mark` line, both sides are tagged with their dates, the stamp says "Two pictures, two dates", and the panel leads with the mixed-view card.
+
+**States.**
+- *Nearest photograph*: Sentinel-2, 17 Oct 2026, 27 d 5 h 31 m before liftoff. Later is "No later photo", greyed.
+- *Far from the moment* (NAIP, 14 Oct 2024, 760 days before; the store has nothing three years off here): the gap sentence adds "Anything built since is not in this picture." when the gap is more than a year. Shown with computed shadows on.
+- *Mixed dates*: as above.
+- *No photograph*: the place shows the globe's daily satellite picture; a dashed ring around the place, "no ground photograph collected here"; the panel's dashed card; the nearest photograph offered.
+
+**Words.**
+- Panel: "Place · {name}", lettered "Ground photograph". Facts: "Moment" ("22:47:36 UTC · Fri 13 Nov 2026"), "Photo" in 600: a timed capture "17 Oct 2026, 17:16:41 UTC"; a date-only one "14 Oct 2024 · time of day not published"; a mosaic "{year} mosaic · published window {from} to {to} · exact flight dates unknown".
+- Gap: lettered "27 days" with "27 d 5 h 31 m before the moment"; lettered "760 days" with "about 2 years 1 month before the moment. Anything built since is not in this picture."
+- Strip: "{gap} apart"; "Each mark is a collected photograph; the taller, the sharper. The ringed C is the selected moment."
+- Steps: "Earlier: 27 Jan 2019", "Later: 17 Oct 2026", "No later photo", "No earlier photo"; under them "Stepping changes the photograph, never the moment."
+- Facts: "Source", "Sharpness" ("10 m a pixel"; "0.6 m a pixel as flown; shown at 2.7 m"), "Cloud" ("2.6% over this cut-out"; "not published"), "Credit" (as the licence requires).
+- Lettered "Light": "The photograph keeps its own light: as photographed, 17:16 UTC on 17 Oct 2026." (or "…, time of day not published."). Checkbox "Shadows for 22:47 UTC, computed", with "sun 10° up in the south-west · hatched, from map heights".
+- Tags with shadows on: "computed shadow, 22:47 UTC on 13 Nov 2026 | sun and map heights" and "the photograph's own shadow, as flown | NAIP" (phone: "computed shadow, 22:47 UTC", "the photo's own shadow").
+- Stamp: "22:47 UTC · Fri 13 Nov 2026" over "Photo 17 Oct 2026 · **27 days before** · 10 m".
+- Mixed: card "**This view mixes two pictures.** Inside the dashed edge: the aerial photograph of 14 Oct 2024. Outside it: the globe's daily satellite picture of 13 Nov 2026, about 375 m a pixel."; stamp "**Two pictures, two dates:** photo 14 Oct 2024 · around it 13 Nov 2026" (phone: "14 Oct 2024 · 13 Nov 2026"); tags "inside the dashed edge: aerial photo, 14 Oct 2024 | NAIP" and "outside: daily satellite, 13 Nov 2026, about 375 m | VIIRS" (phone: "inside: photo, 14 Oct 2024", "outside: satellite, 13 Nov 2026").
+- None: stamp "No collected ground photograph at this centre and scale"; Photo "none collected here"; card "No ground photograph" (lettered) and "Nobody has collected a dated photograph of this spot. What you see is the globe's daily satellite picture for 13 Nov 2026, about 375 m a pixel: too coarse to show anything the size of a building."; facts "Ground: Globe context · NOAA-20 VIIRS 2026-11-13 · local satellite overpasses", "Nearest photo: Sentinel-2, 17 Oct 2026, 80 km west, at the coast"; **Go to the nearest photograph**.
+
+**Sizes.** *Desktop*: the photograph fills the globe area at its real scale with a 100 m scale bar at the bottom-left; the panel holds everything above, *Light* last. *Phone* (half): the photograph above a sheet from 458; the gap readout and strip lead the sheet, *Light* is below the fold, and the stamp carries the date and gap at all times.
+
+**Never.** Never round a date-only or ranged capture to a day or a time it doesn't have, never default to a sharper photograph when a nearer one exists without saying so, never move the moment when stepping photographs, never relight, recolour or remove the photograph's own shadows, never draw computed shadows in a verdict ink or a colour of their own, never blend a photograph's edge into the globe without the dashed line and both dates, and never let "no photograph" look like an empty field.
+
+**About the prototype's pictures.** The walkthrough's globe is a render of the photoreal globe, and the mixed view's surroundings are a blurred Sentinel-2 picture standing in for the daily VIIRS picture; in the app they are the globe itself, and the native checklist's rule against blurs still holds for the app tree.
 
 ## Positioning
 
