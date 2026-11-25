@@ -5,6 +5,7 @@ use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ContraryEvidence;
 use plumb_shared::case::PlaybackStep;
 use plumb_shared::case::bundled_cases;
+use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
@@ -178,9 +179,12 @@ fn file_and_typed_readers_check_the_version_before_unknown_fields() {
 	future["version"] = json!(3);
 	future["unknown_future_section"] = json!({});
 	assert!(parse_err(&future).message.contains("needs a newer reader"));
+	let json = future.to_string();
+	let mut reader = serde_json::Deserializer::from_str(&json);
 	for error in [
 		serde_json::from_value::<CaseDocument>(future.clone()).unwrap_err(),
-		serde_json::from_str::<CaseDocument>(&future.to_string()).unwrap_err(),
+		serde_json::from_str::<CaseDocument>(&json).unwrap_err(),
+		CaseDocument::deserialize(&mut reader).unwrap_err(),
 	] {
 		assert!(
 			error.to_string().contains("needs a newer reader"),

@@ -4,8 +4,6 @@ use std::fmt;
 
 use serde::Deserialize;
 use serde::Deserializer;
-use serde::Serialize;
-use serde::Serializer;
 use serde::de;
 use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
@@ -14,18 +12,13 @@ use sha2::Sha256;
 
 use super::CASE_VERSION;
 use super::CaseDocument;
+use super::CaseFields;
 use super::MIN_CASE_VERSION;
 use crate::validation::InvalidField;
 use crate::validation::Result;
 
 /// The maximum size of one case's JSON, in bytes.
 pub const CASE_JSON_LIMIT: usize = 256 * 1024;
-
-impl Serialize for CaseDocument {
-	fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-		CaseDocument::serialize(self, serializer)
-	}
-}
 
 impl<'de> Deserialize<'de> for CaseDocument {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
@@ -60,7 +53,7 @@ impl CaseDocument {
 
 		let mut decoder = serde_json::Deserializer::from_str(json);
 		let mut track = serde_path_to_error::Track::new();
-		let document = Self::deserialize(serde_path_to_error::Deserializer::new(
+		let document = CaseFields::deserialize(serde_path_to_error::Deserializer::new(
 			&mut decoder,
 			&mut track,
 		))

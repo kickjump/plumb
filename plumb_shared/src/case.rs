@@ -82,10 +82,25 @@ pub enum Prompt {
 	},
 }
 
-/// A complete editorial case. Visibility and release records belong to the store.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(remote = "Self", deny_unknown_fields)]
-pub struct CaseDocument {
+// Declare the wire fields once while keeping unchecked field decoding private.
+macro_rules! case_document {
+	($( $(#[$attr:meta])* pub $field:ident: $ty:ty, )*) => {
+		/// A complete editorial case. Visibility and release records belong to the store.
+		#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+		#[serde(deny_unknown_fields)]
+		pub struct CaseDocument {
+			$( $(#[$attr])* pub $field: $ty, )*
+		}
+
+		#[derive(Deserialize)]
+		#[serde(remote = "CaseDocument", deny_unknown_fields)]
+		struct CaseFields {
+			$( $(#[$attr])* $field: $ty, )*
+		}
+	};
+}
+
+case_document! {
 	/// Format version: 1 for core cases, 2 when extended investigation sections are present.
 	pub version: u16,
 	/// Stable, URL-safe case identifier.
