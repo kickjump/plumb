@@ -28,6 +28,7 @@ pub use overlay::StrokeStyle;
 
 mod atmosphere;
 mod render;
+mod stars;
 
 pub use render::Globe;
 pub use render::Quality;

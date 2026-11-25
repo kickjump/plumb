@@ -482,15 +482,45 @@ fn falcon_9_like_ascent_reaches_orbital_speed_and_fails_with_less_thrust() {
 	assert_eq!(fact(&weak, "reached_orbit"), 0.0);
 	assert!(fact(&weak, "liftoff_thrust_to_weight") < 1.0);
 	assert!(fact(&weak, "cutoff_speed_inertial") < 0.6 * circular);
-	// A quarter less thrust also fails to reach orbit.
-	let weaker = evaluate(
+	// A quarter less thrust: the fixed steering plan tuned for the full thrust fails, but a vehicle
+	// with a plan re-made for these numbers only just gets there (it burns 99% of its last stage),
+	// which is what a break point should measure.
+	let weaker = base
+		.with("stage1_thrust_vac", 8_227_000.0 * 0.75)
+		.with("stage2_thrust_vac", 934_000.0 * 0.75);
+	let fixed = evaluate(
 		InstrumentId::LaunchAscent,
-		&base
-			.with("stage1_thrust_vac", 8_227_000.0 * 0.75)
-			.with("stage2_thrust_vac", 934_000.0 * 0.75),
+		&weaker.clone().with("steering_search", 0.0),
 	)
 	.unwrap();
-	assert_eq!(fact(&weaker, "reached_orbit"), 0.0, "{}", weaker.summary);
+	assert_eq!(fact(&fixed, "reached_orbit"), 0.0, "{}", fixed.summary);
+	let replanned = evaluate(InstrumentId::LaunchAscent, &weaker).unwrap();
+	assert_eq!(
+		fact(&replanned, "reached_orbit"),
+		1.0,
+		"{}",
+		replanned.summary
+	);
+	assert_eq!(
+		replanned.verdict,
+		Verdict::Strained,
+		"{}",
+		replanned.summary
+	);
+	// A third less fails whatever the plan.
+	let much_weaker = evaluate(
+		InstrumentId::LaunchAscent,
+		&weaker
+			.with("stage1_thrust_vac", 8_227_000.0 * 0.6)
+			.with("stage2_thrust_vac", 934_000.0 * 0.6),
+	)
+	.unwrap();
+	assert_eq!(
+		fact(&much_weaker, "reached_orbit"),
+		0.0,
+		"{}",
+		much_weaker.summary
+	);
 }
 
 #[test]
@@ -540,4 +570,318 @@ fn saturn_v_reaches_low_earth_orbit_with_its_moon_payload() {
 		"{}",
 		fact(&f, "staging_speed")
 	);
+}
+
+// ---- reentry.heating ------------------------------------------------------------------------
+
+fn entry(overrides: &[(&str, f64)]) -> plumb_engine::Finding {
+	// A mid-sized capsule from low orbit with a heavy ablator.
+	let mut i = Inputs::new();
+	for (k, v) in overrides {
+		i.set(k, *v);
+	}
+	evaluate(InstrumentId::ReentryHeating, &i).unwrap()
+}
+
+#[test]
+fn faster_entries_heat_more_and_blunter_noses_heat_less() {
+	let q = |f: &plumb_engine::Finding| fact(f, "peak_heating_rate");
+	// Steeper than the default, so that a body at lunar-return speed (above the speed of a circular orbit,
+	// where a shallow path curves back up) still comes down.
+	let base = entry(&[("entry_angle", 0.1)]);
+	let faster = entry(&[("entry_speed", 11_000.0), ("entry_angle", 0.1)]);
+	assert!(
+		q(&faster) > 1.3 * q(&base),
+		"{} against {}",
+		q(&faster),
+		q(&base)
+	);
+	// Heating falls as the square root of the nose radius: four times the radius, half the heating.
+	let blunt = entry(&[("entry_angle", 0.1), ("nose_radius", 4.0 * 2.2)]);
+	let ratio = q(&blunt) / q(&base);
+	assert!((ratio - 0.5).abs() < 0.08, "{ratio}");
+	// The slowing of a ballistic body does not depend on how rounded its nose is.
+	assert!(
+		(fact(&blunt, "peak_deceleration") / fact(&base, "peak_deceleration") - 1.0).abs() < 1e-9
+	);
+}
+
+#[test]
+fn lift_lowers_the_load_and_too_much_lift_at_speed_skips_out() {
+	let ballistic = entry(&[("entry_angle", 0.1)]);
+	let lifting = entry(&[("entry_angle", 0.1), ("lift_to_drag", 0.4)]);
+	assert!(
+		fact(&lifting, "peak_deceleration") < fact(&ballistic, "peak_deceleration"),
+		"lift should lower the load"
+	);
+	// A body at lunar-return speed with a lot of lift, coming in shallow, goes back out into space.
+	let skip = entry(&[
+		("entry_speed", 11_000.0),
+		("entry_angle", 0.03),
+		("lift_to_drag", 1.5),
+	]);
+	assert_eq!(fact(&skip, "skipped_out"), 1.0, "{}", skip.summary);
+	assert_eq!(skip.verdict, Verdict::Breaks);
+}
+
+#[test]
+fn a_steep_ballistic_entry_is_crushing_and_a_shallow_one_is_gentle() {
+	let steep = entry(&[("entry_angle", 0.35)]);
+	let shallow = entry(&[("entry_angle", 0.02)]);
+	assert!(
+		fact(&steep, "peak_deceleration") > 15.0 * 9.80665,
+		"{}",
+		steep.summary
+	);
+	assert_eq!(steep.verdict, Verdict::Breaks, "{}", steep.summary);
+	assert!(
+		fact(&shallow, "peak_deceleration") < 10.0 * 9.80665,
+		"{}",
+		shallow.summary
+	);
+	assert!(fact(&shallow, "peak_deceleration") < 0.5 * fact(&steep, "peak_deceleration"));
+}
+
+#[test]
+fn the_shield_decides_whether_the_same_entry_is_survived() {
+	for (code, ok) in [
+		(1.0, false),
+		(2.0, false),
+		(3.0, false),
+		(4.0, true),
+		(5.0, true),
+	] {
+		let f = entry(&[("shield", code), ("entry_angle", 0.03)]);
+		assert_eq!(
+			f.verdict.is_consistent(),
+			ok,
+			"shield {code}: {}",
+			f.summary
+		);
+	}
+}
+
+// ---- fall.ballistic -------------------------------------------------------------------------
+
+fn fall(overrides: &[(&str, f64)]) -> plumb_engine::Finding {
+	let mut i = Inputs::new();
+	for (k, v) in overrides {
+		i.set(k, *v);
+	}
+	evaluate(InstrumentId::FallBallistic, &i).unwrap()
+}
+
+#[test]
+fn no_object_falls_faster_than_gravity_allows() {
+	// Dropped from 50 m a body needs at least sqrt(2h/g) = 3.19 s in a vacuum, whatever its shape.
+	let vacuum = (2.0_f64 * 50.0 / 9.80665).sqrt();
+	let drop = |claim: f64| {
+		fall(&[
+			("release_height", 50.0),
+			("mass", 1_000.0),
+			("frontal_area", 0.05),
+			("claimed_fall_time", claim),
+		])
+	};
+	assert_eq!(drop(2.0).verdict, Verdict::Breaks);
+	assert!(drop(vacuum + 0.05).verdict.is_consistent());
+	assert!(
+		drop(vacuum + 0.05)
+			.fact("free_fall_time_without_air")
+			.unwrap()
+			.value
+			> 3.1
+	);
+}
+
+#[test]
+fn a_light_wide_object_falls_at_its_terminal_speed() {
+	// 1 kg with a drag area of 0.5 m² (Cd 1, A 0.5) has a terminal speed of sqrt(2·1·9.81 / (1.225·0.5)) = 5.66 m/s.
+	let f = fall(&[
+		("release_height", 2_000.0),
+		("mass", 1.0),
+		("frontal_area", 0.5),
+		("drag_coefficient", 1.0),
+		("ballistic_uncertainty", 0.0),
+	]);
+	let v_t = (2.0_f64 * 9.80665 / (1.225 * 0.5)).sqrt();
+	assert!(
+		(fact(&f, "impact_speed") / v_t - 1.0).abs() < 0.05,
+		"{} against {v_t}",
+		fact(&f, "impact_speed")
+	);
+	assert!((fact(&f, "terminal_speed_at_end") / v_t - 1.0).abs() < 0.01);
+	// And the fall takes about the height over that speed, much longer than in a vacuum.
+	assert!(fact(&f, "fall_time") > 5.0 * fact(&f, "free_fall_time_without_air"));
+}
+
+#[test]
+fn how_far_debris_can_land_follows_the_launch_angle_and_the_drag() {
+	let throw = |search: f64, mass: f64| {
+		fall(&[
+			("release_height", 0.0),
+			("release_speed", 100.0),
+			("release_angle", std::f64::consts::FRAC_PI_4),
+			("angle_search", search),
+			("mass", mass),
+			("frontal_area", 0.05),
+			("ballistic_uncertainty", 0.0),
+		])
+	};
+	// A dense projectile at 45 degrees goes v²/g = 1 020 m in a vacuum; the air shortens it a little.
+	let dense = throw(0.0, 1.0e5);
+	assert!((fact(&dense, "distance_travelled") / 1_019.7 - 1.0).abs() < 0.02);
+	// A light one is slowed by the air and lands much closer.
+	let light = throw(0.0, 0.5);
+	assert!(fact(&light, "distance_travelled") < 0.5 * fact(&dense, "distance_travelled"));
+	// The search finds an angle at least as good as 45 degrees, and draws the landing area as a ring.
+	let best = throw(1.0, 0.5);
+	assert!(fact(&best, "farthest_landing") >= fact(&light, "distance_travelled") * 0.999);
+	assert_eq!(best.geometry.rings.len(), 1);
+	assert_eq!(best.geometry.paths.len(), 1);
+}
+
+#[test]
+fn a_claimed_range_beyond_the_farthest_landing_breaks() {
+	let claim = |m: f64| {
+		fall(&[
+			("release_height", 100.0),
+			("release_speed", 50.0),
+			("release_angle", 0.4),
+			("angle_search", 1.0),
+			("mass", 5.0),
+			("frontal_area", 0.05),
+			("claimed_range", m),
+		])
+	};
+	let farthest = fact(&claim(100.0), "farthest_landing");
+	assert!(claim(farthest * 0.5).verdict.is_consistent());
+	assert_eq!(claim(farthest * 1.5).verdict, Verdict::Breaks);
+}
+
+// ---- blast.effects --------------------------------------------------------------------------
+
+fn blast(overrides: &[(&str, f64)]) -> plumb_engine::Finding {
+	let mut i = Inputs::new();
+	for (k, v) in overrides {
+		i.set(k, *v);
+	}
+	evaluate(InstrumentId::BlastEffects, &i).unwrap()
+}
+
+#[test]
+fn a_kiloton_is_4184_gigajoules_and_blast_distances_scale_with_the_cube_root() {
+	let kt = blast(&[("tnt_mass", 1.0e6), ("on_the_ground", 0.0)]);
+	assert!((fact(&kt, "energy") / 4.184e12 - 1.0).abs() < 1e-12);
+	// Eight times the explosive reaches twice as far.
+	let eight = blast(&[("tnt_mass", 8.0e6), ("on_the_ground", 0.0)]);
+	let ratio = fact(&eight, "windows_break_distance") / fact(&kt, "windows_break_distance");
+	assert!((ratio - 2.0).abs() < 1e-6, "{ratio}");
+	// The same push at the same scaled distance.
+	let near = blast(&[
+		("tnt_mass", 1.0e6),
+		("on_the_ground", 0.0),
+		("distance", 1_000.0),
+	]);
+	let far = blast(&[
+		("tnt_mass", 8.0e6),
+		("on_the_ground", 0.0),
+		("distance", 2_000.0),
+	]);
+	assert!(
+		(fact(&near, "overpressure_at_distance") / fact(&far, "overpressure_at_distance") - 1.0)
+			.abs()
+			< 1e-9
+	);
+}
+
+#[test]
+fn the_effects_run_from_far_to_near_and_a_ground_burst_reaches_farther() {
+	let f = blast(&[("tnt_mass", 1_000.0)]);
+	let d = |key: &str| fact(&f, key);
+	assert!(d("windows_break_distance") > d("windows_shatter_distance"));
+	assert!(d("windows_shatter_distance") > d("eardrums_rupture_distance"));
+	assert!(d("eardrums_rupture_distance") > d("lungs_damaged_distance"));
+	assert!(d("people_knocked_down_distance") < d("windows_break_distance"));
+	let air = blast(&[("tnt_mass", 1_000.0), ("on_the_ground", 0.0)]);
+	assert!(d("windows_break_distance") > fact(&air, "windows_break_distance"));
+	// Every effect carries a spread, because the pressures behind them are ranges.
+	let k = f.fact("people_knocked_down_distance").unwrap();
+	assert!(k.low.unwrap() < k.value && k.value < k.high.unwrap());
+	// Rings are drawn for the effects.
+	assert!(f.geometry.rings.len() >= 4);
+}
+
+#[test]
+fn only_part_of_a_rocket_propellant_load_counts_and_the_answer_says_how_much() {
+	// A thousand tonnes of liquid oxygen and kerosene: 1% to 20% of its mass acts as TNT, 10% most likely.
+	let f = blast(&[("propellant_type", 1.0), ("propellant_mass", 1.0e6)]);
+	let m = f.fact("tnt_equivalent_mass").unwrap();
+	assert!((m.value - 1.0e5).abs() < 1.0);
+	assert!((m.low.unwrap() - 1.0e4).abs() < 1.0 && (m.high.unwrap() - 2.0e5).abs() < 1.0);
+	let e = f.fact("energy").unwrap();
+	assert!((e.value / (1.0e5 * 4.184e6) - 1.0).abs() < 1e-12);
+	// A share given by the person replaces the range.
+	let fixed = blast(&[
+		("propellant_type", 1.0),
+		("propellant_mass", 1.0e6),
+		("yield_fraction", 0.05),
+	]);
+	let m = fixed.fact("tnt_equivalent_mass").unwrap();
+	assert!((m.value - 5.0e4).abs() < 1.0 && m.low == m.high.map(|_| m.value).or(m.low));
+}
+
+#[test]
+fn only_the_top_of_the_yield_range_could_do_it_is_cant_tell_not_breaks() {
+	// With windows claimed at a distance only the highest yield reaches, the model cannot separate.
+	let reach = |tnt: f64| blast(&[("tnt_mass", tnt)]);
+	let _ = reach;
+	let f = blast(&[("propellant_type", 1.0), ("propellant_mass", 1.0e5)]);
+	let farthest = f.fact("windows_break_distance").unwrap();
+	let (central, high) = (farthest.value, farthest.high.unwrap());
+	let at = |d: f64| {
+		blast(&[
+			("propellant_type", 1.0),
+			("propellant_mass", 1.0e5),
+			("claimed_window_distance", d),
+		])
+		.verdict
+	};
+	assert!(at(0.8 * central).is_consistent());
+	assert_eq!(at(f64::midpoint(central, high)), Verdict::CantTell);
+	assert_eq!(at(1.5 * high), Verdict::Breaks);
+}
+
+#[test]
+fn the_shock_arrives_with_the_speed_of_sound_far_away_and_faster_near() {
+	let f = blast(&[
+		("tnt_mass", 1_000.0),
+		("distance", 50_000.0),
+		("air_temperature", 293.15),
+	]);
+	let t = fact(&f, "arrival_time");
+	assert!((t / (50_000.0 / 343.2) - 1.0).abs() < 0.02, "{t}");
+	let near = blast(&[
+		("tnt_mass", 1_000_000.0),
+		("distance", 100.0),
+		("air_temperature", 293.15),
+	]);
+	assert!(fact(&near, "arrival_time") < 100.0 / 343.2);
+}
+
+#[test]
+fn the_blast_instrument_says_nothing_about_making_an_explosive() {
+	let spec = plumb_engine::describe(InstrumentId::BlastEffects);
+	let text = serde_json::to_string(&spec).unwrap().to_lowercase();
+	for word in [
+		"synthes",
+		"detonator",
+		"formulation",
+		"improve the",
+		"enhance",
+		"recipe",
+		"manufactur",
+	] {
+		assert!(!text.contains(word), "the blast instrument mentions {word}");
+	}
 }

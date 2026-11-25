@@ -27,6 +27,7 @@ use plumb_engine::break_point;
 use plumb_engine::describe;
 use plumb_engine::evaluate;
 use plumb_engine::instruments::motion_travel::MODES;
+use plumb_engine::instruments::motion_travel::RECORD_HEADROOM;
 use plumb_engine::instruments::sight_horizon::hidden_height;
 use plumb_engine::instruments::sight_horizon::horizon_distance;
 use plumb_engine::instruments::sun_shadow::LOW_SUN_ELEVATION;
@@ -387,9 +388,9 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 		assert_eq!(f.verdict, Verdict::Strained, "{}", f.summary);
 		close(
 			fact(&f, "speed_ceiling"),
-			metres / seconds,
+			metres / seconds * RECORD_HEADROOM,
 			1e-12,
-			"the ceiling is the record's own speed",
+			"the ceiling is the record's own speed, plus the allowance for records falling",
 		);
 	}
 
@@ -428,6 +429,12 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 				0.0,
 				&format!("{} at {seconds} s", mode.name),
 			);
+			close(
+				mode.ceiling_at(seconds),
+				metres / seconds * RECORD_HEADROOM,
+				1e-12,
+				&format!("{}: the ceiling at {seconds} s", mode.name),
+			);
 			let f = straight_run(metres, seconds, mode.code);
 			assert!(
 				f.verdict.is_consistent(),
@@ -438,9 +445,10 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 		}
 	}
 
-	// The ceiling was not simply loosened: faster than the record still breaks.
-	assert_eq!(straight_run(1_500.0, 205.0, 2).verdict, Verdict::Breaks);
-	assert_eq!(straight_run(42_195.0, 7_230.0, 2).verdict, Verdict::Breaks);
+	// Beyond the allowance, faster than the record breaks: 1 500 m in 202 s is 2 % up on the
+	// record, and the marathon in 7 000 s is 3 % up.
+	assert_eq!(straight_run(1_500.0, 202.0, 2).verdict, Verdict::Breaks);
+	assert_eq!(straight_run(42_195.0, 7_000.0, 2).verdict, Verdict::Breaks);
 	assert_eq!(straight_run(1_500.0, 240.0, 2).verdict, Verdict::Holds);
 }
 
@@ -736,13 +744,21 @@ fn check_sight_hidden(eye: f64, top: f64, k: f64, limit: f64, own: f64) {
 			&format!("{what}: clear"),
 		);
 	}
-	// Beyond the limit the claim breaks and the whole object is hidden.
+	// Beyond the limit no ray reaches the top, so nothing of it shows. The verdict only breaks
+	// once the claim is past the reach at the strongest plausible bending of light as well.
 	let beyond = sight_from(eye, top, k, limit * (1.0 + 1e-6));
-	assert_eq!(
-		beyond.verdict,
-		Verdict::Breaks,
+	assert!(
+		!beyond.verdict.is_consistent(),
 		"{what}: {}",
 		beyond.summary
+	);
+	let strongest = horizon_distance(eye, 0.2) + horizon_distance(top, 0.2);
+	let out_of_sight = sight_from(eye, top, k, strongest * (1.0 + 1e-6));
+	assert_eq!(
+		out_of_sight.verdict,
+		Verdict::Breaks,
+		"{what}: {}",
+		out_of_sight.summary
 	);
 	close(
 		fact(&beyond, "visible_fraction"),
@@ -1112,6 +1128,7 @@ fn a_number_that_is_not_finite_is_refused_before_it_can_be_used() {
 			ranges: BTreeMap::new(),
 			samples: 10,
 			seed: 1,
+			upstream: None,
 		};
 		assert!(matches!(
 			robustness(&sampling),
@@ -1132,7 +1149,7 @@ fn a_number_that_is_not_finite_is_refused_before_it_can_be_used() {
 }
 
 #[test]
-#[ignore = "pending: the check belongs in break_point (src/analysis.rs), which another task is rewriting"]
+#[ignore = "pending: needs a finiteness check on `reported` in break_point (src/analysis.rs), a file this change was told not to edit"]
 fn a_break_point_refuses_a_reported_value_that_is_not_finite() {
 	// The review's case: reported = NaN is accepted and written to JSON as null, which does not
 	// read back.
