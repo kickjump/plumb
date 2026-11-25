@@ -143,27 +143,39 @@ The resolver coalesces concurrent builds and records an HTTP 422 result for a
 survey revision that exceeds the tile budget. The client validates counts, roof
 indices, and expanded geometry as it reads each payload.
 
-Collect a ground photograph deliberately with GDAL 3 on the operator’s PATH.
+Collect a ground photograph deliberately. Sentinel-2 and NAIP require GDAL 3
+on the operator’s PATH. PDOK serves JPEG cut-outs directly.
 The rectangle is west, south, east, north in WGS84 degrees. The optional
 overview covers a wider rectangle from the same acquisition.
 
 ```bash
 cargo xtask atlas ingest-ground --source sentinel-2 --bbox 34.43,31.37,34.51,31.44 \
-  --overview 34.20,31.16,34.76,31.60 --from 2023-10-11 --to 2023-10-14 \
-  --scene S2B_36RXV_20231012_0_L2A --limit 1
+  --overview 34.34,31.31,34.60,31.49 --from 2023-10-07 --to 2023-10-08 \
+  --scene S2A_36RXV_20231007_0_L2A --limit 1 --max-scene-cloud 100
+cargo xtask atlas ingest-ground --source pdok --bbox 4.450,51.903,4.513,51.938 \
+  --overview 4.32,51.81,4.66,52.03 --from 2026-01-01 --to 2026-11-25 \
+  --scene 2026 --limit 1
 ```
 
-Sentinel-2 uses Earth Search and the public COG bucket. The displayed cloud
+Sentinel-2 uses Earth Search and the public COG bucket. The 7 October 2023
+capture was acquired at 08:31:32 UTC, with 0.23% cloud over the detail cut-out
+and 1.29% over the overview. The displayed cloud
 percentage counts Sentinel classification codes 8–10 over the published
 rectangle. The NAIP option accepts one to four public Source Cooperative
 quarter-quad IDs such as `tx_m_2509707_ne_14_060_20241014` via `--scene`. Each
 quad must have the same flight day and pixel size. NAIP time of day and cloud
-percentage are left unknown. The source catalogue stores the licences and
-the readout supplies the dataset credit.
+percentage are left unknown. PDOK is a Dutch yearly aerial mosaic provided
+by Samenwerkingsverband Beeldmateriaal under CC BY 4.0. Its open WMS layer
+publishes the mosaic year and does not supply flight dates for a cut-out.
+Uncertain dates are shown as uncertain and never rounded to a day. Choose
+the sharper mosaic or the dated photograph in the demo. The source catalogue
+stores the licences and the readout supplies the dataset credit.
 
 Collection accepts up to 370 days, six photos, 24 Sentinel catalogue results
 and a 0.5° detail box or 1.2° overview box. GDAL reads range windows from
-allowlisted cloud-optimized TIFFs. Only cut-outs are retained. Each successful
+allowlisted cloud-optimized TIFFs. PDOK collection permits one allowlisted
+yearly layer per invocation and requests up to two bookended JPEGs, with a
+2.4 MB combined byte cap. Only cut-outs are retained. Each successful
 collection atomically publishes both JPEG resolutions and their manifest.
 
 `GET /ground/{latitude}/{longitude}/{unix_seconds}` accepts signed integer

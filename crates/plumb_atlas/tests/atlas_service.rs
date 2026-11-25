@@ -1093,6 +1093,7 @@ fn ground_photo_fixture(
 		credit: "Contains modified Copernicus Sentinel data 2023".to_owned(),
 		captured: acquired.timestamp(),
 		date_only: false,
+		capture_through: None,
 		native_metres: 10.0,
 		cloud_percent: Some(2.0),
 		overview_cloud_percent: None,

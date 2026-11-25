@@ -50,7 +50,7 @@ usage: cargo xtask atlas <command> [options]
 commands:
     ingest-osm      --bbox W,S,E,N --from DATE --to DATE [--window-days N] [--db PATH]
     ingest-terrain  --bbox W,S,E,N [--zoom Z] [--db PATH]
-    ingest-ground   --source sentinel-2|naip --bbox W,S,E,N --from DATE --to DATE
+    ingest-ground   --source sentinel-2|naip|pdok --bbox W,S,E,N --from DATE --to DATE
                     [--overview W,S,E,N] [--scene ID] [--limit N] [--max-scene-cloud N] [--db PATH]
     build-features  --bbox W,S,E,N [--db PATH]
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]

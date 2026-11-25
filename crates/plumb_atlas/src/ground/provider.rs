@@ -21,21 +21,33 @@ const SENTINEL_CREDIT: &str = "Contains modified Copernicus Sentinel data";
 pub(super) enum Source {
 	Sentinel2,
 	Naip,
+	Pdok,
 }
 
 impl Source {
-	pub(super) const ALL: [Self; 2] = [Self::Sentinel2, Self::Naip];
+	pub(super) const ALL: [Self; 3] = [Self::Sentinel2, Self::Naip, Self::Pdok];
 
 	pub(super) fn parse(slug: &str) -> Result<Self, String> {
 		match slug {
 			"sentinel-2" => Ok(Self::Sentinel2),
 			"naip" => Ok(Self::Naip),
+			"pdok" => Ok(Self::Pdok),
 			_ => Err("unsupported ground photo source".to_owned()),
 		}
 	}
 
 	pub(super) fn record(self) -> SourceRecord {
 		match self {
+			Self::Pdok => SourceRecord {
+				slug: "pdok".to_owned(),
+				name: "PDOK annual RGB aerial mosaic".to_owned(),
+				publisher: "Samenwerkingsverband Beeldmateriaal / PDOK".to_owned(),
+				licence: "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)".to_owned(),
+				attribution_text: "Samenwerkingsverband Beeldmateriaal, via PDOK (CC BY 4.0)".to_owned(),
+				terms_summary: "Open annual aerial mosaics under CC BY 4.0 and PDOK service usage rules. Atlas collects bounded WMS cut-outs on operator request.".to_owned(),
+				url: "https://www.pdok.nl/ogc-webservices/-/article/pdok-luchtfoto-rgb-open-".to_owned(),
+				kind: "imagery".to_owned(),
+			},
 			Self::Naip => SourceRecord {
 				slug: "naip".to_owned(),
 				name: "USDA NAIP aerial imagery".to_owned(),
@@ -62,7 +74,7 @@ impl Source {
 	pub(super) fn credit(self, acquired: DateTime<Utc>) -> String {
 		match self {
 			Self::Sentinel2 => format!("{SENTINEL_CREDIT} {}", acquired.year()),
-			Self::Naip => self.record().attribution_text,
+			Self::Naip | Self::Pdok => self.record().attribution_text,
 		}
 	}
 }
@@ -71,9 +83,19 @@ pub(super) struct Scene {
 	pub id: String,
 	pub acquired: DateTime<Utc>,
 	pub source: Source,
-	pub rgb: Vec<Url>,
-	pub cloud_mask: Option<Url>,
+	pub raster: Raster,
 	pub native_metres: f32,
+}
+
+pub(super) enum Raster {
+	Cog {
+		rgb: Vec<Url>,
+		cloud_mask: Option<Url>,
+	},
+	Pdok {
+		year: i32,
+		through: DateTime<Utc>,
+	},
 }
 
 #[derive(Deserialize)]
@@ -144,9 +166,45 @@ pub(super) fn naip_scene(request: &GroundCollection) -> Result<Scene, String> {
 		id: raw.to_owned(),
 		acquired,
 		source: Source::Naip,
-		rgb,
-		cloud_mask: None,
+		raster: Raster::Cog {
+			rgb,
+			cloud_mask: None,
+		},
 		native_metres,
+	})
+}
+
+pub(super) fn pdok_scene(request: &GroundCollection) -> Result<Scene, String> {
+	let year = request
+		.scene
+		.as_deref()
+		.filter(|year| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+		.and_then(|year| year.parse::<i32>().ok())
+		.filter(|year| (2021..=2026).contains(year))
+		.ok_or("PDOK requires --scene YEAR for a published 2021–2026 high-resolution layer")?;
+	let date = |month, day, seconds| {
+		NaiveDate::from_ymd_opt(year, month, day)
+			.and_then(|date| date.and_hms_opt(seconds / 3600, seconds / 60 % 60, seconds % 60))
+			.map(|time| time.and_utc())
+			.ok_or("invalid PDOK mosaic year".to_owned())
+	};
+	let acquired = date(1, 1, 0)?;
+	let through = date(12, 31, 86_399)?;
+	let coverage = BBox::new(3.1706, 50.5788, 7.4888, 53.6377)?;
+	if request.to < acquired
+		|| request.from > through
+		|| !contains(coverage, request.overview.unwrap_or(request.detail))
+	{
+		return Err(
+			"PDOK mosaic year or Netherlands footprint does not cover the request".to_owned(),
+		);
+	}
+	Ok(Scene {
+		id: format!("{year}_orthoHR"),
+		acquired,
+		source: Source::Pdok,
+		raster: Raster::Pdok { year, through },
+		native_metres: 0.08,
 	})
 }
 
@@ -199,8 +257,10 @@ pub(super) async fn search(
 	source: Source,
 	request: &GroundCollection,
 ) -> Result<Vec<Scene>, String> {
-	if matches!(source, Source::Naip) {
-		return Ok(vec![naip_scene(request)?]);
+	match source {
+		Source::Naip => return Ok(vec![naip_scene(request)?]),
+		Source::Pdok => return Ok(vec![pdok_scene(request)?]),
+		Source::Sentinel2 => {}
 	}
 	let bbox = request.overview.unwrap_or(request.detail);
 	let extent = format!("{},{},{},{}", bbox.west, bbox.south, bbox.east, bbox.north);
@@ -259,12 +319,14 @@ fn sentinel_scene(
 		return None;
 	}
 	Some(Scene {
-		rgb: vec![sentinel_asset(
-			&item.assets.visual?.href,
-			&item.id,
-			"TCI.tif",
-		)?],
-		cloud_mask: Some(sentinel_asset(&item.assets.scl?.href, &item.id, "SCL.tif")?),
+		raster: Raster::Cog {
+			rgb: vec![sentinel_asset(
+				&item.assets.visual?.href,
+				&item.id,
+				"TCI.tif",
+			)?],
+			cloud_mask: Some(sentinel_asset(&item.assets.scl?.href, &item.id, "SCL.tif")?),
+		},
 		native_metres: 10.0,
 		id: item.id,
 		acquired,

@@ -62,10 +62,13 @@ pub struct GroundCapture {
 	pub licence: String,
 	/// Required credit, including the acquisition year where required.
 	pub credit: String,
-	/// Acquisition time in Unix seconds, or UTC midnight when only the date is known.
+	/// Exact acquisition second, or the start of a date or interval.
 	pub captured: i64,
-	/// Whether the publisher provides a capture date but no verified time of day.
+	/// Whether the publisher provides a day or date range without a verified time of day.
 	pub date_only: bool,
+	/// Inclusive end of an uncertain acquisition interval in Unix seconds.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub capture_through: Option<i64>,
 	/// Native ground sampling distance in metres.
 	pub native_metres: f32,
 	/// Cloud percentage measured over the detail cut-out, or unavailable.
@@ -83,6 +86,12 @@ impl GroundCapture {
 	pub fn valid(&self) -> bool {
 		(-6_000_000_000..=30_000_000_000).contains(&self.captured)
 			&& (!self.date_only || self.captured.rem_euclid(86_400) == 0)
+			&& self.capture_through.is_none_or(|end| {
+				self.date_only
+					&& end > self.captured
+					&& end <= 30_000_000_000
+					&& end - self.captured < 370 * 86_400
+			})
 			&& self.native_metres.is_finite()
 			&& self.native_metres > 0.0
 			&& [self.cloud_percent, self.overview_cloud_percent]

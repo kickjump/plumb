@@ -35,9 +35,9 @@ mod native {
 	use plumb_globe::RgbaImage;
 	use plumb_globe::TextureSet;
 	use plumb_globe::Viewpoint;
-	use plumb_globe::closest_ground_capture;
 	use plumb_globe::ground_catalogue_url;
 	use plumb_globe::ground_jpeg_size;
+	use plumb_globe::preferred_ground_capture;
 	use time::OffsetDateTime;
 	use time::format_description::well_known::Rfc3339;
 
@@ -46,7 +46,7 @@ mod native {
 	use crate::support::Gpu;
 	use crate::support::Target;
 
-	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery] [--atlas=URL] [--capture-at=RFC3339] [--computed-shadows] [--no-ground] [--sketch]";
+	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery] [--atlas=URL] [--capture-at=RFC3339] [--mosaic] [--computed-shadows] [--no-ground] [--sketch]";
 	const FRAMES: u32 = 240;
 
 	pub fn run() -> Result<(), Box<dyn Error>> {
@@ -171,7 +171,7 @@ mod native {
 						.map(|value| OffsetDateTime::parse(value, &Rfc3339))
 						.transpose()?
 						.map_or(seconds, OffsetDateTime::unix_timestamp);
-					load_ground(globe, atlas, centre, capture_at)?;
+					load_ground(globe, atlas, centre, capture_at, options.mosaic)?;
 				}
 			}
 			if options.ground_lighting == GroundLighting::ComputedShadows {
@@ -226,6 +226,7 @@ mod native {
 		atlas: Option<String>,
 		imagery: bool,
 		no_ground: bool,
+		mosaic: bool,
 		style: PlaceStyle,
 		ground_lighting: GroundLighting,
 		capture_at: Option<String>,
@@ -245,6 +246,7 @@ mod native {
 					"--imagery" => options.imagery = true,
 					"--sketch" => options.style = PlaceStyle::Sketch,
 					"--no-ground" => options.no_ground = true,
+					"--mosaic" => options.mosaic = true,
 					"--computed-shadows" => {
 						options.ground_lighting = GroundLighting::ComputedShadows;
 					}
@@ -305,12 +307,12 @@ mod native {
 		atlas: &str,
 		at: Position,
 		seconds: i64,
+		mosaic: bool,
 	) -> Result<(), Box<dyn Error>> {
 		let catalogue = get_ground(&ground_catalogue_url(atlas, at, seconds), 84_000)?;
-		let captures: Vec<GroundCapture> = serde_json::from_slice(&catalogue)?;
-		let Some(photo) =
-			closest_ground_capture(&captures, at, seconds).filter(|photo| photo.valid())
-		else {
+		let mut captures: Vec<GroundCapture> = serde_json::from_slice(&catalogue)?;
+		captures.retain(GroundCapture::valid);
+		let Some(photo) = preferred_ground_capture(&captures, at, seconds, mosaic) else {
 			println!("Ground: no collected photograph here");
 			return Ok(());
 		};

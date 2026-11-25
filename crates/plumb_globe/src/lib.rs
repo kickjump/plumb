@@ -38,6 +38,7 @@ pub use ground::GroundLighting;
 pub use ground::closest_ground_capture;
 pub use ground::ground_catalogue_url;
 pub use ground::ground_jpeg_size;
+pub use ground::preferred_ground_capture;
 pub use ground_wire::MAX_CAPTURES as MAX_GROUND_CAPTURES;
 mod imagery;
 mod imagery_atlas;

@@ -266,6 +266,15 @@ impl WebGlobe {
 		self.update(|globe| globe.set_ground_lighting(lighting));
 	}
 
+	/// Prefers a sharper aerial mosaic with an uncertain date over a dated acquisition.
+	pub fn prefer_ground_mosaic(&self, prefer: bool) {
+		let mut state = self.inner.borrow_mut();
+		state.ground_downloads.prefer_mosaic = prefer;
+		state.ground_downloads.unpin();
+		state.globe.camera_mut().invalidate();
+		state.request_frame();
+	}
+
 	/// Retries failed terrain, feature and ground photo downloads.
 	pub fn retry_failed_place_tiles(&self) {
 		let mut state = self.inner.borrow_mut();

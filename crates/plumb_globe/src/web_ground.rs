@@ -16,18 +16,19 @@ use crate::GroundImage;
 use crate::GroundLighting;
 use crate::Position;
 use crate::RgbaImage;
-use crate::closest_ground_capture;
 use crate::ground::MAX_GROUND_ALTITUDE;
 use crate::ground::ground_jpeg_size;
 use crate::ground::wrap;
 use crate::ground_catalogue_url;
 use crate::ground_wire::MAX_CAPTURES;
+use crate::preferred_ground_capture;
 use crate::web::State;
 
 const DISCOVERY_BYTES: usize = 84_000;
 
 #[derive(Default)]
 pub(crate) struct GroundDownloads {
+	pub(crate) prefer_mosaic: bool,
 	catalogue: Option<Catalogue>,
 	running: Option<AbortController>,
 	wanted: Option<String>,
@@ -89,23 +90,26 @@ impl GroundDownloads {
 	}
 
 	fn target(&self, centre: Position, seconds: i64) -> Option<&GroundCapture> {
-		closest_ground_capture(
+		preferred_ground_capture(
 			&self.catalogue.as_ref()?.photos,
 			centre,
 			self.pinned.unwrap_or(seconds),
+			self.prefer_mosaic,
 		)
 	}
 
 	fn neighbour(&self, centre: Position, current: i64, later: bool) -> Option<i64> {
+		let mosaic = self.target(centre, current)?.capture_through.is_some();
 		let times = self
 			.catalogue
 			.as_ref()?
 			.photos
 			.iter()
 			.filter(|photo| {
-				photo
-					.footprint()
-					.contains(centre.latitude, wrap(centre.longitude))
+				photo.capture_through.is_some() == mosaic
+					&& photo
+						.footprint()
+						.contains(centre.latitude, wrap(centre.longitude))
 			})
 			.map(|photo| photo.captured);
 		if later {
@@ -180,7 +184,9 @@ pub(crate) fn pump(state: &Rc<RefCell<State>>) {
 	let seconds = inner.globe.selected_seconds();
 	let altitude = inner.globe.camera().position().altitude;
 	if altitude >= MAX_GROUND_ALTITUDE || centre.latitude.abs() > 85.0 {
-		inner.ground_downloads = GroundDownloads::default();
+		let mut cleared = GroundDownloads::default();
+		cleared.prefer_mosaic = inner.ground_downloads.prefer_mosaic;
+		inner.ground_downloads = cleared;
 		inner.globe.clear_ground_photo();
 		return;
 	}
@@ -338,6 +344,7 @@ fn decode_capture(value: &JsValue) -> Option<GroundCapture> {
 		}
 	};
 	let overview = field(value, "overview")?;
+	let through = field(value, "capture_through")?;
 	Some(GroundCapture {
 		scene: text("scene")?,
 		source: text("source")?,
@@ -345,6 +352,11 @@ fn decode_capture(value: &JsValue) -> Option<GroundCapture> {
 		credit: text("credit")?,
 		captured: integer(&field(value, "captured")?)? as i64,
 		date_only: field(value, "date_only")?.as_bool()?,
+		capture_through: if through.is_undefined() || through.is_null() {
+			None
+		} else {
+			Some(integer(&through)? as i64)
+		},
 		native_metres: field(value, "native_metres")?.as_f64()? as f32,
 		cloud_percent: cloud("cloud_percent")?,
 		overview_cloud_percent: cloud("overview_cloud_percent")?,

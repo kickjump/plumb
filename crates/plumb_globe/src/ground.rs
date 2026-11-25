@@ -37,6 +37,26 @@ pub fn closest_ground_capture(
 	position: Position,
 	seconds: i64,
 ) -> Option<&GroundCapture> {
+	closest_capture(captures, position, seconds, None)
+}
+
+/// Chooses an acquisition of the preferred date precision, falling back when unavailable.
+/// A mosaic has a published acquisition interval rather than a verified flight date.
+pub fn preferred_ground_capture(
+	captures: &[GroundCapture],
+	position: Position,
+	seconds: i64,
+	prefer_mosaic: bool,
+) -> Option<&GroundCapture> {
+	closest_capture(captures, position, seconds, Some(prefer_mosaic))
+}
+
+fn closest_capture(
+	captures: &[GroundCapture],
+	position: Position,
+	seconds: i64,
+	mosaic: Option<bool>,
+) -> Option<&GroundCapture> {
 	captures
 		.iter()
 		.filter(|capture| {
@@ -45,22 +65,29 @@ pub fn closest_ground_capture(
 				.contains(position.latitude, wrap(position.longitude))
 		})
 		.min_by(|a, b| {
-			distance(a, seconds)
-				.cmp(&distance(b, seconds))
+			let priority = |photo: &GroundCapture| {
+				mosaic.is_some_and(|value| photo.capture_through.is_some() != value)
+			};
+			priority(a)
+				.cmp(&priority(b))
+				.then_with(|| distance(a, seconds).cmp(&distance(b, seconds)))
 				.then_with(|| {
 					a.detail
 						.metres_per_pixel
 						.total_cmp(&b.detail.metres_per_pixel)
 				})
+				.then_with(|| b.overview.is_some().cmp(&a.overview.is_some()))
 				.then_with(|| a.captured.cmp(&b.captured))
 		})
 }
 
 fn distance(capture: &GroundCapture, seconds: i64) -> u64 {
-	let end = capture
-		.captured
-		.saturating_add(if capture.date_only { 86_399 } else { 0 });
-	seconds.abs_diff(seconds.clamp(capture.captured, end))
+	let end = capture.capture_through.unwrap_or_else(|| {
+		capture
+			.captured
+			.saturating_add(if capture.date_only { 86_399 } else { 0 })
+	});
+	seconds.abs_diff(seconds.max(capture.captured).min(end))
 }
 
 pub(crate) struct GroundPhoto {
@@ -128,6 +155,63 @@ pub fn ground_jpeg_size(mut bytes: &[u8]) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn aerial_mosaic_selection_uses_a_range_and_respects_date_precision() {
+		const YEAR: i64 = 1_767_225_600;
+		let photo = GroundCapture {
+			scene: "dated".to_owned(),
+			source: "fixture".to_owned(),
+			licence: "fixture".to_owned(),
+			credit: "fixture".to_owned(),
+			captured: YEAR + 86_400,
+			date_only: false,
+			capture_through: None,
+			native_metres: 10.0,
+			cloud_percent: None,
+			overview_cloud_percent: None,
+			detail: GroundImage {
+				digest: "a".repeat(64),
+				bounds: [4.45, 51.89, 4.51, 51.95],
+				size: [1, 1],
+				bytes: 24,
+				metres_per_pixel: 10.0,
+			},
+			overview: None,
+		};
+		let mosaic = GroundCapture {
+			scene: "annual".to_owned(),
+			captured: YEAR,
+			date_only: true,
+			capture_through: Some(YEAR + 365 * 86_400 - 1),
+			..photo.clone()
+		};
+		assert!(mosaic.valid());
+		let out_of_order = GroundCapture {
+			capture_through: Some(YEAR - 1),
+			..mosaic.clone()
+		};
+		assert!(!out_of_order.valid());
+		let position = Position::new(51.92, 4.48, 2_000.0);
+		let seconds = YEAR + 250 * 86_400;
+		let photos = [photo, mosaic];
+		assert_eq!(
+			closest_ground_capture(&photos, position, seconds),
+			Some(&photos[1])
+		);
+		assert_eq!(
+			preferred_ground_capture(&photos, position, seconds, false),
+			Some(&photos[0])
+		);
+		assert_eq!(
+			preferred_ground_capture(&photos, position, seconds, true),
+			Some(&photos[1])
+		);
+		assert_eq!(
+			preferred_ground_capture(&photos[1..], position, seconds, false),
+			Some(&photos[1])
+		);
+	}
 
 	#[test]
 	fn jpeg_checks_dimensions_before_bitmap_decode() {

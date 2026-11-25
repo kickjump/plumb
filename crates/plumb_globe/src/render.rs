@@ -541,20 +541,22 @@ impl Globe {
 	}
 
 	pub(crate) fn update_imagery(&mut self, fade_in: bool) -> ImageryRequests {
-		let Some((stream, atlas)) = self.imagery.as_mut() else {
-			return ImageryRequests::default();
-		};
-		let Some(date) = self.date else {
-			return ImageryRequests::default();
-		};
-		// The local context uses the day's imagery even when the modeled scene is dark.
-		let imagery_sun = if self.ground.is_some()
-			&& self.place_style == crate::PlaceStyle::Plain
-			&& self.camera.position().altitude < crate::ground::MAX_GROUND_ALTITUDE
-		{
+		let photo = self.context_photo();
+		let date = photo
+			.filter(|capture| capture.capture_through.is_none())
+			.and_then(|capture| imagery::utc_date(capture.captured as f64))
+			.or(self.date);
+		// The local context uses daylight imagery even when the modeled scene is dark.
+		let imagery_sun = if photo.is_some() {
 			self.camera.position().to_ecef().normalize()
 		} else {
 			self.sun
+		};
+		let Some((stream, atlas)) = self.imagery.as_mut() else {
+			return ImageryRequests::default();
+		};
+		let Some(date) = date else {
+			return ImageryRequests::default();
 		};
 		let (levels, requests) = stream.update(
 			&self.camera,
@@ -583,6 +585,13 @@ impl Globe {
 		requests
 	}
 
+	fn context_photo(&self) -> Option<&crate::GroundCapture> {
+		(self.place_style == crate::PlaceStyle::Plain
+			&& self.camera.position().altitude < crate::ground::MAX_GROUND_ALTITUDE)
+			.then(|| self.ground_photo())
+			.flatten()
+	}
+
 	/// Supplies decoded 512 × 512 RGBA8 texels and the actual GIBS response metadata.
 	/// Pass `None` for unavailable, failed or unusable downloads.
 	pub fn finish_tile(&mut self, request: TileRequest, result: Option<(Observation, Vec<u8>)>) {
@@ -606,7 +615,7 @@ impl Globe {
 	pub fn imagery_at(&self, position: Position) -> ImagerySource {
 		let sun_cosine =
 			crate::earth::direction(position.latitude, position.longitude).dot(self.sun);
-		let night = sun_cosine <= 0.0;
+		let night = sun_cosine <= 0.0 && self.context_photo().is_none();
 		let fallback = if night {
 			ImagerySource::NightComposite
 		} else {

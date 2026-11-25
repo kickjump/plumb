@@ -101,6 +101,7 @@ mod browser {
 		let earlier = element(document, "previous-capture")?;
 		let later = element(document, "next-capture")?;
 		let light: HtmlSelectElement = element(document, "ground-light")?.dyn_into()?;
+		let source: HtmlSelectElement = element(document, "ground-source")?.dyn_into()?;
 		let boundary: HtmlInputElement = element(document, "photo-boundary")?.dyn_into()?;
 		let show_boundary = boundary.clone();
 		let photo_controls = [earlier.clone(), later.clone()];
@@ -113,6 +114,9 @@ mod browser {
 		let location = web_sys::window().ok_or("window unavailable")?.location();
 		let search = location.search()?;
 		let params = web_sys::UrlSearchParams::new_with_str(&search)?;
+		if params.get("ground").as_deref() == Some("mosaic") {
+			source.set_value("mosaic");
+		}
 		let preset = params.get("place");
 		let mut initial = preset
 			.as_deref()
@@ -194,6 +198,7 @@ mod browser {
 			&host,
 			[earlier, later],
 			light,
+			source,
 			boundary,
 		)?);
 		controls.extend(install_place_controls(document, &host, &params)?);
@@ -435,6 +440,7 @@ mod browser {
 		host: &Rc<WebGlobe>,
 		buttons: [Element; 2],
 		light: HtmlSelectElement,
+		source: HtmlSelectElement,
 		boundary: HtmlInputElement,
 	) -> Result<Vec<EventHandler>, JsValue> {
 		let mut controls = Vec::new();
@@ -448,9 +454,9 @@ mod browser {
 		}
 		light.set_disabled(false);
 		let control = light.clone();
-		let host = Rc::clone(host);
+		let lighting_host = Rc::clone(host);
 		let lighting = Closure::<dyn FnMut(Event)>::new(move |_| {
-			host.set_ground_lighting(if control.value() == "computed" {
+			lighting_host.set_ground_lighting(if control.value() == "computed" {
 				GroundLighting::ComputedShadows
 			} else {
 				GroundLighting::Photograph
@@ -458,6 +464,15 @@ mod browser {
 		});
 		light.add_event_listener_with_callback("change", lighting.as_ref().unchecked_ref())?;
 		controls.push(lighting);
+		source.set_disabled(false);
+		host.prefer_ground_mosaic(source.value() == "mosaic");
+		let control = source.clone();
+		let source_host = Rc::clone(host);
+		let choose = Closure::<dyn FnMut(Event)>::new(move |_| {
+			source_host.prefer_ground_mosaic(control.value() == "mosaic");
+		});
+		source.add_event_listener_with_callback("change", choose.as_ref().unchecked_ref())?;
+		controls.push(choose);
 		let checkbox = boundary.clone();
 		let show = Closure::<dyn FnMut(Event)>::new(move |_| show_photo_extent(checkbox.checked()));
 		boundary.add_event_listener_with_callback("change", show.as_ref().unchecked_ref())?;
@@ -531,7 +546,12 @@ mod browser {
 			.to_iso_string()
 			.as_string()
 			.unwrap_or_default();
-		let date = if photo.date_only {
+		let date = if photo.capture_through.is_some() {
+			format!(
+				"{} mosaic · exact flight dates unknown",
+				iso.get(..4).unwrap_or(&iso)
+			)
+		} else if photo.date_only {
 			format!(
 				"{} · time of day unavailable",
 				iso.get(..10).unwrap_or(&iso)
@@ -541,7 +561,18 @@ mod browser {
 		};
 		let elapsed = photo.captured - report.selected_seconds;
 		let minutes = elapsed.abs() / 60;
-		let offset = if photo.date_only {
+		let offset = if let Some(end) = photo.capture_through {
+			let seconds = report.selected_seconds;
+			let nearest = seconds.clamp(photo.captured, end);
+			if nearest == seconds {
+				"Selected date lies in the mosaic's published year".to_owned()
+			} else {
+				format!(
+					"{} days from the mosaic year",
+					seconds.abs_diff(nearest).div_ceil(86_400)
+				)
+			}
+		} else if photo.date_only {
 			format!(
 				"{} days from selected date",
 				(photo.captured.div_euclid(86_400) - report.selected_seconds.div_euclid(86_400))

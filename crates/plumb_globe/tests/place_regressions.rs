@@ -416,6 +416,7 @@ fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
 		credit: "fixture".to_owned(),
 		captured: DAY,
 		date_only: false,
+		capture_through: None,
 		native_metres: 10.0,
 		cloud_percent: Some(0.0),
 		overview_cloud_percent: None,

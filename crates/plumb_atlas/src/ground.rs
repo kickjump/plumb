@@ -18,6 +18,7 @@ use crate::ingest::record_coverage;
 use crate::ingest::store_tile;
 use crate::ingest::upsert_source;
 use crate::schema::AtlasGroundPhoto;
+use crate::schema::AtlasSource;
 use crate::schema::AtlasTile;
 use crate::schema::NewAtlasGroundPhoto;
 use crate::types::BBox;
@@ -77,6 +78,9 @@ impl GroundCollection {
 			provider::Source::Naip => {
 				provider::naip_scene(self)?;
 			}
+			provider::Source::Pdok => {
+				provider::pdok_scene(self)?;
+			}
 			provider::Source::Sentinel2
 				if self
 					.scene
@@ -128,7 +132,7 @@ pub(crate) fn source_records() -> Vec<SourceRecord> {
 		.collect()
 }
 
-/// Collects JPEG cut-outs without storing full upstream scenes. Requires GDAL on the operator's PATH.
+/// Collects JPEG cut-outs without storing full upstream scenes. COG sources require GDAL.
 ///
 /// # Errors
 /// Returns an error for an invalid request, an upstream failure, or a failed publication.
@@ -152,18 +156,21 @@ pub async fn collect_ground(
 		if let Some(photo) = existing {
 			captures.push(photo.manifest.0);
 		} else {
-			let (Some((capture, images)), scene) = tokio::task::spawn_blocking({
+			let acquired_at = scene.acquired;
+			let photo = if let provider::Raster::Pdok { year, .. } = &scene.raster {
+				Some(raster::prepare_pdok(http, &scene, request, *year).await?)
+			} else {
 				let request = request.clone();
-				move || raster::prepare(&scene, &request).map(|result| (result, scene))
-			})
-			.await
-			.map_err(|error| error.to_string())??
-			else {
+				tokio::task::spawn_blocking(move || raster::prepare(&scene, &request))
+					.await
+					.map_err(|error| error.to_string())??
+			};
+			let Some((capture, images)) = photo else {
 				continue;
 			};
 			prepared.push(PreparedCapture {
 				key,
-				acquired_at: scene.acquired,
+				acquired_at,
 				capture: capture.clone(),
 				images,
 			});
@@ -220,6 +227,10 @@ async fn publish(
 		}
 		let footprint = photo_bbox(capture.footprint())?;
 		let label = capture.scene.clone();
+		let through = capture
+			.capture_through
+			.and_then(|time| DateTime::from_timestamp(time, 0))
+			.unwrap_or(acquired_at);
 		let items = images.len() as i64;
 		for (image, data) in images {
 			store_tile(
@@ -258,7 +269,7 @@ async fn publish(
 			LAYER,
 			footprint,
 			Some(acquired_at),
-			Some(acquired_at),
+			Some(through),
 			Some(acquired_at),
 			"complete",
 			items,
@@ -324,26 +335,56 @@ pub(crate) async fn discover(
 	at: DateTime<Utc>,
 ) -> leptoskit_db::Result<Vec<GroundCapture>> {
 	let footprint = bbox.to_geography_polygon();
+	let pdok = AtlasSource::query()
+		.filter(|row| row.slug.eq("pdok".to_owned()))
+		.first(db)
+		.await?;
 	let before = AtlasGroundPhoto::query()
 		.filter(|row| row.footprint.intersects(&footprint) & row.captured_at.lte(at))
 		.order_by(|row| row.captured_at.desc())
 		.order_by(|row| row.capture_key.asc())
-		.limit(MAX_CAPTURES / 2)
+		.limit(MAX_CAPTURES / 2 - 1)
 		.all(db)
 		.await?;
 	let after = AtlasGroundPhoto::query()
 		.filter(|row| row.footprint.intersects(&footprint) & row.captured_at.gt(at))
 		.order_by(|row| row.captured_at.asc())
 		.order_by(|row| row.capture_key.asc())
-		.limit(MAX_CAPTURES / 2)
+		.limit(MAX_CAPTURES / 2 - 1)
 		.all(db)
 		.await?;
-	Ok(before
-		.into_iter()
-		.rev()
-		.chain(after)
-		.map(|row| row.manifest.0)
-		.collect())
+	let mut rows = before.into_iter().rev().chain(after).collect::<Vec<_>>();
+	if let Some(pdok) = pdok {
+		let before = AtlasGroundPhoto::query()
+			.filter(|row| {
+				row.source_id.eq(pdok.id)
+					& row.footprint.intersects(&footprint)
+					& row.captured_at.lte(at)
+			})
+			.order_by(|row| row.captured_at.desc())
+			.order_by(|row| row.capture_key.asc())
+			.first(db)
+			.await?;
+		let after = AtlasGroundPhoto::query()
+			.filter(|row| {
+				row.source_id.eq(pdok.id)
+					& row.footprint.intersects(&footprint)
+					& row.captured_at.gt(at)
+			})
+			.order_by(|row| row.captured_at.asc())
+			.order_by(|row| row.capture_key.asc())
+			.first(db)
+			.await?;
+		for row in before.into_iter().chain(after) {
+			if !rows
+				.iter()
+				.any(|listed| listed.capture_key == row.capture_key)
+			{
+				rows.push(row);
+			}
+		}
+	}
+	Ok(rows.into_iter().map(|row| row.manifest.0).collect())
 }
 
 #[cfg(test)]
