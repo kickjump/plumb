@@ -264,9 +264,9 @@ pub fn Readout(
 				.child(
 					View()
 						.class("relative px-2 py-1")
+						.test_id("readout-metric")
 						.child(ink::ellipse(92.0, 41.0, ink::THEME.ink(), None, 77))
-						.child(lettering::lettering(model.metric, 28, color::INK))
-						.test_id("readout-metric"),
+						.child(lettering::lettering(model.metric, 28, color::INK)),
 				)
 				.child(Text(model.unit).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))),
 		)
@@ -340,6 +340,7 @@ pub fn Readout(
 		} else {
 			"relative gap-2 p-2"
 		})
+		.test_id("readout")
 		.child(if model.state.is_moved() {
 			ink::dashed_slip()
 		} else {
@@ -351,7 +352,6 @@ pub fn Readout(
 				.is_moved()
 				.then(|| Text("Your push").class(classes(&[Step::Xs.class(), Tone::Ink.class()]))),
 		)
-		.test_id("readout")
 		.child(
 			View()
 				.class("flex-row items-start gap-3")

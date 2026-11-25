@@ -155,14 +155,14 @@ pub fn Omnibox(
 			"relative flex-row items-center min-h-[52px] px-1 gap-1",
 			color::SURFACE.bg,
 		]))
+		.test_id("omnibox")
 		.child(ink::frame(
 			390.0,
 			52.0,
 			ink::CONTROL,
 			if floating { 154 } else { 155 },
 			None,
-		))
-		.test_id("omnibox");
+		));
 
 	let filter = matches!(&mode, OmniboxMode::Filter { .. });
 	match mode {

@@ -68,6 +68,7 @@ fn preset_button(
 	Pressable(label)
 		.class("relative min-h-11 px-3 py-1 justify-center items-center")
 		.aria_pressed(active)
+		.on_press(on_press)
 		.child(ink::frame(
 			108.0,
 			46.0,
@@ -79,7 +80,6 @@ fn preset_button(
 		.children(
 			value.map(|value| Text(value).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))),
 		)
-		.on_press(on_press)
 }
 
 /// The legend under "Try to break it": the reported tick, the possible zone and the beyond zone,

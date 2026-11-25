@@ -45,6 +45,14 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	pointer-events: none;
 }
 
+#plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
+	background: #fffaf0;
+}
+
+[data-lk-appearance="dark"] #plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
+	background: #2b2630;
+}
+
 :where(button, a, input, [tabindex]):focus-visible {
 	outline: 2px solid #7a695f;
 	outline-offset: 2px;
