@@ -115,8 +115,8 @@ their sources. Declare every explanation presented by a stop.
 
 All playback and exports use `CaseDocument::walkthrough_playback()`. Alongside
 each declared explanation, show the generated `does_not_fit` rows, their text
-and their own citations. Show “No contrary evidence is recorded in this matrix”
-when the playback result is `NoneRecorded`. Show the closing balance for
+and their own citations. Show `NO_CONTRARY_EVIDENCE_NOTE` when the playback
+result is `NoneRecorded`. Show the closing balance for
 explanations the author did not declare. The balance comes from the current
 matrix. Give each row it uses a unique stable `id` next to `text`, `source_ids`
 and `fits`. Old rows can omit IDs. Review how the case classifies or omits

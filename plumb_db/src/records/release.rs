@@ -127,14 +127,17 @@ impl Case {
 		let release = release.ok_or_else(release_required)?;
 		let authorised = match release.source {
 			ReleaseSource::Owner(owner) => {
-				self.owner_id == Some(owner)
+				let signed_in_owner = self.owner_id == Some(owner)
 					&& cx
 						.context()
 						.and_then(|context| context.get::<SignedIn>())
-						.is_some_and(|caller| caller.account == owner)
-					&& old.is_some_and(|row| {
-						row.owner_id == self.owner_id && row.document.0 == self.document.0
-					})
+						.is_some_and(|caller| caller.account == owner);
+				if signed_in_owner && let Some(row) = old.filter(|row| row.owner_id == Some(owner))
+				{
+					row.document.0.revision().map_err(case_field_error)? == revision
+				} else {
+					false
+				}
 			}
 			ReleaseSource::MergedBundle => {
 				cx.reason() == Some(BUNDLE_IMPORT)

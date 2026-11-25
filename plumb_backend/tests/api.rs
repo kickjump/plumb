@@ -6,7 +6,9 @@ use http_body_util::BodyExt;
 use leptoskit::auth::Auth;
 use leptoskit::auth::Keys;
 use leptoskit::auth::Mailbox;
+use leptoskit::db::Connection;
 use leptoskit::db::Db;
+use leptoskit::db::Statement;
 use leptoskit::server::axum::Router;
 use leptoskit::server::axum::body::Body;
 use leptoskit::server::axum::http::Request;
@@ -789,4 +791,37 @@ async fn case_writes_use_the_explainer_renderer() {
 		.await
 		.unwrap_err();
 	assert!(error.to_string().contains("explainers[0].body"), "{error}");
+}
+
+#[tokio::test]
+async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
+	let server = Server::start().await;
+	plumb_backend::publish_bundled_cases(&server.db)
+		.await
+		.unwrap();
+	server
+		.db
+		.system("simulate a newer stored case format")
+		.execute(Statement::new(
+			"UPDATE cases SET document = ?1 WHERE slug = ?2",
+			vec![
+				r#"{"version": 3, "future_section": {}}"#.into(),
+				"starship-flight-15".into(),
+			],
+		))
+		.await
+		.unwrap();
+
+	let result = server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": "starship-flight-15"}),
+			StatusCode::CONFLICT,
+		)
+		.await;
+	assert_eq!(
+		FnError::from_wire(&result).code(),
+		Some("case_needs_newer_reader")
+	);
 }

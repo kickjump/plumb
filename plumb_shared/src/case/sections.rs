@@ -24,6 +24,9 @@ pub const LEDGER_EPISTEMIC_NOTE: &str = "Motive is not proof. Gains, losses, and
 /// Shown beside every set of precedents.
 pub const PRECEDENT_SELECTION_NOTE: &str = "These examples were selected for context. They do not establish how often either account fails.";
 
+/// Shown when an explanation has no contrary rows in the case's matrix.
+pub const NO_CONTRARY_EVIDENCE_NOTE: &str = "No contrary evidence is recorded in this matrix.";
+
 /// Who authored or contributed to a case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

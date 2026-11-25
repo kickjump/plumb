@@ -324,7 +324,7 @@ impl EvidenceRows {
 
 	/// The observations in display order.
 	pub fn iter(&self) -> impl Iterator<Item = &Evidence> {
-		self.0.iter().map(|row| &row.observation)
+		self.into_iter()
 	}
 
 	/// The observations with their stable IDs, in display order.
@@ -339,6 +339,18 @@ impl EvidenceRows {
 	/// Panics when `index` is outside the matrix.
 	pub fn remove(&mut self, index: usize) -> Evidence {
 		self.0.remove(index).observation
+	}
+}
+
+impl<'a> IntoIterator for &'a EvidenceRows {
+	type IntoIter = std::iter::Map<
+		std::slice::Iter<'a, IdentifiedEvidence>,
+		fn(&'a IdentifiedEvidence) -> &'a Evidence,
+	>;
+	type Item = &'a Evidence;
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.0.iter().map(|row| &row.observation)
 	}
 }
 

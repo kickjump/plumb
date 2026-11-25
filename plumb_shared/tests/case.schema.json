@@ -1,19 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CaseDocument",
-  "description": "A complete editorial case, independent of ownership and publication status.",
+  "description": "A complete editorial case. Visibility and release records belong to the store.",
   "type": "object",
   "properties": {
-    "authorship": {
-      "description": "Who authored the case, whether a person has reviewed it, and whether it is a draft.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/CaseAuthorship"
-        },
-        {
-          "type": "null"
-        }
-      ]
+    "authors": {
+      "description": "Declared authors. The store does not use these bylines as proof of identity.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Author"
+      }
     },
     "claims": {
       "description": "Statements under examination, in display order.",
@@ -22,23 +18,9 @@
         "$ref": "#/$defs/Claim"
       }
     },
-    "corpus": {
-      "description": "Bounded atlas queries around the case and items pinned by link and ID.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ContextCorpus"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "evidence": {
       "description": "Observations and what they establish for every hypothesis, in matrix row order.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Evidence"
-      }
+      "$ref": "#/$defs/EvidenceRows"
     },
     "explainers": {
       "description": "Agent-written interactive explainers in `leptoskit_agent_ui` markup.",
@@ -74,7 +56,7 @@
       "$ref": "#/$defs/Place"
     },
     "precedents": {
-      "description": "Historical precedents in both directions, with their selection rule.",
+      "description": "Illustrative historical precedents in both directions.",
       "anyOf": [
         {
           "$ref": "#/$defs/PrecedentSet"
@@ -176,12 +158,9 @@
           "description": "Specific name of the state, organisation, office, or individual.",
           "type": "string"
         },
-        "source_ids": {
-          "description": "Sources establishing this actor's identity and role, by source ID.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "source_id": {
+          "description": "Citation establishing this actor's identity and role.",
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -189,7 +168,7 @@
         "id",
         "name",
         "entity",
-        "source_ids"
+        "source_id"
       ]
     },
     "ActorEntity": {
@@ -326,7 +305,7 @@
       ]
     },
     "BenefitsLedger": {
-      "description": "Who gained, lost, and acted under every hypothesis in the case.\n\nMotive is not proof: every ledger carries [`LEDGER_EPISTEMIC_NOTE`] verbatim\nand covers every hypothesis symmetrically (including the official account,\nor explicitly recording that it is missing).",
+      "description": "Who gained, lost, and acted under every hypothesis in the case.\n\nDisplay [`LEDGER_EPISTEMIC_NOTE`] beside this ledger.",
       "type": "object",
       "properties": {
         "actors": {
@@ -343,10 +322,6 @@
             "$ref": "#/$defs/HypothesisLedger"
           }
         },
-        "epistemic_note": {
-          "description": "Mandatory notice visible to readers; must match [`LEDGER_EPISTEMIC_NOTE`].",
-          "type": "string"
-        },
         "official_account": {
           "description": "Which hypothesis represents the official account, or why it is missing.",
           "$ref": "#/$defs/OfficialAccountRef"
@@ -354,43 +329,9 @@
       },
       "additionalProperties": false,
       "required": [
-        "epistemic_note",
         "official_account",
         "actors",
         "by_hypothesis"
-      ]
-    },
-    "CaseAuthorship": {
-      "description": "Authorship, human review status, and draft/published state of a case.",
-      "type": "object",
-      "properties": {
-        "authors": {
-          "description": "People and/or agents who authored the case (at least one).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Author"
-          }
-        },
-        "publication": {
-          "description": "Whether the case is still a draft or has been published by a person.",
-          "$ref": "#/$defs/PublicationStatus"
-        },
-        "review": {
-          "description": "Record of human review, when a person has reviewed the case.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HumanReview"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "authors",
-        "publication"
       ]
     },
     "CaseSource": {
@@ -545,207 +486,6 @@
         }
       ]
     },
-    "ContextCorpus": {
-      "description": "Questions put to Plumb's atlas store around the case, plus pinned events and\npinned publications kept strictly separate.",
-      "type": "object",
-      "properties": {
-        "pinned_events": {
-          "description": "World events pinned by atlas source and ID (catalogue records of occurrences).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PinnedEvent"
-          }
-        },
-        "pinned_publications": {
-          "description": "News items pinned by link and atlas ID (publication evidence only, never article copies).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PinnedPublication"
-          }
-        },
-        "publication_note": {
-          "description": "Epistemic notice keeping publication evidence separate from evidence of occurrence.\nRequired to match [`CORPUS_PUBLICATION_NOTE`] whenever any news query or pinned\npublication is present.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "queries": {
-          "description": "Bounded atlas queries asked for this case (at least one).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CorpusQuery"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "queries"
-      ]
-    },
-    "CorpusEventKind": {
-      "description": "World-event category matching `plumb_atlas::events::EventKind`.",
-      "oneOf": [
-        {
-          "description": "Seismic event.",
-          "type": "string",
-          "const": "earthquake"
-        },
-        {
-          "description": "Cyclone, hurricane, typhoon, or severe storm.",
-          "type": "string",
-          "const": "storm"
-        },
-        {
-          "description": "Wildfire or large vegetation fire.",
-          "type": "string",
-          "const": "wildfire"
-        },
-        {
-          "description": "Volcanic eruption or unrest.",
-          "type": "string",
-          "const": "volcanic_activity"
-        },
-        {
-          "description": "Orbital or suborbital rocket or spacecraft launch.",
-          "type": "string",
-          "const": "launch"
-        },
-        {
-          "description": "Military clash, strike, or armed attack.",
-          "type": "string",
-          "const": "armed_conflict"
-        },
-        {
-          "description": "Public demonstration, rally, strike, or civil unrest.",
-          "type": "string",
-          "const": "protest"
-        },
-        {
-          "description": "Election, treaty, legislative action, coup, or diplomatic milestone.",
-          "type": "string",
-          "const": "political_event"
-        },
-        {
-          "description": "Natural or industrial disaster.",
-          "type": "string",
-          "const": "disaster"
-        },
-        {
-          "description": "Event outside the categories above.",
-          "type": "string",
-          "const": "other"
-        }
-      ]
-    },
-    "CorpusQuery": {
-      "description": "A bounded question put to Plumb's atlas event or news store.",
-      "oneOf": [
-        {
-          "description": "World-events query matching `atlas::events_nearby` and `atlas::event_counts_by_day`.",
-          "type": "object",
-          "properties": {
-            "area": {
-              "description": "Optional geographic centre and radius in kilometres.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/SearchArea"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "event_kinds": {
-              "description": "Optional filter of event kinds (empty means all kinds).",
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/CorpusEventKind"
-              }
-            },
-            "id": {
-              "description": "Identifier unique among this corpus's queries.",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "events"
-            },
-            "note": {
-              "description": "Optional note explaining why this window was queried.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "source_slug": {
-              "description": "Optional atlas source slug filter (for example `usgs-earthquakes`).",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "time": {
-              "description": "Inclusive UTC window queried.",
-              "$ref": "#/$defs/TimeRange"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "id",
-            "time"
-          ]
-        },
-        {
-          "description": "News-coverage query matching `atlas::stored_news_for_query` and `atlas::news_summary`.",
-          "type": "object",
-          "properties": {
-            "area": {
-              "description": "Optional geographic focus (place and radius in kilometres).",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/SearchArea"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "id": {
-              "description": "Identifier unique among this corpus's queries.",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "news"
-            },
-            "note": {
-              "description": "Optional note explaining why this subject window was queried.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "subject": {
-              "description": "Subject query string (1 to 120 characters, no control characters).",
-              "type": "string"
-            },
-            "time": {
-              "description": "Inclusive UTC window queried.",
-              "$ref": "#/$defs/TimeRange"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "id",
-            "subject",
-            "time"
-          ]
-        }
-      ]
-    },
     "EventTime": {
       "description": "An instant or interval, with its times in UTC.",
       "type": "object",
@@ -769,36 +509,6 @@
         "start"
       ]
     },
-    "Evidence": {
-      "description": "A piece of evidence and its fit with each hypothesis.",
-      "type": "object",
-      "properties": {
-        "fits": {
-          "description": "One judgement per hypothesis, keyed by hypothesis ID.",
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/Fit"
-          }
-        },
-        "source_ids": {
-          "description": "Supporting sources, by source ID.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "text": {
-          "description": "Description of the observation.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "text",
-        "source_ids",
-        "fits"
-      ]
-    },
     "EvidenceCheck": {
       "description": "An open evidence question attached to a claim.",
       "type": "object",
@@ -818,8 +528,15 @@
         "would_settle"
       ]
     },
+    "EvidenceRows": {
+      "description": "Matrix rows in display order. Existing UI code can still read observations directly.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IdentifiedEvidence"
+      }
+    },
     "Explainer": {
-      "description": "An interactive explainer stored as `leptoskit_agent_ui` Markdown-with-components\nmarkup.\n\nData, never code: validated against the built-in `leptoskit_agent_ui`\ncomponent registry, class restrictions, formula grammar, size limits, and\nweb-URL limits.",
+      "description": "An interactive explainer stored as `leptoskit_agent_ui` Markdown-with-components\nmarkup.",
       "type": "object",
       "properties": {
         "body": {
@@ -910,33 +627,6 @@
         "altitude_m"
       ]
     },
-    "HumanReview": {
-      "description": "Record of a human review of the case.",
-      "type": "object",
-      "properties": {
-        "note": {
-          "description": "Optional note on what the reviewer checked.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "reviewed_at": {
-          "description": "UTC timestamp when the person completed the review.",
-          "type": "string",
-          "format": "date-time"
-        },
-        "reviewer": {
-          "description": "Name or handle of the person who reviewed the case.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "reviewer",
-        "reviewed_at"
-      ]
-    },
     "Hypothesis": {
       "description": "One competing explanation in the evidence matrix.",
       "type": "object",
@@ -1005,6 +695,43 @@
             "reason"
           ]
         }
+      ]
+    },
+    "IdentifiedEvidence": {
+      "description": "Evidence with the stable identifier introduced in version 2.",
+      "type": "object",
+      "properties": {
+        "fits": {
+          "description": "One judgement per hypothesis, keyed by hypothesis ID.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Fit"
+          }
+        },
+        "id": {
+          "description": "Stable within the case. Older rows may omit it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ids": {
+          "description": "Supporting sources, by source ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "Description of the observation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "source_ids",
+        "fits"
       ]
     },
     "InputAssumption": {
@@ -1117,12 +844,9 @@
           "description": "Whether this entry records a gain, a loss, or an action.",
           "$ref": "#/$defs/LedgerEntryKind"
         },
-        "source_ids": {
-          "description": "Supporting sources, by source ID (at least one).",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "source_id": {
+          "description": "Citation supporting this specific gain, loss, or action.",
+          "type": "string"
         },
         "summary": {
           "description": "Plain statement of the documented gain, loss, or action.",
@@ -1134,7 +858,7 @@
         "actor_id",
         "kind",
         "summary",
-        "source_ids"
+        "source_id"
       ]
     },
     "LedgerEntryKind": {
@@ -1157,19 +881,19 @@
         }
       ]
     },
-    "NarrationLine": {
-      "description": "One spoken narration line and the case claims or sources that support it.",
+    "NarratedSentence": {
+      "description": "One spoken sentence and its citations.",
       "type": "object",
       "properties": {
         "claim_ids": {
-          "description": "Claims in this case backing this line, by claim ID.",
+          "description": "Claims in this case cited for this sentence, by claim ID.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "source_ids": {
-          "description": "Sources in this case backing this line, by source ID.",
+          "description": "Sources in this case cited for this sentence, by source ID.",
           "type": "array",
           "items": {
             "type": "string"
@@ -1196,6 +920,10 @@
               "description": "ID of the hypothesis representing the official account.",
               "type": "string"
             },
+            "source_id": {
+              "description": "Citation identifying the issuing authority and what it said.",
+              "type": "string"
+            },
             "status": {
               "type": "string",
               "const": "included"
@@ -1204,7 +932,8 @@
           "additionalProperties": false,
           "required": [
             "status",
-            "hypothesis_id"
+            "hypothesis_id",
+            "source_id"
           ]
         },
         {
@@ -1261,98 +990,6 @@
         "inputs",
         "assumptions",
         "dials"
-      ]
-    },
-    "PinnedEvent": {
-      "description": "One world event pinned from Plumb's atlas store by source and ID.",
-      "type": "object",
-      "properties": {
-        "note": {
-          "description": "Short note on why this event was pinned to the case.",
-          "type": "string"
-        },
-        "query_id": {
-          "description": "Optional ID of the `events` query in `corpus.queries` that surfaced this record.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source_event_id": {
-          "description": "Upstream event identifier within that atlas source.",
-          "type": "string"
-        },
-        "source_slug": {
-          "description": "Atlas source slug (for example `usgs-earthquakes`).",
-          "type": "string"
-        },
-        "url": {
-          "description": "Optional HTTP(S) reference link for the catalogue record.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "source_slug",
-        "source_event_id",
-        "note"
-      ]
-    },
-    "PinnedPublication": {
-      "description": "One published news item pinned from Plumb's atlas store by link and ID.\n\nEvidence that something was published, not that it happened. Never stores\ncopies of article text.",
-      "type": "object",
-      "properties": {
-        "atlas_item_id": {
-          "description": "Stable item identifier in the atlas store (such as `atlas_news_items.item_key`).",
-          "type": "string"
-        },
-        "headline": {
-          "description": "Published headline (bounded; never full article text).",
-          "type": "string"
-        },
-        "note": {
-          "description": "Short note explaining why this publication is relevant as publication evidence.",
-          "type": "string"
-        },
-        "published_at": {
-          "description": "Publication or first-seen timestamp in UTC, when known.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "publisher": {
-          "description": "Publisher or outlet name.",
-          "type": "string"
-        },
-        "query_id": {
-          "description": "Optional ID of the `news` query in `corpus.queries` that surfaced this item.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source_slug": {
-          "description": "Atlas source slug (for example `gdelt-doc-2`).",
-          "type": "string"
-        },
-        "url": {
-          "description": "Published article HTTP(S) URL.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "source_slug",
-        "atlas_item_id",
-        "url",
-        "publisher",
-        "headline",
-        "note"
       ]
     },
     "Place": {
@@ -1419,8 +1056,15 @@
           }
         },
         "time_to_resolution": {
-          "description": "How long it took for that to emerge.",
-          "$ref": "#/$defs/ResolutionSpan"
+          "description": "How long it took for that to emerge, when resolved and known.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolutionSpan"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Short display title of the historical event.",
@@ -1437,7 +1081,6 @@
         "title",
         "claimed_at_the_time",
         "what_turned_out",
-        "time_to_resolution",
         "outcome",
         "source_ids"
       ]
@@ -1462,58 +1105,8 @@
         }
       ]
     },
-    "PrecedentSelection": {
-      "description": "How the precedents in a case were selected.\n\nOnly an exhaustive selection with a stated inclusion rule may carry a rate note.",
-      "oneOf": [
-        {
-          "description": "Hand-picked examples chosen for context; cannot present a statistical rate.",
-          "type": "object",
-          "properties": {
-            "criterion": {
-              "description": "Plain explanation of how these examples were picked and why they are not a rate.",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "illustrative"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "criterion"
-          ]
-        },
-        {
-          "description": "Defined by a reproducible, exhaustive rule over a stated population and time window.",
-          "type": "object",
-          "properties": {
-            "inclusion_rule": {
-              "description": "Reproducible inclusion rule stating population, time span, and criteria.",
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "exhaustive"
-            },
-            "rate_note": {
-              "description": "Optional rate statement scoped strictly to the stated inclusion rule.",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "inclusion_rule"
-          ]
-        }
-      ]
-    },
     "PrecedentSet": {
-      "description": "Historical precedents collected for a case, with their selection rule.",
+      "description": "Illustrative historical precedents collected for a case.",
       "type": "object",
       "properties": {
         "items": {
@@ -1523,14 +1116,16 @@
             "$ref": "#/$defs/Precedent"
           }
         },
-        "selection": {
-          "description": "How this set was chosen, and whether an exhaustive inclusion rule permits a rate.",
-          "$ref": "#/$defs/PrecedentSelection"
+        "missing_direction_reason": {
+          "description": "Why one outcome direction is absent, when the set only has one.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "selection",
         "items"
       ]
     },
@@ -1577,50 +1172,6 @@
         }
       ]
     },
-    "PublicationStatus": {
-      "description": "Editorial publication status of a case.\n\nAnything drafted with an agent remains a draft until a person reviews and\npublishes it.",
-      "oneOf": [
-        {
-          "description": "Unpublished draft; required for any agent-drafted case until a person publishes it.",
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "draft"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "status"
-          ]
-        },
-        {
-          "description": "Published by a named person.",
-          "type": "object",
-          "properties": {
-            "published_at": {
-              "description": "UTC timestamp when the person published the case.",
-              "type": "string",
-              "format": "date-time"
-            },
-            "published_by": {
-              "description": "Name or handle of the person who published the case.",
-              "type": "string"
-            },
-            "status": {
-              "type": "string",
-              "const": "published"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "status",
-            "published_by",
-            "published_at"
-          ]
-        }
-      ]
-    },
     "ResolutionSpan": {
       "description": "How long it took for later evidence to clarify what happened.",
       "type": "object",
@@ -1636,37 +1187,12 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
-        },
-        "note": {
-          "description": "Plain-language description of the timeline (for example, `\"14 days until the log check\"`).",
-          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
         "min_days",
-        "max_days",
-        "note"
-      ]
-    },
-    "SearchArea": {
-      "description": "Geographic centre and search radius in kilometres for a corpus query.",
-      "type": "object",
-      "properties": {
-        "place": {
-          "description": "Centre point and display label.",
-          "$ref": "#/$defs/Place"
-        },
-        "radius_km": {
-          "description": "Geodesic radius in kilometres (`> 0` and `<= 20,050`).",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "place",
-        "radius_km"
+        "max_days"
       ]
     },
     "SourceKind": {
@@ -1725,27 +1251,6 @@
         "high"
       ]
     },
-    "TimeRange": {
-      "description": "Inclusive UTC time window `[start, end]` queried in the atlas store.",
-      "type": "object",
-      "properties": {
-        "end": {
-          "description": "Inclusive end of the window (UTC).",
-          "type": "string",
-          "format": "date-time"
-        },
-        "start": {
-          "description": "Inclusive start of the window (UTC).",
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "start",
-        "end"
-      ]
-    },
     "Unknown": {
       "description": "An unresolved question and how it might be answered.",
       "type": "object",
@@ -1782,7 +1287,7 @@
       ]
     },
     "Walkthrough": {
-      "description": "A narrated, camera-directed walkthrough stored purely as data.\n\nContains no scripting, markup, or remote resources, and cannot present a\nhypothesis while omitting contrary (`does_not_fit`) evidence from the case.",
+      "description": "A narrated, camera-directed walkthrough stored purely as data.",
       "type": "object",
       "properties": {
         "steps": {
@@ -1907,15 +1412,6 @@
           "format": "uint32",
           "minimum": 0
         },
-        "evidence_indices": {
-          "description": "Rows of `CaseDocument.evidence` covered by this step, by 0-based index.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
-          }
-        },
         "hypothesis_ids": {
           "description": "Explanations presented in this step, by hypothesis ID.",
           "type": "array",
@@ -1940,8 +1436,11 @@
           "format": "date-time"
         },
         "narration": {
-          "description": "Spoken narration line and its supporting claims or sources.",
-          "$ref": "#/$defs/NarrationLine"
+          "description": "Spoken sentences, each with its own claim or source citations.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NarratedSentence"
+          }
         },
         "paths": {
           "description": "Paths visible on the globe during this step.",
