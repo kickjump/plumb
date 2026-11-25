@@ -393,3 +393,83 @@ fn robustness_can_sample_a_numerical_instrument() {
 		a.varied.iter().filter(|v| v.range.is_ordered()).count()
 	);
 }
+
+// ---- re-planned steering ---------------------------------------------------------------------
+
+#[test]
+fn a_break_point_on_thrust_reflects_what_the_vehicle_could_do_not_a_plan_tuned_for_the_nominal() {
+	let ship = plumb_engine::vehicles::starship_v3();
+	let base = ship.inputs_for(InstrumentId::LaunchAscent);
+	let find = |search: f64| {
+		break_point(&BreakPointRequest {
+			instrument: InstrumentId::LaunchAscent,
+			inputs: base.clone().with("steering_search", search),
+			key: "stage1_thrust_vac".to_owned(),
+			goal: BreakGoal::Breaks,
+			reported: None,
+			plausible: ship.span("stage1_thrust_vac"),
+		})
+		.unwrap()
+		.below
+		.expect("a weak enough first stage cannot reach orbit")
+		.value
+	};
+	let fixed = find(0.0);
+	let replanned = find(1.0);
+	// With a plan that is re-made for the pushed thrust the vehicle tolerates a much larger fall.
+	assert!(
+		replanned < 0.85 * fixed,
+		"re-planned {replanned} N against fixed {fixed} N"
+	);
+	assert!(replanned > 40.0e6, "but it is not free: {replanned} N");
+}
+
+#[test]
+fn re_planning_never_does_worse_than_the_plan_it_starts_from() {
+	let mut rng = plumb_engine::rng::Sampler::new(5);
+	for p in [
+		plumb_engine::vehicles::falcon_9_block_5(),
+		plumb_engine::vehicles::starship_v3(),
+	] {
+		let mut base = p.inputs_for(InstrumentId::LaunchAscent);
+		if p.id == "falcon_9_block_5" {
+			base.set("payload_mass", 15_000.0);
+		}
+		for _ in 0..4 {
+			let scale = 0.8 + 0.4 * rng.next_f64();
+			let perturbed = base.clone().with(
+				"stage1_thrust_vac",
+				base.get("stage1_thrust_vac").unwrap() * scale,
+			);
+			let u = |search: f64| {
+				evaluate(
+					InstrumentId::LaunchAscent,
+					&perturbed.clone().with("steering_search", search),
+				)
+				.unwrap()
+				.margins
+				.iter()
+				.map(|m| m.utilisation)
+				.fold(0.0, f64::max)
+			};
+			assert!(u(1.0) <= u(0.0) + 0.005, "{} at thrust x{scale}", p.id);
+		}
+	}
+}
+
+#[test]
+fn one_ascent_evaluation_is_fast_enough_to_run_while_a_dial_moves() {
+	// About 30 ms in a release build (it runs live as a person moves a dial). Debug builds are far slower, so
+	// the bound is only enforced when optimisation is on.
+	let ship = plumb_engine::vehicles::saturn_v();
+	let inputs = ship.inputs_for(InstrumentId::LaunchAscent);
+	let runs = 5;
+	let start = std::time::Instant::now();
+	for _ in 0..runs {
+		evaluate(InstrumentId::LaunchAscent, &inputs).unwrap();
+	}
+	let each = start.elapsed() / runs;
+	if !cfg!(debug_assertions) {
+		assert!(each.as_millis() <= 45, "{each:?} per run");
+	}
+}

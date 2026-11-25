@@ -262,6 +262,7 @@ pub fn arrival_time(radius: f64, w: f64, c0: f64) -> f64 {
 	r_min / (c0 * 5.0) + sum * h / 3.0
 }
 
+#[allow(clippy::unnecessary_wraps)]
 pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let kind = r.v("propellant_type").round();
 	let p_mass = r.v("propellant_mass");

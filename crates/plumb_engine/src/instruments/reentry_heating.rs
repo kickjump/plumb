@@ -112,8 +112,8 @@ pub const SHIELDS: [Shield; 5] = [
 	Shield {
 		code: 3,
 		name: "carbon–carbon like the Space Shuttle's nose cap and wing edges",
-		limit: Limit::Temperature(1_783.0),
-		source: "Space Shuttle reinforced carbon–carbon withstood temperatures up to 1 510 °C",
+		limit: Limit::Temperature(1_923.0),
+		source: "Space Shuttle reinforced carbon–carbon is rated to 1 510 °C, and the nose cap and wing edges saw the 1 650 °C of reentry and survived; the higher figure is used",
 		url: "https://en.wikipedia.org/wiki/Space_Shuttle_thermal_protection_system",
 	},
 	Shield {
@@ -312,6 +312,7 @@ fn enter(b: &Body, nose: f64, h0: f64, v0: f64, angle: f64) -> Entry {
 	e
 }
 
+#[allow(clippy::unnecessary_wraps)]
 pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let (v0, angle, h0) = (
 		r.v("entry_speed"),
@@ -504,7 +505,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let best = peak_flux * (1.0 - HEATING_MODEL_ERROR);
 	let summary = move |verdict: Verdict, m: &[Margin]| {
 		let core = format!(
-			"On the way in the body is slowed by up to {}, its nose is heated at up to {} (a total of {} per square metre of nose) and {} was taken to protect it, which has survived {}",
+			"On the way in the body is slowed by up to {}, and its nose is heated at up to {} (a total of {} per square metre of nose); its shield is {}, which has survived {}",
 			Unit::GForce.show(peak_load),
 			Unit::HeatFlux.show(peak_flux),
 			Unit::HeatLoad.show(heat_load),

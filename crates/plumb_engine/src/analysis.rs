@@ -495,6 +495,9 @@ pub struct Robustness {
 /// What a robustness number means; carried in every [`Robustness`].
 pub const ROBUSTNESS_MEANING: &str = "This is the share of sampled combinations of plausible input values under which the check still stands. It shows how much room the physics leaves. It is not the probability that the event happened.";
 
+/// The inputs sampled and the keys they come from.
+type SamplingPlan<'a> = (Vec<(&'a InputSpec, Span)>, BTreeSet<String>);
+
 /// Which inputs of `spec` are sampled, with their ranges: the quantities with a spread that the
 /// claim does not fix, or exactly those named in `vary`, plus any with a replacement range.
 fn sampling_plan<'a>(
@@ -502,7 +505,7 @@ fn sampling_plan<'a>(
 	fixed: &Inputs,
 	vary: Option<&Vec<String>>,
 	ranges: &BTreeMap<String, Span>,
-) -> Result<(Vec<(&'a InputSpec, Span)>, BTreeSet<String>)> {
+) -> Result<SamplingPlan<'a>> {
 	let id = spec.id.to_string();
 	for key in fixed
 		.0

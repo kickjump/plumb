@@ -855,12 +855,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			// The pilot angle cannot get back; the flat burn is the next best thing to try.
 			pitch = 0.0;
 		} else if pass == 1 && fixed.is_none() {
-			match best_pitch(&c, &staging, aim) {
-				Some(p) => pitch = p,
-				None => {
-					reachable = false;
-					break;
-				}
+			if let Some(p) = best_pitch(&c, &staging, aim) {
+				pitch = p;
+			} else {
+				reachable = false;
+				break;
 			}
 		}
 		let Some(t_b) = solve_boostback(&c, &staging, pitch, aim) else {
@@ -916,17 +915,16 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	} = plan;
 
 	// Landing: the trigger found for the usual thrust, and for the best case.
-	let (stopped_in_time, trig_t, trig_y, land) = match trigger {
-		Some(t) => (true, t.t, t.y, t.burn),
-		None => {
-			let y = descent.end.1;
-			(
-				false,
-				descent.end.0,
-				y,
-				land_from(&c, &y, descent.end.0, tw_used, true, 0.25),
-			)
-		}
+	let (stopped_in_time, trig_t, trig_y, land) = if let Some(t) = trigger {
+		(true, t.t, t.y, t.burn)
+	} else {
+		let y = descent.end.1;
+		(
+			false,
+			descent.end.0,
+			y,
+			land_from(&c, &y, descent.end.0, tw_used, true, 0.25),
+		)
 	};
 	let best_land = find_trigger(&c, &descent.fine, f64::INFINITY, false).map(|t| t.burn);
 	let h_trig = altitude(&trig_y);
