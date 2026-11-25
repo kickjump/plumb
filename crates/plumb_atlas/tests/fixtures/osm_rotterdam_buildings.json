@@ -1,0 +1,58 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11",
+  "elements": [
+    {
+      "type": "way",
+      "id": 2001,
+      "timestamp": "2023-05-01T10:00:00Z",
+      "version": 4,
+      "geometry": [
+        { "lat": 51.9225, "lon": 4.4780 },
+        { "lat": 51.9225, "lon": 4.4790 },
+        { "lat": 51.9230, "lon": 4.4790 },
+        { "lat": 51.9230, "lon": 4.4780 },
+        { "lat": 51.9225, "lon": 4.4780 }
+      ],
+      "tags": {
+        "building": "apartments",
+        "name": "Markthal",
+        "height": "40",
+        "building:levels": "11"
+      }
+    },
+    {
+      "type": "way",
+      "id": 2002,
+      "timestamp": "2023-06-15T10:00:00Z",
+      "version": 2,
+      "geometry": [
+        { "lat": 51.9180, "lon": 4.4820 },
+        { "lat": 51.9180, "lon": 4.4830 },
+        { "lat": 51.9185, "lon": 4.4830 },
+        { "lat": 51.9185, "lon": 4.4820 },
+        { "lat": 51.9180, "lon": 4.4820 }
+      ],
+      "tags": {
+        "building": "office",
+        "building:levels": "6"
+      }
+    },
+    {
+      "type": "way",
+      "id": 2003,
+      "timestamp": "2023-07-01T10:00:00Z",
+      "version": 1,
+      "geometry": [
+        { "lat": 51.9150, "lon": 4.4700 },
+        { "lat": 51.9150, "lon": 4.4710 },
+        { "lat": 51.9155, "lon": 4.4710 },
+        { "lat": 51.9155, "lon": 4.4700 },
+        { "lat": 51.9150, "lon": 4.4700 }
+      ],
+      "tags": {
+        "building": "yes"
+      }
+    }
+  ]
+}
