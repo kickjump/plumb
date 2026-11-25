@@ -11,3 +11,10 @@ mod compute;
 mod data;
 mod globe;
 pub mod home;
+
+#[cfg(all(
+	target_arch = "wasm32",
+	feature = "hydrate",
+	not(feature = "extension")
+))]
+mod ruler;

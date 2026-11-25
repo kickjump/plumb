@@ -16,6 +16,7 @@ use crate::routes::CaseRoute;
 use crate::routes::ClaimRoute;
 use crate::routes::Navigation;
 use crate::routes::Route;
+use crate::ui::bob::Lean;
 use crate::ui::bob::PlumbBob;
 use crate::ui::claim_row::ClaimRow;
 use crate::ui::claim_row::ClaimRowModel;
@@ -26,7 +27,7 @@ use crate::ui::controls::PillGroup;
 use crate::ui::controls::PillOption;
 use crate::ui::evidence_matrix::EvidenceMatrix;
 use crate::ui::evidence_matrix::EvidenceRow;
-use crate::ui::investigation::BobStrip;
+use crate::ui::investigation::BobRod;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::Caption;
 use crate::ui::investigation::CopyText;
@@ -298,11 +299,16 @@ fn CaseScreen(
 				)
 			}
 		};
-		SurfaceContent::new(wrap_body(body))
+		let content = SurfaceContent::new(wrap_body(body))
 			.head(head)
 			.omnibox(case_omni(OmniboxMode::BackOnly {
 				title: format!("Claim {} of {}", index + 1, document.claims.len()),
-			}))
+			}));
+		if matches!(claim.check, ClaimCheck::Physics(_)) {
+			content.more("Evidence and sources below")
+		} else {
+			content
+		}
 	} else if claim_id.is_some() {
 		SurfaceContent::new(Body(vec![CopyText("This claim couldn't be found.".into())])).omnibox(
 			case_omni(OmniboxMode::BackOnly {
@@ -316,7 +322,12 @@ fn CaseScreen(
 		for (index, claim) in document.claims.iter().enumerate() {
 			let finding = detail.findings.get(&claim.id);
 			let verdict = finding.map_or(Verdict::CantTell, |finding| finding.verdict);
-			verdicts.push(verdict);
+			verdicts.push((
+				verdict,
+				finding
+					.and_then(|finding| finding.margins.first())
+					.map(|margin| Lean::from_utilisation(margin.utilisation)),
+			));
 			counts.add(verdict);
 			let open = open_claim(claim.id.clone());
 			if globe_ready {
@@ -398,7 +409,7 @@ fn CaseScreen(
 fn CaseHead(
 	document: &CaseDocument,
 	counts: VerdictCounts,
-	verdicts: Vec<Verdict>,
+	verdicts: Vec<(Verdict, Option<Lean>)>,
 	tab: Tab,
 	open_tab: impl Fn(Tab) + Send + Sync + 'static,
 ) -> Element {
@@ -411,17 +422,9 @@ fn CaseHead(
 	}
 	View()
 		.class("gap-2")
-		.child(
-			View()
-				.class("flex-row items-start gap-3")
-				.child(
-					View()
-						.class("flex-1 gap-1")
-						.child(Title(document.title.clone()))
-						.child(CopyText(document.summary.clone())),
-				)
-				.child(BobStrip(verdicts)),
-		)
+		.child(Title(document.title.clone()))
+		.child(CopyText(document.summary.clone()))
+		.child(BobRod(verdicts))
 		.child(Caption(counts))
 		.child(PillGroup(
 			"Case sections".into(),
@@ -551,15 +554,17 @@ mod tests {
 			900.0,
 		)
 		.unwrap();
-		assert!(tester.get_by_text("A sound at the harbour").is_ok());
+		let heading = |name| Finder::aria_role(leptoskit::native::Role::Heading, name);
+		assert!(tester.find(&heading("A sound at the harbour")).is_ok());
 		tester.tap(&Finder::test_id("claim-2")).unwrap();
-		assert!(tester.get_by_text("What would settle it").is_ok());
-		assert!(tester.get_by_text("Try to break it").is_err());
+		assert!(tester.find(&heading("What would settle it")).is_ok());
+		assert!(tester.find(&heading("Try to break it")).is_err());
 		tester
 			.tap(&Finder::label("Compare the explanations"))
 			.unwrap();
-		assert!(tester.get_by_text("What the evidence separates").is_ok());
+		assert!(tester.find(&heading("What the evidence separates")).is_ok());
 		tester.tap(&Finder::test_id("pill-unknowns")).unwrap();
+		assert!(tester.find(&heading("Which vessel signalled?")).is_ok());
 		assert!(tester.get_by_text("Synchronized recording").is_ok());
 	}
 
@@ -584,9 +589,10 @@ mod tests {
 				})
 			},
 			1440.0,
-			900.0,
+			1800.0,
 		)
 		.unwrap();
+		// The headless tester clips offscreen widgets and does not emulate a native scroll view.
 		let sentence = Finder::test_id("readout-headline");
 		assert!(
 			tester.semantics().contains("Holds"),

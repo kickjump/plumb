@@ -3842,6 +3842,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_skribble"
+version = "0.3.0"
+source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
+dependencies = [
+ "leptoskit",
+ "skribble_core",
+]
+
+[[package]]
 name = "leptoskit_testing"
 version = "0.3.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
@@ -4785,6 +4794,7 @@ dependencies = [
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
+ "leptoskit_skribble",
  "leptoskit_testing",
  "plumb_backend",
  "plumb_engine",
@@ -6184,6 +6194,19 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "skribble_core"
+version = "0.1.0"
+source = "git+https://github.com/openbudgetfun/skribble?rev=20af15049b3af35885dac03d546306b7a3e33c3a#20af15049b3af35885dac03d546306b7a3e33c3a"
+dependencies = [
+ "skribble_rough",
+]
+
+[[package]]
+name = "skribble_rough"
+version = "0.1.0"
+source = "git+https://github.com/openbudgetfun/skribble?rev=20af15049b3af35885dac03d546306b7a3e33c3a#20af15049b3af35885dac03d546306b7a3e33c3a"
 
 [[package]]
 name = "slab"

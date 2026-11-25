@@ -78,6 +78,8 @@ return a continuation offset when another page is available.
 
 Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
 
+The interface uses LeptosKit Skribble for paper surfaces, controls, and the chart specimen in `/kit`. Plumb composes the same ink primitives for its bob, stamps, ruler, and globe labels. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried. Choose light or dark paper on the home screen.
+
 Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
 narrow the search, then measures and sorts by WGS 84 geodesic distance. The
 stored coordinates describe the subject of the question. The search point is
