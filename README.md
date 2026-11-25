@@ -63,7 +63,7 @@ Identical files leave the row untouched. An owned slug stops the import. The
 same documents are embedded for offline clients. Refresh the schema snapshot
 with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
 
-All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+Server operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
 The generated Rust request types live under `plumb_backend::rpc`. Client
 builds can use that crate without its `server` feature. Other languages can
 use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
@@ -73,11 +73,10 @@ return a continuation offset when another page is available.
 | ------- | ---------- | ------ |
 | Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
 | Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
-| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
-| Dial presets | `find_break_point` | Visible to case readers. Searches one dial while holding the other inputs fixed |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and the server verifies that the submitted inputs break or rescue the claim |
 | Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
 
-Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The browser runs dial evaluations in a worker. Break-point searches run on the server so the page can keep responding.
+Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
 
 Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
 narrow the search, then measures and sorts by WGS 84 geodesic distance. The

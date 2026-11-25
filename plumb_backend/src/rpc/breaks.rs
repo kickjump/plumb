@@ -10,6 +10,8 @@ use leptoskit::db::Json;
 use leptoskit::db::Query;
 #[cfg(feature = "server")]
 use leptoskit::db::Read;
+#[cfg(feature = "server")]
+use leptoskit::server::tokio;
 use leptoskit_rpc as rpc;
 #[cfg(feature = "server")]
 use plumb_db::Case;
@@ -19,6 +21,10 @@ use plumb_db::NewSavedBreak;
 use plumb_db::SavedBreak as BreakRow;
 #[cfg(feature = "server")]
 use plumb_engine::EngineError;
+#[cfg(feature = "server")]
+use plumb_engine::Finding;
+#[cfg(feature = "server")]
+use plumb_engine::Inputs;
 #[cfg(feature = "server")]
 use plumb_engine::Verdict;
 #[cfg(feature = "server")]
@@ -34,7 +40,7 @@ use plumb_shared::records::SavedBreak;
 #[cfg(feature = "server")]
 use plumb_shared::validation;
 
-/// Saves a set of inputs that breaks or rescues a check.
+/// Saves inputs that the server verifies break or rescue a check.
 #[rpc::api(tag = "breaks")]
 #[rpc::mutation]
 pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<SavedBreak> {
@@ -42,19 +48,12 @@ pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<
 	validation::optional_text("note", input.note.as_deref(), 2000).map_err(super::invalid)?;
 	let case = super::cases::find(cx.tx(), &input.case_slug).await?;
 	let check = physics(&case, &input.claim_id)?;
-	let baseline = super::cases::compute(check)?.verdict;
-	let inputs = check.inputs.clone().merged(&input.inputs);
-	let finding = evaluate(check.instrument, &inputs).map_err(invalid_inputs)?;
-
-	if !matches!(
-		(baseline, finding.verdict),
-		(Verdict::Holds | Verdict::Strained, Verdict::Breaks) | (Verdict::Breaks, Verdict::Holds)
-	) {
-		return Err(rpc::Error::invalid(
-			"inputs: expected a break or a result that makes a broken claim hold",
-		));
-	}
-
+	let finding = {
+		let check = check.clone();
+		tokio::task::spawn_blocking(move || verify_break(&check, &input.inputs))
+			.await
+			.map_err(|_| rpc::Error::server("could not verify the break"))??
+	};
 	let within_plausible = finding.inputs.0.iter().all(|(key, value)| {
 		check.assumptions.get(key).is_some_and(|assumption| {
 			(assumption.plausible.low..=assumption.plausible.high).contains(value)
@@ -118,6 +117,25 @@ pub async fn list_breaks(
 }
 
 #[cfg(feature = "server")]
+fn verify_break(check: &PhysicsCheck, submitted: &Inputs) -> rpc::Result<Finding> {
+	let inputs = check.inputs.clone().merged(submitted);
+	// The engine validates and resolves every input before running the model.
+	let finding = evaluate(check.instrument, &inputs).map_err(invalid_inputs)?;
+	let baseline = super::cases::compute(check)?.verdict;
+
+	if !matches!(
+		(baseline, finding.verdict),
+		(Verdict::Holds | Verdict::Strained, Verdict::Breaks) | (Verdict::Breaks, Verdict::Holds)
+	) {
+		return Err(rpc::Error::invalid(
+			"inputs: expected a break or a result that makes a broken claim hold",
+		));
+	}
+
+	Ok(finding)
+}
+
+#[cfg(feature = "server")]
 fn invalid_inputs(error: EngineError) -> rpc::Error {
 	let field = match &error {
 		EngineError::UnknownInput { key, .. }
@@ -172,66 +190,4 @@ fn to_break(row: BreakRow, case_slug: String) -> SavedBreak {
 		note: row.note,
 		created_at: row.created_at,
 	}
-}
-
-/// Finds where a documented dial changes the verdict. Runs on the blocking pool
-/// so a trajectory search cannot stall unrelated requests.
-#[rpc::api(tag = "breaks")]
-#[rpc::query]
-pub async fn find_break_point(
-	cx: &rpc::QueryCx,
-	case_slug: String,
-	claim_id: String,
-	key: String,
-	inputs: plumb_engine::Inputs,
-) -> rpc::Result<Option<plumb_engine::analysis::Crossing>> {
-	let case = super::cases::find(cx.db(), &case_slug).await?;
-	let claim = case
-		.document
-		.0
-		.claims
-		.into_iter()
-		.find(|claim| claim.id == claim_id)
-		.ok_or_else(|| super::not_found("claim"))?;
-	let plumb_shared::case::ClaimCheck::Physics(check) = claim.check else {
-		return Err(rpc::Error::invalid("this claim has no physics dials"));
-	};
-	let assumption = check
-		.assumptions
-		.get(&key)
-		.filter(|_| check.dials.contains(&key))
-		.ok_or_else(|| rpc::Error::invalid("unknown dial"))?;
-	if inputs.0.keys().ne(check.inputs.0.keys()) {
-		return Err(rpc::Error::invalid("expected the claim's input keys"));
-	}
-	let plausible = assumption.plausible;
-	let reported = check.inputs.get(&key);
-	tokio::task::spawn_blocking(move || {
-		use plumb_engine::BreakGoal;
-		use plumb_engine::BreakPointRequest;
-		use plumb_engine::Verdict;
-		use plumb_engine::analysis::Direction;
-		use plumb_engine::break_point;
-
-		let goal = match super::cases::compute(&check)?.verdict {
-			Verdict::Breaks => BreakGoal::Holds,
-			_ => BreakGoal::Breaks,
-		};
-		let point = break_point(&BreakPointRequest {
-			instrument: check.instrument,
-			inputs,
-			key,
-			goal,
-			reported,
-			plausible: Some(plausible),
-		})
-		.map_err(|_| rpc::Error::invalid("could not check this combination of inputs"))?;
-		Ok(match point.nearest {
-			Some(Direction::Above) => point.above,
-			Some(Direction::Below) => point.below,
-			None => None,
-		})
-	})
-	.await
-	.map_err(|_| rpc::Error::server("could not finish the break-point search"))?
 }

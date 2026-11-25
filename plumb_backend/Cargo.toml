@@ -13,13 +13,12 @@ server-feature = "server"
 [dependencies]
 plumb_shared = { path = "../plumb_shared" }
 plumb_db = { path = "../plumb_db", optional = true }
-plumb_engine = { path = "../crates/plumb_engine" }
+plumb_engine = { path = "../crates/plumb_engine", optional = true }
 leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 leptoskit = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 uuid = { version = "1", features = ["serde"] }
 thiserror = { workspace = true, optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
 
 [features]
 server = [
@@ -27,7 +26,7 @@ server = [
     "dep:leptoskit",
     "dep:plumb_db",
     "dep:thiserror",
-    "dep:tokio",
+    "dep:plumb_engine",
     "leptoskit/server",
     "leptoskit/auth",
     "leptoskit/rpc-ssr",
