@@ -9,6 +9,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::Event;
 use web_sys::EventTarget;
 use web_sys::HtmlCanvasElement;
+use web_sys::HtmlElement;
 use web_sys::ImageBitmap;
 use web_sys::ImageBitmapOptions;
 use web_sys::PointerEvent;
@@ -19,12 +20,21 @@ use web_sys::Window;
 pub use wgpu::Backend;
 
 use crate::Camera;
+use crate::Dot;
 use crate::Globe;
 use crate::Input;
+use crate::Insets;
+use crate::OverlayHit;
+use crate::OverlayId;
+use crate::Path;
+use crate::PathPoint;
+use crate::Position;
 use crate::Quality;
+use crate::Ring;
 use crate::TextureSet;
 use crate::Viewpoint;
 use crate::render::image_texture;
+use crate::web_anchors::Anchors;
 
 /// URLs for one equirectangular texture tier.
 #[derive(Clone, Copy)]
@@ -46,6 +56,25 @@ pub struct FrameTiming {
 	pub interval_ms: Option<f64>,
 }
 
+/// Alignment of a positioned HTML element relative to its projected point.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AnchorAlignment {
+	/// Aligns the element's centre to the point.
+	#[default]
+	Centre,
+	/// Aligns the bottom centre of the element to the point.
+	Above,
+}
+
+/// Positioning options for an HTML anchor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnchorOptions {
+	/// Alignment relative to the projected point.
+	pub alignment: AnchorAlignment,
+	/// Offset in CSS pixels, positive to the right and down.
+	pub offset: [f64; 2],
+}
+
 /// A draw-on-demand globe attached to an HTML canvas.
 pub struct WebGlobe {
 	inner: Rc<RefCell<State>>,
@@ -58,6 +87,9 @@ struct State {
 	globe: Globe,
 	window: Window,
 	canvas: HtmlCanvasElement,
+	anchors: Anchors,
+	css_per_pixel: DVec2,
+	insets: Insets,
 	pointers: [Option<Pointer>; 2],
 	pending: Option<i32>,
 	last_frame: Option<f64>,
@@ -115,6 +147,9 @@ impl WebGlobe {
 			globe,
 			window,
 			canvas,
+			anchors: Anchors::default(),
+			css_per_pixel: DVec2::ONE,
+			insets: Insets::default(),
 			pointers: [None; 2],
 			pending: None,
 			last_frame: None,
@@ -164,6 +199,99 @@ impl WebGlobe {
 		self.update(|globe| globe.camera_mut().fly_to(viewpoint, seconds));
 	}
 
+	/// Sets the CSS-pixel insets used by the camera projection and flights.
+	pub fn set_insets(&self, insets: Insets) {
+		let mut state = self.inner.borrow_mut();
+		state.insets = insets;
+		state.apply_insets();
+		state.request_frame();
+	}
+
+	/// Fits the positions inside the uncovered viewport. Returns false for
+	/// an empty or invalid set.
+	pub fn frame_positions(&self, positions: &[Position], seconds: f64) -> bool {
+		self.update(|globe| globe.camera_mut().frame_positions(positions, seconds))
+	}
+
+	/// Inserts or replaces a path. Stroke widths are in CSS pixels.
+	pub fn set_path(&self, id: OverlayId, path: Path<'_>) {
+		self.update(|globe| globe.set_path(id, path));
+	}
+
+	/// Replaces one path's points, preserving its appearance and reveal.
+	pub fn set_path_points(&self, id: OverlayId, points: &[PathPoint]) -> bool {
+		self.update(|globe| globe.set_path_points(id, points))
+	}
+
+	/// Changes one path's reveal.
+	pub fn set_path_reveal(&self, id: OverlayId, reveal: f64) -> bool {
+		self.update(|globe| globe.set_path_reveal(id, reveal))
+	}
+
+	/// Inserts or replaces a ring. Stroke widths are in CSS pixels.
+	pub fn set_ring(&self, id: OverlayId, ring: Ring) {
+		self.update(|globe| globe.set_ring(id, ring));
+	}
+
+	/// Inserts or replaces a dot. Its diameter and ring thickness are in CSS pixels.
+	pub fn set_dot(&self, id: OverlayId, dot: Dot) {
+		self.update(|globe| globe.set_dot(id, dot));
+	}
+
+	/// Removes an overlay and returns whether it existed.
+	pub fn remove_overlay(&self, id: OverlayId) -> bool {
+		self.update(|globe| globe.remove_overlay(id))
+	}
+
+	/// Removes all paths, rings and dots.
+	pub fn clear_overlays(&self) {
+		self.update(Globe::clear_overlays);
+	}
+
+	/// Picks the nearest visible overlay. The point is relative to the canvas
+	/// origin, and all input and output distances are in CSS pixels.
+	pub fn pick_overlay(&self, pixel: [f64; 2], radius: f64) -> Option<OverlayHit> {
+		let mut state = self.inner.borrow_mut();
+		let scale = state.css_per_pixel;
+		let mut hit = state
+			.globe
+			.pick_overlay(DVec2::from_array(pixel) / scale, radius / scale.y)?;
+		hit.distance *= scale.y;
+		Some(hit)
+	}
+
+	/// Attaches an app-owned element. Give it absolute positioning at `top: 0`
+	/// and `left: 0` in a layer that shares the canvas's origin. The host
+	/// manages its inline transform and visibility until removal or drop.
+	pub fn set_anchor(
+		&self,
+		id: u32,
+		element: &HtmlElement,
+		position: Position,
+		options: AnchorOptions,
+	) {
+		let mut state = self.inner.borrow_mut();
+		state.anchors.insert(id, element, position, options);
+		state.globe.camera_mut().invalidate();
+		state.request_frame();
+	}
+
+	/// Moves or changes an existing HTML anchor. Returns false for an absent id.
+	pub fn update_anchor(&self, id: u32, position: Position, options: AnchorOptions) -> bool {
+		let mut state = self.inner.borrow_mut();
+		if !state.anchors.update(id, position, options) {
+			return false;
+		}
+		state.globe.camera_mut().invalidate();
+		state.request_frame();
+		true
+	}
+
+	/// Detaches an anchor and restores the inline transform and visibility.
+	pub fn remove_anchor(&self, id: u32) -> bool {
+		self.inner.borrow_mut().anchors.remove(id)
+	}
+
 	/// Loads another tier with the browser's image decoder and replaces the entire set.
 	///
 	/// # Errors
@@ -183,10 +311,11 @@ impl WebGlobe {
 		Ok(())
 	}
 
-	fn update(&self, apply: impl FnOnce(&mut Globe)) {
+	fn update<T>(&self, apply: impl FnOnce(&mut Globe) -> T) -> T {
 		let mut state = self.inner.borrow_mut();
-		apply(&mut state.globe);
+		let result = apply(&mut state.globe);
 		state.request_frame();
+		result
 	}
 }
 
@@ -335,6 +464,8 @@ impl State {
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
 		self.globe.draw(&target);
+		self.anchors
+			.project(self.globe.camera(), self.css_per_pixel);
 		self.gpu.queue.present(frame);
 		let end = self.window.performance().map_or(start, |clock| clock.now());
 		FrameTiming {
@@ -369,6 +500,12 @@ impl State {
 		let ratio = multiplier.min(max / bounds.width().max(bounds.height()).max(1.0));
 		let width = (bounds.width() * ratio).round().max(1.0) as u32;
 		let height = (bounds.height() * ratio).round().max(1.0) as u32;
+		self.css_per_pixel = DVec2::new(
+			bounds.width().max(1.0) / f64::from(width),
+			bounds.height().max(1.0) / f64::from(height),
+		);
+		self.globe.overlays.pixel_scale = self.css_per_pixel.y.recip();
+		self.apply_insets();
 
 		if !self.configured || (width, height) != (self.gpu.config.width, self.gpu.config.height) {
 			self.canvas.set_width(width);
@@ -383,6 +520,16 @@ impl State {
 
 		self.globe.camera_mut().invalidate();
 		self.request_frame();
+	}
+
+	fn apply_insets(&mut self) {
+		let scale = self.css_per_pixel;
+		self.globe.camera_mut().set_insets(Insets {
+			left: self.insets.left / scale.x,
+			top: self.insets.top / scale.y,
+			right: self.insets.right / scale.x,
+			bottom: self.insets.bottom / scale.y,
+		});
 	}
 
 	fn pixel(&self, x: i32, y: i32) -> DVec2 {

@@ -8,6 +8,7 @@ use crate::atmosphere::optical_columns;
 use crate::camera::Frame;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::SCALE;
+use crate::overlay_render::OverlayRenderer;
 use crate::sun_direction;
 
 /// Runtime quality setting. Both settings use the same Earth and Sun geometry.
@@ -81,7 +82,7 @@ impl TextureSet {
 	}
 }
 
-/// Earth renderer on a host-owned device. Each draw submits one triangle to the queue.
+/// Earth and overlay renderer on a host-owned device.
 pub struct Globe {
 	device: wgpu::Device,
 	queue: wgpu::Queue,
@@ -91,7 +92,8 @@ pub struct Globe {
 	earth_sampler: wgpu::Sampler,
 	column_sampler: wgpu::Sampler,
 	columns: wgpu::TextureView,
-	camera: Camera,
+	pub(crate) camera: Camera,
+	pub(crate) overlays: OverlayRenderer,
 	quality: Quality,
 	sun: glam::DVec3,
 	output_srgb: bool,
@@ -160,6 +162,7 @@ impl Globe {
 			column_sampler,
 			columns,
 			camera,
+			overlays: OverlayRenderer::new(device, format),
 			quality: Quality::default(),
 			sun: sun_direction(unix_seconds),
 			output_srgb: format.is_srgb(),
@@ -221,13 +224,17 @@ impl Globe {
 
 	/// Draws a complete frame into the supplied view.
 	pub fn draw(&mut self, target: &wgpu::TextureView) -> wgpu::SubmissionIndex {
+		let camera_frame = self.camera.frame();
 		let Frame {
 			eye,
 			right,
 			up,
 			forward,
 			tangent,
-		} = self.camera.frame();
+			offset,
+			..
+		} = camera_frame;
+		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
 		let frame = Uniform {
 			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
 			sun: self
@@ -251,6 +258,8 @@ impl Globe {
 		};
 		self.queue
 			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
+		self.overlays
+			.prepare(&self.device, &self.queue, camera_frame);
 		let mut encoder = self
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -274,6 +283,7 @@ impl Globe {
 			pass.set_pipeline(&self.pipeline);
 			pass.set_bind_group(0, &self.bindings, &[]);
 			pass.draw(0..3, 0..1);
+			self.overlays.draw(&mut pass);
 		}
 
 		let submitted = self.queue.submit([encoder.finish()]);

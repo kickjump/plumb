@@ -4,6 +4,14 @@
 mod support;
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "support/overlays.rs"]
+mod overlays;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/scenes.rs"]
+mod scenes;
+
+#[cfg(not(target_arch = "wasm32"))]
 mod native {
 	use std::error::Error;
 	use std::path::Path;
@@ -19,15 +27,16 @@ mod native {
 	use time::OffsetDateTime;
 	use time::format_description::well_known::Rfc3339;
 
+	use crate::scenes;
 	use crate::support::FORMAT;
 	use crate::support::Gpu;
 	use crate::support::Target;
 
-	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]]";
+	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress]";
 	const FRAMES: u32 = 240;
 
 	pub fn run() -> Result<(), Box<dyn Error>> {
-		let args = std::env::args().skip(1).collect::<Vec<_>>();
+		let (args, scene) = arguments();
 
 		if args.len() == 1 && args[0] == "--help" {
 			println!("{USAGE}");
@@ -119,13 +128,33 @@ mod native {
 		);
 
 		if output == "bench" {
-			benchmark(&gpu, &mut globe, &target)?;
+			benchmark(
+				&gpu,
+				&mut globe,
+				&target,
+				scene.as_deref(),
+				viewpoint,
+				unix_seconds,
+			)?;
 		} else {
+			if let Some(scene) = scene {
+				scenes::add(&mut globe, &scene, unix_seconds)?;
+			}
 			globe.draw(&target.view);
 			target.read(&gpu)?.save(output)?;
 		}
 
 		Ok(())
+	}
+
+	fn arguments() -> (Vec<String>, Option<String>) {
+		let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+		let scene = if args.last().is_some_and(|arg| arg.starts_with("--scene=")) {
+			args.pop().map(|scene| scene[8..].to_owned())
+		} else {
+			None
+		};
+		(args, scene)
 	}
 
 	fn textures(gpu: &Gpu) -> Result<TextureSet, Box<dyn Error>> {
@@ -156,23 +185,49 @@ mod native {
 		}
 	}
 
-	fn benchmark(gpu: &Gpu, globe: &mut Globe, target: &Target) -> Result<(), wgpu::PollError> {
-		for _ in 0..30 {
-			globe.draw(&target.view);
+	fn benchmark(
+		gpu: &Gpu,
+		globe: &mut Globe,
+		target: &Target,
+		scene: Option<&str>,
+		viewpoint: Viewpoint,
+		utc: f64,
+	) -> Result<(), Box<dyn Error>> {
+		let mut totals = [0.0; 2];
+		for repetition in 0..3 {
+			for offset in 0..=usize::from(scene.is_some()) {
+				let index = (offset + usize::from(scene.is_some()) * repetition) % 2;
+				globe.clear_overlays();
+				if let Some(scene) = scene.filter(|_| index == 1) {
+					scenes::add(globe, scene, utc)?;
+				}
+				let draw = |globe: &mut Globe, frame| {
+					if scene.is_some() {
+						globe.set_viewpoint(scenes::step(viewpoint, frame));
+					}
+					globe.draw(&target.view);
+				};
+				for frame in 0..30 {
+					draw(globe, frame);
+				}
+				gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+				let start = Instant::now();
+				for frame in 0..FRAMES {
+					draw(globe, frame);
+				}
+				gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+				let milliseconds = start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES);
+				totals[index] += milliseconds;
+				let label = if index == 0 { "Earth" } else { "With overlays" };
+				println!("{label}: {milliseconds:.3} ms/frame over {FRAMES} frames");
+			}
 		}
-
-		gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-		let start = Instant::now();
-
-		for _ in 0..FRAMES {
-			globe.draw(&target.view);
+		if scene.is_some() {
+			println!(
+				"Mean overlay overhead: {:.3} ms/frame",
+				(totals[1] - totals[0]) / 3.0
+			);
 		}
-
-		gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-		let milliseconds = start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES);
-		println!(
-			"{milliseconds:.3} ms/frame over {FRAMES} frames, 1 triangle and 1 draw per frame"
-		);
 		Ok(())
 	}
 }
