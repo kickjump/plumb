@@ -4,11 +4,13 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitCode;
 
+use flate2::read::GzDecoder;
 use image::GrayImage;
 use image::ImageEncoder;
 use image::Rgb;
@@ -19,26 +21,30 @@ use image::imageops::resize;
 use sha2::Digest;
 use sha2::Sha256;
 
-const NASA: &str = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images";
 const DAY: Source = Source {
-	path: "bmng/bmng-base/july/world.200407.3x5400x2700.jpg",
+	url: "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/july/world.200407.3x5400x2700.jpg",
 	hash: "f55226d46d27e05511f2118dc6aa24f5dbf9b6b2cddc87cc6e0e7dd067c00b11",
 };
 const NIGHT: Source = Source {
-	path: "imagerecords/144000/144897/BlackMarble_2016_3km_gray.jpg",
+	url: "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_3km_gray.jpg",
 	hash: "3fbc8aae3529dc1ebfcf3aa9361bd3dfc11d19950a6af6d8ed2df61bd8b0134d",
 };
 const TOPOGRAPHY: Source = Source {
-	path: "bmng/topography/gebco_08_rev_elev_5400x2700.jpg",
+	url: "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/topography/gebco_08_rev_elev_5400x2700.jpg",
 	hash: "97828a87bcb6549a527232455e478c5f9e4556f761b37d620a46446da17593ab",
 };
 const BATHYMETRY: Source = Source {
-	path: "bmng/bathymetry/gebco_08_rev_bath_5400x2700.jpg",
+	url: "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bathymetry/gebco_08_rev_bath_5400x2700.jpg",
 	hash: "d2e5de09ccd154fdde4f8c45473f311b12230b0d998a19b0cdc042833f0e963e",
 };
 
+const BRIGHT_STARS: Source = Source {
+	url: "https://vizier.cfa.harvard.edu/ftp/cats/V/50/catalog.gz",
+	hash: "3dc44b1e90be8fbe5bcc7656032560f51275f985c7e3f783c9028e1838ec7bed",
+};
+
 struct Source {
-	path: &'static str,
+	url: &'static str,
 	hash: &'static str,
 }
 
@@ -130,7 +136,7 @@ fn build() -> Result<(), Box<dyn Error>> {
 		write_tier(&output, &tier, &day, &night, &surface)?;
 	}
 
-	Ok(())
+	write_stars(&output, &fetch(&cache, &BRIGHT_STARS)?)
 }
 
 fn cache_dir() -> io::Result<PathBuf> {
@@ -157,7 +163,7 @@ fn cache_dir() -> io::Result<PathBuf> {
 }
 
 fn fetch(cache: &Path, source: &Source) -> Result<Vec<u8>, Box<dyn Error>> {
-	let name = source.path.rsplit('/').next().unwrap_or(source.path);
+	let name = source.url.rsplit('/').next().unwrap_or(source.url);
 	let path = cache.join(name);
 
 	match fs::read(&path) {
@@ -187,7 +193,7 @@ fn fetch(cache: &Path, source: &Source) -> Result<Vec<u8>, Box<dyn Error>> {
 				"--output",
 			])
 			.arg(&temporary)
-			.arg(format!("{NASA}/{}", source.path))
+			.arg(source.url)
 			.status()?;
 
 		if !status.success() {
@@ -295,4 +301,70 @@ fn write_tier(
 	}
 
 	Err(format!("{} texture set exceeds {} bytes", tier.name, tier.budget).into())
+}
+
+fn write_stars(output: &Path, compressed: &[u8]) -> Result<(), Box<dyn Error>> {
+	let mut catalogue = String::new();
+	GzDecoder::new(compressed).read_to_string(&mut catalogue)?;
+	let stars = pack_stars(&catalogue)?;
+
+	if stars.len() > 60_000 {
+		return Err("bright star catalogue exceeds the 60 KB budget".into());
+	}
+
+	let temporary = output.join(format!(".stars.{}.part", std::process::id()));
+	fs::write(&temporary, &stars)?;
+	fs::rename(&temporary, output.join("stars.bin"))?;
+	println!(
+		"stars.bin: {} stars, {} bytes",
+		stars.len() / 6,
+		stars.len()
+	);
+	Ok(())
+}
+
+fn pack_stars(catalogue: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+	let mut packed = Vec::new();
+	let fraction = |value: f64| (value.clamp(0.0, 1.0) * f64::from(u16::MAX)).round() as u16;
+	let byte = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+
+	for line in catalogue.lines() {
+		// V/50 fixed-width fields, equatorial coordinates at J2000. A few
+		// catalogue entries are novae or objects without a measured position.
+		let Some(ra_hour) = line.get(75..77).filter(|field| !field.trim().is_empty()) else {
+			continue;
+		};
+		let field = |start, end| -> Result<f64, Box<dyn Error>> {
+			Ok(line
+				.get(start..end)
+				.ok_or("short V/50 record")?
+				.trim()
+				.parse()?)
+		};
+		let ra = ra_hour.trim().parse::<f64>()? + field(77, 79)? / 60.0 + field(79, 83)? / 3600.0;
+		let declination = field(84, 86)? + field(86, 88)? / 60.0 + field(88, 90)? / 3600.0;
+		let sign = if line.as_bytes()[83] == b'-' {
+			-1.0
+		} else {
+			1.0
+		};
+		let magnitude = field(102, 107)?;
+		let bv = line
+			.get(109..114)
+			.map(str::trim)
+			.filter(|value| !value.is_empty())
+			.map(str::parse::<f64>)
+			.transpose()?
+			.unwrap_or(0.65);
+		packed.extend(fraction(ra / 24.0).to_le_bytes());
+		packed.extend(fraction((declination * sign + 90.0) / 180.0).to_le_bytes());
+		packed.push(byte((magnitude + 2.0) / 10.0));
+		packed.push(byte((bv + 0.5) / 3.0));
+	}
+
+	if packed.is_empty() {
+		return Err("empty V/50 catalogue".into());
+	}
+
+	Ok(packed)
 }

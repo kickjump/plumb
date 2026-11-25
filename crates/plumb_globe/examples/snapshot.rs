@@ -14,6 +14,7 @@ mod scenes;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
 	use std::error::Error;
+	use std::fs;
 	use std::path::Path;
 	use std::time::Instant;
 
@@ -121,6 +122,7 @@ mod native {
 			unix_seconds,
 			&textures,
 		);
+		globe.set_star_catalogue(&stars()?)?;
 		globe.set_quality(quality);
 		println!(
 			"{} ({:?}), {width}x{height}, {quality:?}",
@@ -175,6 +177,12 @@ mod native {
 			rgba(&night),
 			rgba(&surface),
 		)?)
+	}
+
+	fn stars() -> std::io::Result<Vec<u8>> {
+		let path =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated/globe/stars.bin");
+		fs::read(path)
 	}
 
 	fn rgba(image: &image::RgbaImage) -> RgbaImage<'_> {
