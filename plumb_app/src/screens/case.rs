@@ -1,5 +1,4 @@
 use leptoskit::prelude::*;
-use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::cases::GetCase;
 use plumb_engine::Verdict;
 use plumb_shared::case::CaseDocument;
@@ -83,19 +82,11 @@ pub fn CasePage(
 	claim_id: Option<String>,
 	navigation: Navigation,
 ) -> Element {
-	let query = use_rpc_query({
+	let query = data::rpc_query(&slug, {
 		let slug = slug.clone();
 		move || GetCase { slug: slug.clone() }
 	});
-	let state = data::load(query, || {
-		let detail = remember_keyed(&slug, || {
-			data::local_cases()
-				.into_iter()
-				.find(|case| case.slug == slug)
-				.and_then(data::local_detail)
-		});
-		detail.get()
-	});
+	let state = data::load(query, || data::offline_case(&slug, claim_id.as_deref()));
 	CaseScreen(
 		navigation,
 		slug,
@@ -255,7 +246,10 @@ fn CaseScreen(
 				} else {
 					(
 						Title(claim.statement.clone()),
-						Body(vec![CopyText("This physics check couldn't be run.".into())]),
+						Body(vec![
+							CopyText("Verdict not yet computed.".into()),
+							Sources(document, claim.source_ids.clone()),
+						]),
 					)
 				}
 			}
@@ -321,14 +315,19 @@ fn CaseScreen(
 		let mut rows = Vec::new();
 		for (index, claim) in document.claims.iter().enumerate() {
 			let finding = detail.findings.get(&claim.id);
-			let verdict = finding.map_or(Verdict::CantTell, |finding| finding.verdict);
+			let verdict = match &claim.check {
+				ClaimCheck::Physics(_) => finding.map(|finding| finding.verdict),
+				ClaimCheck::Evidence(_) => Some(Verdict::CantTell),
+			};
 			verdicts.push((
 				verdict,
 				finding
 					.and_then(|finding| finding.margins.first())
 					.map(|margin| Lean::from_utilisation(margin.utilisation)),
 			));
-			counts.add(verdict);
+			if let Some(verdict) = verdict {
+				counts.add(verdict);
+			}
 			let open = open_claim(claim.id.clone());
 			if globe_ready {
 				globe::add_pin(&mut map, &claim.place);
@@ -339,7 +338,7 @@ fn CaseScreen(
 					globe::pin_id(index),
 					(index + 1).to_string(),
 					claim.statement.clone(),
-					verdict,
+					verdict.unwrap_or(Verdict::CantTell),
 					open.clone(),
 				));
 			}
@@ -353,7 +352,16 @@ fn CaseScreen(
 					place: claim.place.label.clone(),
 					sources: claim.source_ids.len() as u32,
 					difficulty: finding.map_or_else(
-						|| "No physics to push. Evidence decides this one.".into(),
+						|| {
+							match &claim.check {
+								ClaimCheck::Evidence(_) => {
+									"No physics to push. Evidence decides this one.".into()
+								}
+								ClaimCheck::Physics(_) => {
+									"The physics check has no result yet.".into()
+								}
+							}
+						},
 						|finding| {
 							finding.difficulties.first().map_or_else(
 								|| finding.summary.clone(),
@@ -366,7 +374,14 @@ fn CaseScreen(
 				open,
 			));
 		}
-		let head = CaseHead(document, counts, verdicts, tab, open_tab.clone());
+		let head = CaseHead(
+			document,
+			counts,
+			data::uncomputed(&detail),
+			verdicts,
+			tab,
+			open_tab.clone(),
+		);
 		let body = match tab {
 			Tab::Claims if rows.is_empty() => {
 				Body(vec![CopyText("This case has no claims yet.".into())])
@@ -409,7 +424,8 @@ fn CaseScreen(
 fn CaseHead(
 	document: &CaseDocument,
 	counts: VerdictCounts,
-	verdicts: Vec<(Verdict, Option<Lean>)>,
+	uncomputed: usize,
+	verdicts: Vec<(Option<Verdict>, Option<Lean>)>,
 	tab: Tab,
 	open_tab: impl Fn(Tab) + Send + Sync + 'static,
 ) -> Element {
@@ -417,6 +433,10 @@ fn CaseHead(
 		"{} hold · {} strained · {} breaks · {} can't tell",
 		counts.holds, counts.strained, counts.breaks, counts.cant_tell,
 	);
+	if uncomputed > 0 {
+		use std::fmt::Write as _;
+		let _ = write!(counts, " · {uncomputed} not yet computed");
+	}
 	if document.illustrative {
 		counts.push_str(" · sample data, illustrative");
 	}
@@ -630,6 +650,48 @@ mod tests {
 		);
 		assert!(tester.find(&sentence).is_ok());
 		assert!(tester.semantics().contains("Holds"));
+	}
+
+	#[test]
+	fn a_bundled_case_remains_readable_without_its_physics_finding() {
+		let _owner = crate::ui::testing::owner();
+		let mut detail = data::fixture();
+		detail.findings.clear();
+		let navigation = Navigation::new(Route::Home);
+		let current = navigation.clone();
+		let state = leptoskit::native::remember::ScreenState::new();
+		state.provide();
+		let mut tester = WidgetTester::new(
+			move || {
+				state.build(|| {
+					let claim = match current.current() {
+						Route::ClaimRoute(route) => Some(route.claim),
+						_ => None,
+					};
+					CaseScreen(
+						current.clone(),
+						detail.document.slug.clone(),
+						Tab::Claims,
+						claim,
+						Load::Offline(detail.clone()),
+						|| {},
+					)
+				})
+			},
+			1440.0,
+			900.0,
+		)
+		.unwrap();
+		assert!(
+			tester
+			.get_by_text(
+				"0 hold · 0 strained · 0 breaks · 1 can't tell · 1 not yet computed · sample data, illustrative",
+			)
+				.is_ok()
+		);
+		tester.tap(&Finder::test_id("claim-1")).unwrap();
+		assert!(tester.get_by_text("Verdict not yet computed.").is_ok());
+		assert!(matches!(navigation.current(), Route::ClaimRoute(_)));
 	}
 
 	#[test]

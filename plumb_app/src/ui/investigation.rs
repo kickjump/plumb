@@ -75,6 +75,17 @@ pub fn Title(text: String) -> Element {
 
 #[component]
 pub fn ClaimTitle(text: String) -> Element {
+	// One native heading avoids assembling two sets of outlines for long claims.
+	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	return Text(text)
+		.role(leptoskit::native::Role::Heading)
+		.aria_level(1)
+		.class(classes(&[
+			"text-lg min-[760px]:text-xl",
+			Weight::Semibold.class(),
+			Tone::Ink.class(),
+		]));
+	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 	View()
 		.child(lettering::heading(text.clone(), 17, 1).class("min-[760px]:hidden"))
 		.child(lettering::heading(text, 23, 1).class("hidden min-[760px]:flex"))
@@ -141,7 +152,11 @@ pub fn BobStrip(verdicts: Vec<Verdict>) -> Element {
 }
 
 #[component]
-pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn CaseCard(
+	case: CaseSummary,
+	uncomputed: usize,
+	open: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	let counts = case.verdicts;
 	let verdicts = [
 		(Verdict::Holds, counts.holds),
@@ -165,6 +180,7 @@ pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> E
 		.child(CopyText(case.summary))
 		.child(Caption(case.place.label))
 		.child(BobStrip(verdicts))
+		.children((uncomputed > 0).then(|| Caption(format!("{uncomputed} not yet computed"))))
 }
 
 #[component]
@@ -275,15 +291,20 @@ pub fn MomentStamp(
 }
 
 #[component]
-pub fn BobRod(findings: Vec<(Verdict, Option<Lean>)>) -> Element {
+pub fn BobRod(findings: Vec<(Option<Verdict>, Option<Lean>)>) -> Element {
 	View().class("gap-1").child(ink::rod(493, 270.0)).child(
 		View()
 			.class("flex-row flex-wrap gap-x-2 gap-y-1")
 			.children(findings.into_iter().map(|(verdict, lean)| {
-				View()
-					.class("items-center")
-					.child(PlumbBob(verdict, 32, lean))
-					.child(verdict::verdict_chip(verdict, false, false))
+				verdict.map_or_else(
+					|| Caption("Not yet computed".into()),
+					|verdict| {
+						View()
+							.class("items-center")
+							.child(PlumbBob(verdict, 32, lean))
+							.child(verdict::verdict_chip(verdict, false, false))
+					},
+				)
 			})),
 	)
 }
