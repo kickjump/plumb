@@ -1,0 +1,644 @@
+//! The actual RPC and email-code routes on migrated, in-memory SQLite.
+
+#![cfg(feature = "server")]
+
+use http_body_util::BodyExt;
+use leptoskit::auth::Auth;
+use leptoskit::auth::Keys;
+use leptoskit::auth::Mailbox;
+use leptoskit::db::Db;
+use leptoskit::server::axum::Router;
+use leptoskit::server::axum::body::Body;
+use leptoskit::server::axum::http::Request;
+use leptoskit::server::axum::http::StatusCode;
+use leptoskit::server::axum::http::header;
+use leptoskit::server::tokio;
+use leptoskit_rpc::FnError;
+use plumb_db::Case;
+use plumb_db::NewCase;
+use plumb_db::User;
+use plumb_engine::Verdict;
+use plumb_engine::evaluate;
+use plumb_shared::case::CaseDocument;
+use plumb_shared::case::ClaimCheck;
+use plumb_shared::records::Answer;
+use plumb_shared::records::CaseDetail;
+use plumb_shared::records::CaseSummary;
+use plumb_shared::records::Clip;
+use plumb_shared::records::NearbyQuestion;
+use plumb_shared::records::Page;
+use plumb_shared::records::Question;
+use plumb_shared::records::QuestionDetail;
+use plumb_shared::records::SavedBreak;
+use plumb_shared::records::VerdictCounts;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use serde_json::json;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const FIXTURE: &str = include_str!("../../plumb_shared/tests/fixtures/harbour-sound.json");
+
+struct Server {
+	db: Db,
+	router: Router,
+	mailbox: Mailbox,
+}
+
+impl Server {
+	async fn start() -> Self {
+		let db = Db::connect("sqlite::memory:").await.unwrap();
+		db.migrate_startup(plumb_db::MIGRATIONS, plumb_db::MIGRATION_SCHEMA)
+			.await
+			.unwrap();
+		let mailbox = Mailbox::new();
+		let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+			.on_sign_up::<User>()
+			.mailer(mailbox.clone())
+			.origin("https://plumb.example")
+			.build()
+			.unwrap();
+		let operations = plumb_backend::operations(db.clone()).identify(auth.clone());
+		let router = plumb_backend::router(&operations)
+			.merge(auth.router())
+			.layer(auth.layer());
+		Self {
+			db,
+			router,
+			mailbox,
+		}
+	}
+
+	async fn post(&self, path: &str, token: Option<&str>, body: Value) -> (StatusCode, String) {
+		let mut request = Request::post(path).header(header::CONTENT_TYPE, "application/json");
+		if let Some(token) = token {
+			request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+		}
+
+		let response = self
+			.router
+			.clone()
+			.oneshot(request.body(Body::from(body.to_string())).unwrap())
+			.await
+			.unwrap();
+		let status = response.status();
+		let bytes = response.into_body().collect().await.unwrap().to_bytes();
+		(status, String::from_utf8(bytes.to_vec()).unwrap())
+	}
+
+	async fn call<T: DeserializeOwned>(&self, name: &str, token: Option<&str>, body: Value) -> T {
+		let (status, result) = self.post(&format!("/rpc/{name}"), token, body).await;
+		assert_eq!(status, StatusCode::OK, "{name}: {result}");
+		serde_json::from_str(&result).unwrap_or_else(|error| panic!("{name}: {error}: {result}"))
+	}
+
+	async fn rejected(
+		&self,
+		name: &str,
+		token: Option<&str>,
+		body: Value,
+		expected: StatusCode,
+	) -> String {
+		let (status, result) = self.post(&format!("/rpc/{name}"), token, body).await;
+		assert_eq!(status, expected, "{name}: {result}");
+		result
+	}
+
+	async fn sign_in(&self, name: &str) -> String {
+		let email = format!("{name}@example.test");
+		let (status, body) = self
+			.post("/auth/email/send", None, json!({"email": email}))
+			.await;
+		assert!(status.is_success(), "{status}: {body}");
+		let mail = self.mailbox.latest_to(&email).unwrap();
+		let code = mail.subject.rsplit(' ').next().unwrap();
+		let (status, body) = self
+			.post(
+				"/auth/email/verify",
+				None,
+				json!({"email": email, "code": code, "transport": "bearer"}),
+			)
+			.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		serde_json::from_str::<Value>(&body).unwrap()["tokens"]["access_token"]
+			.as_str()
+			.unwrap()
+			.to_owned()
+	}
+
+	async fn ask(&self, token: &str, text: &str, lat: f64, lon: f64) -> Question {
+		self.call("ask_question", Some(token), ask_input(text, lat, lon))
+			.await
+	}
+}
+
+fn clip_input(collection: Option<&str>) -> Value {
+	json!({
+		"input": {
+			"url": "https://example.test/harbour",
+			"title": "Harbour log",
+			"site": "Log",
+			"author": "Reporter",
+			"published_at": "2026-01-05T12:30:00Z",
+			"quote": "We heard the signal",
+			"note": "Check the delay",
+			"origin": "extension",
+			"collection": collection
+		}
+	})
+}
+
+fn ask_input(text: &str, lat: f64, lon: f64) -> Value {
+	json!({"input": {"text": text, "place": {"label": "Subject place", "point": {"lat_deg": lat, "lon_deg": lon}}}})
+}
+
+fn answer_input(id: Uuid) -> Value {
+	json!({"id": id, "content": {"kind": "measurement", "value": 4.0, "uncertainty": 0.1, "unit": "m", "method": "Tape measure"}})
+}
+
+fn break_input(slug: &str, distance: f64) -> Value {
+	json!({"input": {"case_slug": slug, "claim_id": "sound-delay", "inputs": {"distance": distance}, "note": "Changed the distance"}})
+}
+
+#[tokio::test]
+async fn every_write_requires_sign_in_and_reports_a_typed_error() {
+	let server = Server::start().await;
+
+	for (name, body) in [
+		("save_clip", clip_input(None)),
+		("update_clip", json!({"id": Uuid::nil(), "changes": {}})),
+		("delete_clip", json!({"id": Uuid::nil()})),
+		("save_break", break_input("harbour-sound", 3275.0)),
+		("ask_question", ask_input("How deep is it?", 0.0, 0.0)),
+		("answer_question", answer_input(Uuid::nil())),
+		("list_clips", json!({})),
+		("get_clip", json!({"id": Uuid::nil()})),
+		("list_my_cases", json!({})),
+	] {
+		let wire = server
+			.rejected(name, None, body, StatusCode::UNAUTHORIZED)
+			.await;
+		assert_eq!(
+			FnError::from_wire(&wire).code(),
+			Some("sign_in_required"),
+			"{wire}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn clips_are_paginated_and_private_to_their_owner() {
+	let server = Server::start().await;
+	let owner = server.sign_in("owner").await;
+	let neighbour = server.sign_in("neighbour").await;
+	let first: Clip = server
+		.call("save_clip", Some(&owner), clip_input(Some("Harbour")))
+		.await;
+	let second: Clip = server
+		.call("save_clip", Some(&owner), clip_input(None))
+		.await;
+	assert_ne!(first.id, second.id);
+	assert_eq!(first.content.quote.as_deref(), Some("We heard the signal"));
+	assert!(first.case_slug.is_none());
+
+	let page: Page<Clip> = server
+		.call(
+			"list_clips",
+			Some(&owner),
+			json!({"page": {"offset": 0, "limit": 1}}),
+		)
+		.await;
+	assert_eq!(page.items, std::slice::from_ref(&second));
+	assert_eq!(page.next_offset, Some(1));
+	let page: Page<Clip> = server
+		.call(
+			"list_clips",
+			Some(&owner),
+			json!({"page": {"offset": page.next_offset, "limit": 1}}),
+		)
+		.await;
+	assert_eq!(page.items, std::slice::from_ref(&first));
+	assert_eq!(page.next_offset, None);
+
+	let named: Page<Clip> = server
+		.call(
+			"list_clips",
+			Some(&owner),
+			json!({"collection": {"kind": "named", "name": "Harbour"}}),
+		)
+		.await;
+	assert_eq!(named.items, std::slice::from_ref(&first));
+	let unfiled: Page<Clip> = server
+		.call(
+			"list_clips",
+			Some(&owner),
+			json!({"collection": {"kind": "unfiled"}}),
+		)
+		.await;
+	assert_eq!(unfiled.items, [second]);
+
+	let clips: Page<Clip> = server.call("list_clips", Some(&neighbour), json!({})).await;
+	assert!(clips.items.is_empty());
+	for (name, input) in [
+		("get_clip", json!({"id": first.id})),
+		(
+			"update_clip",
+			json!({"id": first.id, "changes": {"note": {"kind": "clear"}}}),
+		),
+		("delete_clip", json!({"id": first.id})),
+	] {
+		let wire = server
+			.rejected(name, Some(&neighbour), input, StatusCode::NOT_FOUND)
+			.await;
+		assert_eq!(
+			FnError::from_wire(&wire).code(),
+			Some("not_found"),
+			"{wire}"
+		);
+	}
+	let owned: Clip = server
+		.call("get_clip", Some(&owner), json!({"id": first.id}))
+		.await;
+	assert_eq!(owned, first);
+	let updated: Clip = server.call("update_clip", Some(&owner), json!({
+		"id": first.id, "changes": {"note": {"kind": "set", "value": "Updated"}, "collection": {"kind": "clear"}}
+	})).await;
+	assert_eq!(updated.content.note.as_deref(), Some("Updated"));
+	assert_eq!(updated.content.collection, None);
+	let cleared: Clip = server.call("update_clip", Some(&owner), json!({
+		"id": first.id, "changes": {"note": {"kind": "clear"}, "collection": {"kind": "set", "value": "Field"}}
+	})).await;
+	assert_eq!(cleared.content.note, None);
+	assert_eq!(cleared.content.collection.as_deref(), Some("Field"));
+	server
+		.call::<()>("delete_clip", Some(&owner), json!({"id": first.id}))
+		.await;
+	server
+		.rejected(
+			"get_clip",
+			Some(&owner),
+			json!({"id": first.id}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+}
+
+#[tokio::test]
+async fn cases_respect_visibility_and_verdicts_match_the_engine() {
+	let server = Server::start().await;
+	let owner = server.sign_in("owner").await;
+	let neighbour = server.sign_in("neighbour").await;
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	plumb_backend::publish_cases(&server.db, vec![document.clone()])
+		.await
+		.unwrap();
+
+	let user = User::query()
+		.filter(|row| row.name.eq("owner"))
+		.one(&server.db)
+		.await
+		.unwrap();
+	let mut private = document.clone();
+	private.slug = "private-case".into();
+	NewCase::from_document(private, Some(user.id), false)
+		.insert(&server.db.system("test fixture"))
+		.await
+		.unwrap();
+
+	let public: Page<CaseSummary> = server.call("list_public_cases", None, json!({})).await;
+	assert_eq!(public.items.len(), 1);
+	assert_eq!(public.items[0].slug, document.slug);
+	let detail: CaseDetail = server
+		.call("get_case", None, json!({"slug": document.slug}))
+		.await;
+	assert_eq!(detail.document, document);
+	assert!(detail.public);
+
+	let mut counts = VerdictCounts::default();
+	for claim in document.claims {
+		match claim.check {
+			ClaimCheck::Physics(check) => {
+				let finding = evaluate(check.instrument, &check.inputs).unwrap();
+				assert_eq!(detail.findings[&claim.id], finding);
+				counts.add(finding.verdict);
+			}
+			ClaimCheck::Evidence(_) => {
+				assert!(!detail.findings.contains_key(&claim.id));
+				counts.add(Verdict::CantTell);
+			}
+		}
+	}
+	assert_eq!(public.items[0].verdicts, counts);
+
+	for token in [None, Some(neighbour.as_str())] {
+		server
+			.rejected(
+				"get_case",
+				token,
+				json!({"slug": "private-case"}),
+				StatusCode::NOT_FOUND,
+			)
+			.await;
+	}
+	let own: CaseDetail = server
+		.call("get_case", Some(&owner), json!({"slug": "private-case"}))
+		.await;
+	assert!(!own.public);
+	let mine: Page<CaseSummary> = server.call("list_my_cases", Some(&owner), json!({})).await;
+	assert_eq!(mine.items[0].slug, "private-case");
+	let their_cases: Page<CaseSummary> = server
+		.call("list_my_cases", Some(&neighbour), json!({}))
+		.await;
+	assert!(their_cases.items.is_empty());
+}
+
+#[tokio::test]
+async fn saves_breaks_and_rescues_with_server_computed_range_flags() {
+	let server = Server::start().await;
+	let token = server.sign_in("observer").await;
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	let mut broken = document.clone();
+	broken.slug = "broken-baseline".into();
+	let ClaimCheck::Physics(check) = &mut broken.claims[0].check else {
+		panic!("expected physics")
+	};
+	check.inputs.set("distance", 8000.0);
+	plumb_backend::publish_cases(&server.db, vec![document, broken])
+		.await
+		.unwrap();
+	let before: u64 = server
+		.call(
+			"count_breaks",
+			None,
+			json!({"case_slug": "harbour-sound", "claim_id": "sound-delay"}),
+		)
+		.await;
+	assert_eq!(before, 0);
+
+	let inside: SavedBreak = server
+		.call(
+			"save_break",
+			Some(&token),
+			break_input("harbour-sound", 3275.0),
+		)
+		.await;
+	assert!(inside.within_plausible);
+	assert_eq!(inside.inputs.get("distance"), Some(3275.0));
+	assert_eq!(inside.inputs.get("delay"), Some(8.7));
+	let outside: SavedBreak = server
+		.call(
+			"save_break",
+			Some(&token),
+			break_input("harbour-sound", 8000.0),
+		)
+		.await;
+	assert!(!outside.within_plausible);
+	let rescued: SavedBreak = server
+		.call(
+			"save_break",
+			Some(&token),
+			break_input("broken-baseline", 3000.0),
+		)
+		.await;
+	assert!(rescued.within_plausible);
+
+	let count: u64 = server
+		.call(
+			"count_breaks",
+			None,
+			json!({"case_slug": "harbour-sound", "claim_id": "sound-delay"}),
+		)
+		.await;
+	assert_eq!(count, 2);
+	let page: Page<SavedBreak> = server
+		.call(
+			"list_breaks",
+			None,
+			json!({
+				"case_slug": "harbour-sound", "claim_id": "sound-delay", "page": {"offset": 0, "limit": 1}
+			}),
+		)
+		.await;
+	assert_eq!(page.items, [outside]);
+	assert_eq!(page.next_offset, Some(1));
+	server
+		.rejected(
+			"save_break",
+			Some(&token),
+			break_input("harbour-sound", 3000.0),
+			StatusCode::BAD_REQUEST,
+		)
+		.await;
+}
+
+#[tokio::test]
+async fn questions_and_answers_are_public_and_names_are_opt_in() {
+	let server = Server::start().await;
+	let token = server.sign_in("observer").await;
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	plumb_backend::publish_cases(&server.db, vec![document])
+		.await
+		.unwrap();
+
+	let mut input = ask_input("How high is the quay?", 0.0, 0.0);
+	input["input"]["case_slug"] = json!("harbour-sound");
+	let question: Question = server.call("ask_question", Some(&token), input).await;
+	assert_eq!(question.content.case_slug.as_deref(), Some("harbour-sound"));
+	let measured: Answer = server
+		.call("answer_question", Some(&token), answer_input(question.id))
+		.await;
+	assert_eq!(measured.author_name, None);
+	let linked: Answer = server.call("answer_question", Some(&token), json!({
+		"id": question.id, "content": {"kind": "document", "url": "https://example.test/plan", "note": "Plan shows the elevation"},
+		"show_author": true
+	})).await;
+	assert_eq!(linked.author_name.as_deref(), Some("observer"));
+
+	let detail: QuestionDetail = server
+		.call(
+			"get_question",
+			None,
+			json!({
+				"id": question.id, "page": {"offset": 0, "limit": 1}
+			}),
+		)
+		.await;
+	assert_eq!(detail.question, question);
+	assert_eq!(detail.answers.items, [linked]);
+	assert_eq!(detail.answers.next_offset, Some(1));
+	let detail: QuestionDetail = server
+		.call(
+			"get_question",
+			None,
+			json!({
+				"id": question.id, "page": {"offset": 1, "limit": 1}
+			}),
+		)
+		.await;
+	assert_eq!(detail.answers.items, [measured]);
+	assert_eq!(detail.answers.next_offset, None);
+
+	let results: Page<NearbyQuestion> = server
+		.call(
+			"nearby_questions",
+			None,
+			json!({
+				"point": {"lat_deg": 0.0, "lon_deg": 0.0}, "radius_m": 100.0
+			}),
+		)
+		.await;
+	assert_eq!(results.items[0].question, question);
+	assert_eq!(results.items[0].answer_count, 2);
+	assert_eq!(results.items[0].distance_m, 0.0);
+}
+
+#[tokio::test]
+async fn nearby_search_orders_and_pages_across_the_antimeridian_and_pole() {
+	let server = Server::start().await;
+	let token = server.sign_in("observer").await;
+	let near = server
+		.ask(&token, "First across the antimeridian?", 0.0, -179.999)
+		.await;
+	let far = server
+		.ask(&token, "Second across the antimeridian?", 0.0, -179.998)
+		.await;
+	server
+		.ask(&token, "Outside the search?", 0.0, -179.99)
+		.await;
+	let mut search = json!({
+		"point": {"lat_deg": 0.0, "lon_deg": 179.999}, "radius_m": 350.0, "page": {"offset": 0, "limit": 1}
+	});
+	let page: Page<NearbyQuestion> = server.call("nearby_questions", None, search.clone()).await;
+	assert_eq!(page.items.len(), 1);
+	assert_eq!(page.items[0].question.id, near.id);
+	// For a geodesic along the equator, distance is the angle times the WGS 84 semi-major axis.
+	check_distance(&page.items[0], 6_378_137.0 * 0.002_f64.to_radians());
+	assert_eq!(page.next_offset, Some(1));
+	search["page"]["offset"] = json!(1);
+	let page: Page<NearbyQuestion> = server.call("nearby_questions", None, search).await;
+	assert_eq!(page.items.len(), 1);
+	assert_eq!(page.items[0].question.id, far.id);
+	check_distance(&page.items[0], 6_378_137.0 * 0.003_f64.to_radians());
+	assert_eq!(page.next_offset, None);
+
+	let closer = server.ask(&token, "Up the meridian?", 89.99925, 0.0).await;
+	let opposite = server
+		.ask(&token, "On the other side of the pole?", 89.999, 180.0)
+		.await;
+	server
+		.ask(&token, "Well past the pole?", 89.99, 180.0)
+		.await;
+	let page: Page<NearbyQuestion> = server
+		.call(
+			"nearby_questions",
+			None,
+			json!({
+				"point": {"lat_deg": 89.999, "lon_deg": 0.0}, "radius_m": 250.0
+			}),
+		)
+		.await;
+	assert_eq!(
+		page.items
+			.iter()
+			.map(|item| item.question.id)
+			.collect::<Vec<_>>(),
+		[closer.id, opposite.id]
+	);
+	// Over this short polar arc, the WGS 84 polar radius of curvature gives the distance to a millimetre.
+	let polar_radius = 6_378_137.0 / (1.0 - 1.0 / 298.257_223_563);
+	check_distance(&page.items[0], polar_radius * 0.00025_f64.to_radians());
+	check_distance(&page.items[1], polar_radius * 0.002_f64.to_radians());
+}
+
+fn check_distance(result: &NearbyQuestion, expected: f64) {
+	assert!(
+		(result.distance_m - expected).abs() < 0.001,
+		"{} != {expected}",
+		result.distance_m
+	);
+}
+
+#[tokio::test]
+async fn rejected_inputs_name_the_invalid_fields() {
+	let server = Server::start().await;
+	let token = server.sign_in("observer").await;
+	let mut bad_clip = clip_input(None);
+	bad_clip["input"]["url"] = json!("ftp://example.test/file");
+	let mut bad_answer = answer_input(Uuid::nil());
+	bad_answer["content"]["uncertainty"] = json!(-0.1);
+	for (operation, input, field) in [
+		("save_clip", bad_clip, "url"),
+		(
+			"ask_question",
+			ask_input("How high is it?", 91.0, 0.0),
+			"place.point.lat_deg",
+		),
+		("answer_question", bad_answer, "content.uncertainty"),
+		(
+			"nearby_questions",
+			json!({"point": {"lat_deg": 0.0, "lon_deg": 0.0}, "radius_m": 200_001.0}),
+			"radius_m",
+		),
+		(
+			"list_public_cases",
+			json!({"page": {"offset": 0, "limit": 51}}),
+			"page.limit",
+		),
+	] {
+		let wire = server
+			.rejected(operation, Some(&token), input, StatusCode::BAD_REQUEST)
+			.await;
+		assert_eq!(
+			FnError::from_wire(&wire).message().split(':').next(),
+			Some(field),
+			"{wire}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn the_bundle_is_idempotent_and_updates_existing_rows() {
+	let server = Server::start().await;
+	plumb_backend::publish_bundled_cases(&server.db)
+		.await
+		.unwrap();
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	plumb_backend::publish_cases(&server.db, vec![document.clone()])
+		.await
+		.unwrap();
+	let original = Case::query().one(&server.db).await.unwrap();
+	plumb_backend::publish_cases(&server.db, vec![document.clone()])
+		.await
+		.unwrap();
+	let same = Case::query().one(&server.db).await.unwrap();
+	assert_eq!(original.id, same.id);
+	assert_eq!(original.updated_at, same.updated_at);
+	assert_eq!(same.document.0, document);
+
+	let mut updated = document;
+	updated.title = "Revised harbour log".into();
+	updated.summary = "The same report with a revised title and place.".into();
+	updated.place.point.lon_deg = 12.0;
+	updated.time.as_mut().unwrap().start += std::time::Duration::from_secs(3600);
+	plumb_backend::publish_cases(&server.db, vec![updated.clone()])
+		.await
+		.unwrap();
+	let changed = Case::query().one(&server.db).await.unwrap();
+	assert_eq!(changed.id, original.id);
+	assert_eq!(changed.created_at, original.created_at);
+	assert_eq!(changed.document.0, updated);
+	assert_eq!(changed.title, updated.title);
+	assert_eq!(changed.summary, updated.summary);
+	assert_eq!(changed.event_start, updated.time.map(|time| time.start));
+	assert_eq!(plumb_db::point(&changed.location), updated.place.point);
+
+	let mut valid = updated.clone();
+	valid.slug = "different-case".into();
+	let mut invalid = updated;
+	invalid.summary = "Invalid\nsummary".into();
+	let error = plumb_backend::publish_cases(&server.db, vec![valid, invalid])
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("summary"), "{error}");
+	assert_eq!(Case::query().count(&server.db).await.unwrap(), 1);
+}

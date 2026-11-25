@@ -3832,6 +3832,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_testing"
+version = "0.3.0"
+source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
+dependencies = [
+ "leptoskit_native",
+ "leptoskit_yoga",
+ "png 0.17.16",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "leptoskit_uikit"
 version = "0.3.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
@@ -4764,8 +4775,10 @@ dependencies = [
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
+ "leptoskit_testing",
  "plumb_engine",
  "plumb_globe",
+ "reactive_graph",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4798,9 +4811,18 @@ dependencies = [
 name = "plumb_backend"
 version = "0.1.0"
 dependencies = [
+ "http-body-util",
  "leptos",
  "leptoskit",
+ "leptoskit_rpc",
+ "plumb_db",
+ "plumb_engine",
  "plumb_shared",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -4810,6 +4832,8 @@ dependencies = [
  "leptoskit_auth",
  "leptoskit_db",
  "leptoskit_rpc",
+ "plumb_engine",
+ "plumb_shared",
 ]
 
 [[package]]
@@ -4888,8 +4912,15 @@ dependencies = [
 name = "plumb_shared"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "plumb_engine",
  "schemars",
  "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
 ]
 
 [[package]]

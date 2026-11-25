@@ -17,6 +17,10 @@
 //! roughly where thin air stops dragging a craft down within about a day). It is
 //! *near-orbital* if it is not, but a burn of at most [`NEAR_ORBITAL_DV`] at its highest point
 //! would make it orbital. Anything else is *suborbital*; an unbound path is *escaping*.
+//!
+//! A path that meets the ground is never orbital, whatever the floor is set to: its lowest point
+//! is underground, so the craft never gets round. A craft with no sideways motion is on a
+//! straight line, a flattened ellipse whose high point follows from energy alone (`r_a = 2a`).
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -57,6 +61,11 @@ use crate::unit::pct;
 /// The most speed a burn at the highest point may add for a path to count as *near-orbital*, m/s.
 /// About 6% of orbital speed; a reviewable choice.
 pub const NEAR_ORBITAL_DV: f64 = 500.0;
+
+/// A path that comes this close to the Earth's centre (m) has no sideways motion to speak of:
+/// it is a straight line up or down. Less than about 13 m/s of sideways speed at low height is
+/// needed to pass this near the centre.
+const STRAIGHT_UP_AND_DOWN_WITHIN_M: f64 = 1.0;
 
 /// The kind of trajectory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,14 +141,18 @@ pub(crate) fn conic(r: f64, v: f64, gamma: f64, hz_over_h: f64) -> Conic {
 	let h = r * v * cos(gamma);
 	let p = h * h / MU_EARTH;
 	let e = sqrt((1.0 + 2.0 * energy * h * h / (MU_EARTH * MU_EARTH)).max(0.0));
-	let a = if energy < 0.0 {
+	let bound = energy < 0.0;
+	let a = if bound {
 		-MU_EARTH / (2.0 * energy)
 	} else {
 		f64::INFINITY
 	};
 	let r_perigee = p / (1.0 + e);
-	let r_apogee = if e < 1.0 {
-		p / (1.0 - e)
+	// The low point and the high point sit a semi-major axis either side of the middle. Written
+	// as p / (1 − e) instead, a path with no sideways motion has e = 1 to rounding, so 0 over 0
+	// and an unbounded high point; this way it is the height the craft falls back from.
+	let r_apogee = if bound {
+		2.0 * a - r_perigee
 	} else {
 		f64::INFINITY
 	};
@@ -210,9 +223,15 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 	let apogee_alt = c.r_apogee - R_EARTH;
 	let floor_r = R_EARTH + floor_alt;
 	let dv = dv_to_raise_perigee(&c, floor_r);
-	let class = if c.energy >= 0.0 {
+	let bound = c.energy < 0.0;
+	let descending = v_radial < 0.0;
+	let straight = c.r_perigee < STRAIGHT_UP_AND_DOWN_WITHIN_M;
+	// A path that meets the ground is no orbit, whatever the floor says. A bound path meets it at
+	// its low point; an unbound one only can while it is still coming in.
+	let meets_ground = c.r_perigee < R_EARTH && (bound || descending);
+	let class = if !bound && !meets_ground {
 		Class::Escaping
-	} else if perigee_alt >= floor_alt {
+	} else if !meets_ground && perigee_alt >= floor_alt {
 		Class::Orbital
 	} else if dv.is_some_and(|d| d <= NEAR_ORBITAL_DV) {
 		Class::NearOrbital
@@ -224,23 +243,32 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 		InstrumentId::OrbitState,
 		"The craft is in a real orbit: the lowest point of its path stays above the thin upper air, so it keeps going round.",
 	);
-	match class {
-		Class::Escaping => {
-			b.margin(Margin::new(
-				"Speed against escape speed",
-				v,
-				v_esc,
-				Unit::KilometrePerSecond,
-			));
-		}
-		_ => {
-			b.margin(Margin::new(
-				"Lowest point of the path against the orbit floor",
-				floor_alt,
-				perigee_alt,
-				Unit::Kilometre,
-			));
-		}
+	b.assumptions.extend(inp.rounding_assumptions());
+	if !bound {
+		b.margin(Margin::new(
+			"Speed against escape speed",
+			v,
+			v_esc,
+			Unit::KilometrePerSecond,
+		));
+	}
+	if meets_ground {
+		b.margin(Margin::new(
+			"Keeping the lowest point of the path above the ground",
+			1.0,
+			0.0,
+			Unit::Ratio,
+		));
+	}
+	// With the floor at the ground, the margin below would read 0 over a negative number, which
+	// the verdict rule counts as room to spare; the margin above says it instead.
+	if !meets_ground || floor_alt > 0.0 {
+		b.margin(Margin::new(
+			"Lowest point of the path against the orbit floor",
+			floor_alt,
+			perigee_alt,
+			Unit::Kilometre,
+		));
 	}
 
 	b.fact(Fact::new(
@@ -292,19 +320,25 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 			c.a,
 			Unit::Kilometre,
 		));
+		// A straight line has no going round.
+		if !straight {
+			b.fact(Fact::new(
+				"period",
+				"Time to go round once",
+				c.period,
+				Unit::Minute,
+			));
+		}
+	}
+	// A straight line has no plane, so no tilt.
+	if !straight {
 		b.fact(Fact::new(
-			"period",
-			"Time to go round once",
-			c.period,
-			Unit::Minute,
+			"inclination",
+			"Tilt of the path against the equator",
+			c.inclination,
+			Unit::Radian,
 		));
 	}
-	b.fact(Fact::new(
-		"inclination",
-		"Tilt of the path against the equator",
-		c.inclination,
-		Unit::Radian,
-	));
 	b.fact(Fact::new(
 		"specific_energy",
 		"Orbital energy per kilogram",
@@ -329,7 +363,7 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.assume(
 		Some("orbit_floor"),
 		&format!(
-			"A path counts as an orbit only if its lowest point is at least {} above the sea.",
+			"A path counts as an orbit only if its lowest point is at least {} above the sea, and a path that meets the ground never counts.",
 			Unit::Kilometre.show(floor_alt)
 		),
 	);
@@ -352,26 +386,29 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 		0.1 + height_gap * 4.0,
 	);
 
-	// Geometry: ground track, perigee and apogee.
-	let arc = Arc::new(&c, r0, v_radial, h_vec, r_hat, lon, lat);
-	b.geometry.paths.push(Path {
-		role: GeometryRole::GroundTrack,
-		label: "Ground track (the point on the ground below the craft)".to_owned(),
-		points: arc.ground_track(),
-	});
-	if arc.theta_perigee < arc.theta_end && perigee_alt > 0.0 {
-		b.geometry.points.push(marker_at(
-			&arc,
-			arc.theta_perigee,
-			"Lowest point of the path",
-		));
-	}
-	if c.r_apogee.is_finite() && arc.theta_apogee < arc.theta_end {
-		b.geometry.points.push(marker_at(
-			&arc,
-			arc.theta_apogee,
-			"Highest point of the path",
-		));
+	// Geometry: ground track, perigee and apogee. A craft going straight up or down has no
+	// ground track beyond the spot it is over.
+	if !straight {
+		let arc = Arc::new(&c, r0, v_radial, h_vec, r_hat, lon, lat);
+		b.geometry.paths.push(Path {
+			role: GeometryRole::GroundTrack,
+			label: "Ground track (the point on the ground below the craft)".to_owned(),
+			points: arc.ground_track(),
+		});
+		if arc.theta_perigee < arc.theta_end && perigee_alt > 0.0 {
+			b.geometry.points.push(marker_at(
+				&arc,
+				arc.theta_perigee,
+				"Lowest point of the path",
+			));
+		}
+		if c.r_apogee.is_finite() && arc.theta_apogee < arc.theta_end {
+			b.geometry.points.push(marker_at(
+				&arc,
+				arc.theta_apogee,
+				"Highest point of the path",
+			));
+		}
 	}
 	b.geometry.points.push(marker(
 		GeometryRole::Place,
@@ -429,12 +466,41 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 					Unit::MetrePerSecond.show(dv.unwrap_or(0.0)),
 				)
 			}
-			Class::Suborbital => {
+			// Unbound and on its way in: faster than escape speed, but headed for the ground.
+			Class::Suborbital if !bound => {
 				format!(
-					"This is a suborbital arc: it reaches {} and then comes back down; it is {} short of the speed for a circular orbit at this height.",
-					Unit::Kilometre.show(apogee_alt),
-					pct(speed_gap),
+					"This craft is on its way in, not orbiting: it moves at {}, faster than the {} needed to leave Earth, but it is coming down and its path meets the ground.",
+					Unit::KilometrePerSecond.show(v),
+					Unit::KilometrePerSecond.show(v_esc),
 				)
+			}
+			Class::Suborbital if straight => {
+				if descending {
+					format!(
+						"This craft is falling straight toward the ground: it has no sideways motion, so its path is a straight line from a highest point of {} that is already behind it. Staying up takes sideways speed.",
+						Unit::Kilometre.show(apogee_alt)
+					)
+				} else {
+					format!(
+						"This craft has no sideways motion, so it goes no higher than {} and then falls straight back to the ground. Staying up takes sideways speed.",
+						Unit::Kilometre.show(apogee_alt)
+					)
+				}
+			}
+			Class::Suborbital => {
+				if descending {
+					format!(
+						"This is a suborbital arc: it is past its highest point, {}, and is coming back down; it is {} short of the speed for a circular orbit at this height.",
+						Unit::Kilometre.show(apogee_alt),
+						pct(speed_gap)
+					)
+				} else {
+					format!(
+						"This is a suborbital arc: it reaches {} and then comes back down; it is {} short of the speed for a circular orbit at this height.",
+						Unit::Kilometre.show(apogee_alt),
+						pct(speed_gap)
+					)
+				}
 			}
 			Class::Escaping => {
 				format!(

@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod globe;
+pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
 pub mod routes;
@@ -15,6 +16,7 @@ pub const SERVER: &str = "http://localhost:3000";
 
 /// Starts the query cache and sign-in screens in the current reactive owner.
 pub fn provide() {
+	ui::theme::init();
 	leptoskit::query::QueryClient::new().provide();
 	auth::provide();
 	globe::provide();
@@ -56,7 +58,7 @@ pub fn App() -> impl leptos::prelude::IntoView {
 	Suspense(
 		SuspenseProps::builder()
 			.children(TypedChildren::to_children(move || {
-				move || leptoskit::web::render(navigation.render())
+				leptoskit::web::screen(move || navigation.render())
 			}))
 			.build(),
 	)
@@ -69,7 +71,7 @@ pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::In
 
 	leptos::view! {
 		<!DOCTYPE html>
-		<html lang="en">
+		<html lang="en" data-lk-appearance="light">
 			<head>
 				<meta charset="utf-8" />
 				<meta name="viewport" content="width=device-width, initial-scale=1" />

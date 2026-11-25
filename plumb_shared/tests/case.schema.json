@@ -1,0 +1,677 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CaseDocument",
+  "description": "A complete editorial case, independent of ownership and publication status.",
+  "type": "object",
+  "properties": {
+    "claims": {
+      "description": "Statements under examination, in display order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Claim"
+      }
+    },
+    "evidence": {
+      "description": "Observations and what they establish for every hypothesis, in matrix row order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      }
+    },
+    "hypotheses": {
+      "description": "Competing accounts of the event, in matrix column order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Hypothesis"
+      }
+    },
+    "illustrative": {
+      "description": "Whether the case uses illustrative numbers.",
+      "type": "boolean"
+    },
+    "place": {
+      "description": "The main place covered by the case.",
+      "$ref": "#/$defs/Place"
+    },
+    "prompt": {
+      "description": "What someone asked or linked.",
+      "$ref": "#/$defs/Prompt"
+    },
+    "slug": {
+      "description": "Stable, URL-safe case identifier.",
+      "type": "string"
+    },
+    "sources": {
+      "description": "The reports and observations cited by the case.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CaseSource"
+      }
+    },
+    "summary": {
+      "description": "One-line description for a case list.",
+      "type": "string"
+    },
+    "time": {
+      "description": "When the main event happened, if known.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventTime"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "title": {
+      "description": "Display title.",
+      "type": "string"
+    },
+    "unknowns": {
+      "description": "Outstanding factual questions, in display order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Unknown"
+      }
+    },
+    "version": {
+      "description": "Format version, currently 1.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "slug",
+    "title",
+    "summary",
+    "prompt",
+    "illustrative",
+    "place",
+    "sources",
+    "claims",
+    "hypotheses",
+    "evidence",
+    "unknowns"
+  ],
+  "$defs": {
+    "CaseSource": {
+      "description": "One citation inside a case.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "Author or organisation, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_sha256": {
+          "description": "Hexadecimal SHA-256 of the retrieved content, when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "excerpt": {
+          "description": "A brief excerpt from the source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Identifier unique among the case's sources.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The kind of source cited.",
+          "$ref": "#/$defs/SourceKind"
+        },
+        "published_at": {
+          "description": "Publication time, when known.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "retrieved_at": {
+          "description": "When the source was consulted.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "site": {
+          "description": "Name of the publication or site, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Title or short citation label.",
+          "type": "string"
+        },
+        "url": {
+          "description": "HTTP(S) address, when the source is online.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "retrieved_at"
+      ]
+    },
+    "Claim": {
+      "description": "A statement as reported and how the case investigates it.",
+      "type": "object",
+      "properties": {
+        "check": {
+          "description": "The instrument or evidence that can address the claim.",
+          "$ref": "#/$defs/ClaimCheck"
+        },
+        "id": {
+          "description": "Identifier unique within the case. Preserve it across revisions.",
+          "type": "string"
+        },
+        "place": {
+          "description": "Where the claim applies.",
+          "$ref": "#/$defs/Place"
+        },
+        "source_ids": {
+          "description": "Sources that make the claim, by source ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "statement": {
+          "description": "The reported claim, in one sentence.",
+          "type": "string"
+        },
+        "time": {
+          "description": "When the claim applies, when known.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "statement",
+        "source_ids",
+        "place",
+        "check"
+      ]
+    },
+    "ClaimCheck": {
+      "description": "How the claim can be checked.",
+      "oneOf": [
+        {
+          "description": "The engine can test this part of the claim.",
+          "type": "object",
+          "properties": {
+            "physics": {
+              "$ref": "#/$defs/PhysicsCheck"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "physics"
+          ]
+        },
+        {
+          "description": "Documentary or physical evidence is needed to settle the claim.",
+          "type": "object",
+          "properties": {
+            "evidence": {
+              "$ref": "#/$defs/EvidenceCheck"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "evidence"
+          ]
+        }
+      ]
+    },
+    "EventTime": {
+      "description": "An instant or interval, with its times in UTC.",
+      "type": "object",
+      "properties": {
+        "end": {
+          "description": "The end of the interval, when known.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "start": {
+          "description": "The event time or beginning of the interval.",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start"
+      ]
+    },
+    "Evidence": {
+      "description": "A piece of evidence and its fit with each hypothesis.",
+      "type": "object",
+      "properties": {
+        "fits": {
+          "description": "One judgement per hypothesis, keyed by hypothesis ID.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Fit"
+          }
+        },
+        "source_ids": {
+          "description": "Supporting sources, by source ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "Description of the observation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "source_ids",
+        "fits"
+      ]
+    },
+    "EvidenceCheck": {
+      "description": "An open evidence question attached to a claim.",
+      "type": "object",
+      "properties": {
+        "question": {
+          "description": "The question the case still needs to answer.",
+          "type": "string"
+        },
+        "would_settle": {
+          "description": "Evidence that would settle the question.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "would_settle"
+      ]
+    },
+    "Fit": {
+      "description": "How an observation relates to an explanation.",
+      "oneOf": [
+        {
+          "description": "The observation fits the explanation.",
+          "type": "string",
+          "const": "fits"
+        },
+        {
+          "description": "The observation conflicts with the explanation.",
+          "type": "string",
+          "const": "does_not_fit"
+        },
+        {
+          "description": "The observation says nothing about this explanation.",
+          "type": "string",
+          "const": "says_nothing"
+        }
+      ]
+    },
+    "Hypothesis": {
+      "description": "One competing explanation in the evidence matrix.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "How the explanation accounts for the event.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Identifier unique among this case's hypotheses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Short name for the explanation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "description"
+      ]
+    },
+    "InputAssumption": {
+      "description": "What the report and the evidence say about one input.",
+      "type": "object",
+      "properties": {
+        "plausible": {
+          "description": "Low, most likely, and high values in SI supported by the cited sources.",
+          "$ref": "#/$defs/Span"
+        },
+        "reported": {
+          "description": "The reported value in SI, when the sources provide one.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "source_ids": {
+          "description": "IDs of the sources supporting the reported value or plausible range.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plausible",
+        "source_ids"
+      ]
+    },
+    "Inputs": {
+      "description": "The values for one run: input key to SI value. Keys left out take the instrument's\nreported value if it has one, otherwise the most likely value.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "format": "double"
+      }
+    },
+    "InstrumentId": {
+      "description": "The id of one instrument.",
+      "oneOf": [
+        {
+          "description": "What trajectory is this altitude, speed and direction?",
+          "type": "string",
+          "const": "orbit.state"
+        },
+        {
+          "description": "Can this vehicle's fuel supply give the velocity change an orbit needs?",
+          "type": "string",
+          "const": "launch.delta_v"
+        },
+        {
+          "description": "A step-by-step flight to orbit.",
+          "type": "string",
+          "const": "launch.ascent"
+        },
+        {
+          "description": "Can a booster fly back and be caught?",
+          "type": "string",
+          "const": "booster.return"
+        },
+        {
+          "description": "How far away could something be seen?",
+          "type": "string",
+          "const": "sight.horizon"
+        },
+        {
+          "description": "When does a sound arrive?",
+          "type": "string",
+          "const": "sound.arrival"
+        },
+        {
+          "description": "Where is the sun, and what shadow does it make?",
+          "type": "string",
+          "const": "sun.shadow"
+        },
+        {
+          "description": "How fast must someone move to get from A to B in time?",
+          "type": "string",
+          "const": "motion.travel"
+        },
+        {
+          "description": "Could a body survive coming back from space?",
+          "type": "string",
+          "const": "reentry.heating"
+        },
+        {
+          "description": "How long would something take to fall, and how far could it land?",
+          "type": "string",
+          "const": "fall.ballistic"
+        },
+        {
+          "description": "What does an explosion do at a distance?",
+          "type": "string",
+          "const": "blast.effects"
+        }
+      ]
+    },
+    "PhysicsCheck": {
+      "description": "The assumptions a case sends to a physics instrument.",
+      "type": "object",
+      "properties": {
+        "assumptions": {
+          "description": "Reported values, plausible ranges and citations by instrument input key.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/InputAssumption"
+          }
+        },
+        "dials": {
+          "description": "Input keys offered as dials, in presentation order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inputs": {
+          "description": "An explicit baseline value in SI for every instrument input.",
+          "$ref": "#/$defs/Inputs"
+        },
+        "instrument": {
+          "description": "Instrument ID from the engine catalogue.",
+          "$ref": "#/$defs/InstrumentId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "instrument",
+        "inputs",
+        "assumptions",
+        "dials"
+      ]
+    },
+    "Place": {
+      "description": "A named point the event or claim concerns.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "The name users see alongside the mapped point.",
+          "type": "string"
+        },
+        "point": {
+          "description": "The point on Earth the label describes.",
+          "$ref": "#/$defs/Point"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "point"
+      ]
+    },
+    "Point": {
+      "description": "Longitude and latitude on Earth, in decimal degrees.",
+      "type": "object",
+      "properties": {
+        "lat_deg": {
+          "description": "Latitude from −90 (south pole) to 90 (north pole).",
+          "type": "number",
+          "format": "double"
+        },
+        "lon_deg": {
+          "description": "Longitude from −180 to 180, positive east.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lat_deg",
+        "lon_deg"
+      ]
+    },
+    "Prompt": {
+      "description": "The question or page that started a case.",
+      "oneOf": [
+        {
+          "description": "A question someone asked.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "question"
+            },
+            "text": {
+              "description": "The question as asked.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "description": "A web page someone submitted.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "link"
+            },
+            "url": {
+              "description": "The submitted HTTP(S) address.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "url"
+          ]
+        }
+      ]
+    },
+    "SourceKind": {
+      "description": "The kind of reporting or observation a citation points to.",
+      "oneOf": [
+        {
+          "description": "A published article.",
+          "type": "string",
+          "const": "article"
+        },
+        {
+          "description": "A post or thread.",
+          "type": "string",
+          "const": "post"
+        },
+        {
+          "description": "Video footage or a video report.",
+          "type": "string",
+          "const": "video"
+        },
+        {
+          "description": "A statement issued by a relevant authority.",
+          "type": "string",
+          "const": "official_statement"
+        },
+        {
+          "description": "A recorded measurement.",
+          "type": "string",
+          "const": "measurement"
+        }
+      ]
+    },
+    "Span": {
+      "description": "A plausible range: the lowest, the most likely and the highest value that reality could\nreasonably take, in SI units.",
+      "type": "object",
+      "properties": {
+        "high": {
+          "description": "The highest plausible value.",
+          "type": "number",
+          "format": "double"
+        },
+        "likely": {
+          "description": "The most likely value.",
+          "type": "number",
+          "format": "double"
+        },
+        "low": {
+          "description": "The lowest plausible value.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "low",
+        "likely",
+        "high"
+      ]
+    },
+    "Unknown": {
+      "description": "An unresolved question and how it might be answered.",
+      "type": "object",
+      "properties": {
+        "claim_ids": {
+          "description": "IDs of claims this answer could affect.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held_by": {
+          "description": "People or organisations that might have the evidence.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "question": {
+          "description": "The open question.",
+          "type": "string"
+        },
+        "would_settle": {
+          "description": "Evidence needed to answer it.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "would_settle",
+        "held_by",
+        "claim_ids"
+      ]
+    }
+  }
+}
