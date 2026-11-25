@@ -42,6 +42,14 @@ use crate::unit::pct;
 /// How much longer than the straight line an aircraft's route is.
 pub const AIR_ROUTE_FACTOR: f64 = 1.05;
 
+/// The table row for a record: how long it took and the speed it worked out to, `metres / seconds`,
+/// worked out where it is written rather than rounded by hand.
+///
+/// A ceiling rounded down, even in the last digit, makes the engine reject the record itself.
+const fn record(seconds: f64, metres: f64) -> (f64, f64) {
+	(seconds, metres / seconds)
+}
+
 /// One kind of traveller and the best average speed it can hold over a given time.
 #[derive(Debug, Clone, Copy)]
 pub struct Mode {
@@ -52,6 +60,8 @@ pub struct Mode {
 	/// Whether it follows ground routes (uses the route factor).
 	pub ground: bool,
 	/// Table of (duration in seconds, best average speed in m/s). Linear in log-duration between rows.
+	/// A row taken from a record is written with `record`, so its speed is the record's own
+	/// distance over its own time; the other rows are estimates and give the speed directly.
 	pub ceiling: &'static [(f64, f64)],
 	/// Where the figures come from.
 	pub source: &'static str,
@@ -67,12 +77,12 @@ pub const MODES: [Mode; 7] = [
 		ground: true,
 		ceiling: &[
 			(300.0, 4.9),
-			(4_600.0, 4.35),
-			(12_750.0, 3.92),
+			record(4596.0, 20_000.0),
+			record(12_753.0, 50_000.0),
 			(43_200.0, 2.8),
 			(172_800.0, 1.8),
 		],
-		source: "Race-walking world bests (20 km in 1:16:36, 50 km in 3:32:33); longer values are the engine's estimate",
+		source: "Race-walking world bests (20 km in 1:16:36, 50 km in 3:32:33); the other values are the engine's estimate",
 		url: "https://en.wikipedia.org/wiki/Racewalking",
 	},
 	Mode {
@@ -80,16 +90,16 @@ pub const MODES: [Mode; 7] = [
 		name: "a runner",
 		ground: true,
 		ceiling: &[
-			(9.58, 10.44),
-			(19.19, 10.43),
-			(43.03, 9.30),
-			(100.91, 7.93),
-			(206.0, 7.28),
-			(755.36, 6.62),
-			(1571.0, 6.37),
-			(7235.0, 5.83),
-			(22_154.0, 4.52),
-			(86_400.0, 3.51),
+			record(9.58, 100.0),
+			record(19.19, 200.0),
+			record(43.03, 400.0),
+			record(100.91, 800.0),
+			record(206.0, 1500.0),
+			record(755.36, 5_000.0),
+			record(1571.0, 10_000.0),
+			record(7235.0, 42_195.0),
+			record(22_154.0, 100_000.0),
+			record(86_400.0, 303_506.0),
 		],
 		source: "Athletics world records: 100 m 9.58 s, 400 m 43.03 s, 1500 m 3:26.00, 5000 m 12:35.36, 10 000 m 26:11.00, marathon 2:00:35, 100 km 6:09:14, 24 hours 303.5 km",
 		url: "https://en.wikipedia.org/wiki/List_of_world_records_in_athletics",
@@ -99,10 +109,11 @@ pub const MODES: [Mode; 7] = [
 		name: "a cyclist",
 		ground: true,
 		ceiling: &[
+			// An estimate, kept as first written: 200 m in the 9.4 s of this row would be 21.28 m/s.
 			(9.4, 21.4),
-			(56.3, 17.8),
-			(239.0, 16.7),
-			(3_600.0, 15.78),
+			record(56.3, 1000.0),
+			record(239.0, 4000.0),
+			record(3_600.0, 56_800.0),
 			(86_400.0, 10.5),
 		],
 		source: "Track cycling records: 200 m flying start, 1 km, 4 km pursuit, hour record 56.8 km; 24-hour value is the engine's estimate",
@@ -191,7 +202,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let total = r.v("time_available");
 	let lost = r.v("time_lost");
 	let route = r.v("route_factor");
-	let mode_code = r.v("mode").round();
+	// Already a whole number: a fraction was rounded when the inputs were checked.
+	let mode_code = r.v("mode");
 	if total <= lost {
 		return Err(EngineError::inconsistent(
 			"the time not spent moving is as long as, or longer than, the time available",
@@ -201,6 +213,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let straight = distance(la1, lo1, la2, lo2);
 	let sp = spec();
 	let mut b = FindingBuilder::new(InstrumentId::MotionTravel, &sp.claim);
+	b.assumptions.extend(r.rounding_assumptions());
 	b.fact(Fact::new(
 		"straight_distance",
 		"Straight-line distance",

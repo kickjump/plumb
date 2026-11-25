@@ -8,6 +8,10 @@
 //! * Wind blowing along the path from the source to the listener adds to `c`.
 //! * Delay `t = d / c_eff`; implied distance `d = t · c_eff`. Light is treated as
 //!   instantaneous (it crosses 300 km in a thousandth of a second).
+//! * With the speed of sound known only to a fraction `u`, the delay over a distance lies between
+//!   `d / (c_eff·(1 + u))` and `d / (c_eff·(1 − u))`. That range is not symmetrical about `t`, so a
+//!   reported delay is judged against the room its own side of `t` has, and the same two ends
+//!   give the nearest and farthest distance the delay allows.
 
 use crate::atmosphere::speed_of_sound;
 use crate::error::EngineError;
@@ -135,7 +139,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			),
 		);
 	}
-	if let Some(d) = implied_distance {
+	// The nearest and farthest distances the reported delay allows: the delay itself is known to
+	// within tol_t, and sound may be that much slower or faster.
+	let allowed = implied_distance.map(|d| {
+		(
+			(d - tol_t * c_eff).max(0.0) * (1.0 - tol_c),
+			(d + tol_t * c_eff) * (1.0 + tol_c),
+		)
+	});
+	if let (Some(d), Some((near, far))) = (implied_distance, allowed) {
 		b.fact(
 			Fact::new(
 				"implied_distance",
@@ -143,15 +155,29 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				d,
 				Unit::Kilometre,
 			)
-			.between(d * (1.0 - tol_c), d * (1.0 + tol_c)),
+			.between(near, far),
 		);
 	}
-	let allowance = tol_t
-		+ tol_c
-			* expected_delay
-				.or(delay.gt(&0.0).then_some(delay))
-				.unwrap_or(0.0);
-	if let (Some(t), true) = (expected_delay, delay > 0.0) {
+	// The allowance is not the same on both sides of the delay sound needs. Sound tol_c slower
+	// takes t / (1 − tol_c), but sound tol_c faster only shortens the delay to t / (1 + tol_c):
+	// the late side has t·tol_c / (1 − tol_c) of room and the early side t·tol_c / (1 + tol_c).
+	// One allowance of t·tol_c on both sides, as before, let a delay outside the interval in and
+	// kept one inside it out.
+	let compared = expected_delay.filter(|_| delay > 0.0);
+	// The allowance, for the margin and to weigh the difficulties. With nothing to compare, it
+	// only weighs the difficulties, as a single figure.
+	let allowance = match compared {
+		Some(t) if delay >= t => tol_t + t * tol_c / (1.0 - tol_c),
+		Some(t) => tol_t + t * tol_c / (1.0 + tol_c),
+		None => {
+			tol_t
+				+ tol_c
+					* expected_delay
+						.or(delay.gt(&0.0).then_some(delay))
+						.unwrap_or(0.0)
+		}
+	};
+	if let Some(t) = compared {
 		b.margin(Margin::new("Gap between the reported delay and the delay sound needs, against the allowance for timing and speed", (delay - t).abs(), allowance, Unit::Second));
 		b.fact(Fact::new(
 			"delay_gap",
@@ -214,22 +240,24 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			d,
 			0.0,
 		));
-		b.geometry.rings.push(ring(
-			GeometryRole::SoundFront,
-			"Nearest the delay allows",
-			lat,
-			lon,
-			d * (1.0 - tol_c) - tol_t * c_eff,
-			0.0,
-		));
-		b.geometry.rings.push(ring(
-			GeometryRole::SoundFront,
-			"Farthest the delay allows",
-			lat,
-			lon,
-			d * (1.0 + tol_c) + tol_t * c_eff,
-			0.0,
-		));
+		if let Some((near, far)) = allowed {
+			b.geometry.rings.push(ring(
+				GeometryRole::SoundFront,
+				"Nearest the delay allows",
+				lat,
+				lon,
+				near,
+				0.0,
+			));
+			b.geometry.rings.push(ring(
+				GeometryRole::SoundFront,
+				"Farthest the delay allows",
+				lat,
+				lon,
+				far,
+				0.0,
+			));
+		}
 	}
 	if dist > 0.0 {
 		if implied_distance.is_none() {

@@ -8,8 +8,10 @@ use serde::Serialize;
 
 use crate::error::EngineError;
 use crate::error::Result;
+use crate::finding::Assumption;
 use crate::unit::DisplayUnit;
 use crate::unit::Unit;
+use crate::unit::sig4;
 
 /// Where a number comes from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -122,6 +124,16 @@ pub struct InputSpec {
 	pub reported: Option<f64>,
 	/// Where the plausible range comes from.
 	pub sources: Vec<Source>,
+	/// Whether this input only makes sense as a whole number: a count, or a switch stored as 0 or 1.
+	/// A fraction is rounded to the nearest whole number, and the finding says so.
+	#[serde(default, skip_serializing_if = "is_false")]
+	pub whole: bool,
+}
+
+// `skip_serializing_if` hands the field over by reference, whatever its size.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+	!*b
 }
 
 impl InputSpec {
@@ -147,6 +159,7 @@ impl InputSpec {
 			plausible: Span::new(plausible.0, plausible.1, plausible.2),
 			reported: None,
 			sources: Vec::new(),
+			whole: matches!(unit, Unit::Count | Unit::Flag),
 		}
 	}
 
@@ -238,10 +251,13 @@ pub struct Resolved {
 	values: BTreeMap<String, f64>,
 	/// The keys that were not supplied and took a default.
 	pub defaulted: Vec<String>,
+	/// Whole-number inputs that were given as fractions: the key and the value that was given.
+	rounded: Vec<(String, f64)>,
 }
 
 impl Resolved {
-	/// Check `inputs` against `specs` and fill the gaps.
+	/// Check `inputs` against `specs` and fill the gaps. An input that only makes sense as a
+	/// whole number is rounded to the nearest one, so the values here are the ones used.
 	pub(crate) fn new(instrument: &str, specs: &[InputSpec], inputs: &Inputs) -> Result<Self> {
 		for key in inputs.0.keys() {
 			if !specs.iter().any(|s| &s.key == key) {
@@ -253,6 +269,7 @@ impl Resolved {
 		}
 		let mut values = BTreeMap::new();
 		let mut defaulted = Vec::new();
+		let mut rounded = Vec::new();
 		for spec in specs {
 			let value = if let Some(v) = inputs.get(&spec.key) {
 				v
@@ -273,9 +290,19 @@ impl Resolved {
 					max: spec.hard.max,
 				});
 			}
-			values.insert(spec.key.clone(), value);
+			// The range above is checked against the value given, so rounding never brings a value
+			// that was outside it back in: 7.4 engines on a range ending at 7 is refused, not read as 7.
+			let used = if spec.whole { value.round() } else { value };
+			if used != value {
+				rounded.push((spec.key.clone(), value));
+			}
+			values.insert(spec.key.clone(), used);
 		}
-		Ok(Self { values, defaulted })
+		Ok(Self {
+			values,
+			defaulted,
+			rounded,
+		})
 	}
 
 	/// The value for `key`. A key that is not in the spec is a bug in an instrument, and
@@ -287,5 +314,24 @@ impl Resolved {
 	/// All resolved values.
 	pub fn values(&self) -> &BTreeMap<String, f64> {
 		&self.values
+	}
+
+	/// One assumption for each whole-number input that was given as a fraction: what was given,
+	/// and the whole number used in its place. Add them to the finding so the rounding is open.
+	#[must_use]
+	pub fn rounding_assumptions(&self) -> Vec<Assumption> {
+		self.rounded
+			.iter()
+			.map(|(key, given)| {
+				Assumption {
+					key: Some(key.clone()),
+					text: format!(
+						"{} was given for this, but it has to be a whole number, so {} was used.",
+						sig4(*given),
+						sig4(self.v(key))
+					),
+				}
+			})
+			.collect()
 	}
 }

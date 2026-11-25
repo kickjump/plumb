@@ -3,15 +3,19 @@
 //!
 //! # Formulas
 //!
-//! * Straight-line distance to the horizon from height `h` over a sphere of radius `R`:
-//!   `d = √(2Rh + h²)`.
+//! * Every distance is measured along the ground, as the claimed distance is. From height `h`
+//!   the horizon is `d = R_eff·θ` away, where `θ = arccos(R_eff / (R_eff + h))` is the angle at the
+//!   Earth's centre. The straight line from the eye down to the horizon is `√(2·R_eff·h + h²)`,
+//!   almost the same for a low eye but five times the ground distance from 40 000 km up.
 //! * Light bends slightly downward through air, which lets an observer see a little farther.
-//!   This is modelled by an effective radius `R / (1 − k)`, where `k` is the coefficient of
+//!   This is modelled by an effective radius `R_eff = R / (1 − k)`, where `k` is the coefficient of
 //!   refraction (about 0.13 for visible light; Lindsey, "Geodetic Refraction"; Bomford,
 //!   *Geodesy*, 4th ed.). The bending happens in the lowest kilometres, so `k` is averaged over the
 //!   height, `k_eff = k · mean(e^(−z/8.4 km))` for `z` from 0 to `h`.
-//! * The farthest an object of height `h₂` can be seen is `d(h₁) + d(h₂)`; at a larger distance
-//!   `D` the lowest `(D − d(h₁))² / (2R_eff)` of it is hidden behind the curve.
+//! * The farthest an object of height `h₂` can be seen is `d(h₁) + d(h₂)`, where the two tangent
+//!   points meet. Past the observer's own horizon the line of sight that grazes the ground rises
+//!   again: at a ground distance `D` it is `R_eff·(1 / cos((D − d(h₁)) / R_eff) − 1)` above the
+//!   surface at the object, with `R_eff` the object's, and that much of the object is hidden.
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -33,6 +37,8 @@ use crate::instrument::InstrumentSpec;
 use crate::instruments::place_inputs;
 use crate::instruments::wikipedia;
 use crate::math::R_EARTH;
+use crate::math::atan2;
+use crate::math::cos;
 use crate::math::exp;
 use crate::math::sqrt;
 use crate::unit::Unit;
@@ -49,20 +55,38 @@ fn mean_k(k: f64, h: f64) -> f64 {
 	k * (1.0 - exp(-h / REFRACTION_SCALE_HEIGHT)) * REFRACTION_SCALE_HEIGHT / h
 }
 
-/// Distance to the horizon from height `h` (m) for refraction coefficient `k`, m.
-pub fn horizon_distance(h: f64, k: f64) -> f64 {
-	let r_eff = R_EARTH / (1.0 - mean_k(k, h));
-	sqrt(2.0 * r_eff * h + h * h)
+/// The radius the Earth appears to have to a ray that reaches height `h`, once the bending of
+/// light is allowed for: the bending happens near the ground, so it is averaged over the height.
+fn effective_radius(h: f64, k: f64) -> f64 {
+	R_EARTH / (1.0 - mean_k(k, h))
 }
 
-/// Height of the part of an object hidden by the Earth when seen from height `h_obs` at
-/// distance `d`, m (zero if nothing is hidden).
-pub fn hidden_height(h_obs: f64, d: f64, k: f64) -> f64 {
+/// Distance along the ground from a point at height `h` (m) to its horizon, for refraction
+/// coefficient `k`, m.
+pub fn horizon_distance(h: f64, k: f64) -> f64 {
+	let r_eff = effective_radius(h, k);
+	// The angle at the centre has cos θ = R_eff / (R_eff + h). It is written as atan2 of the
+	// tangent rather than arccos of that, because θ is tiny for a low eye and arccos loses it.
+	r_eff * atan2(sqrt(h * (2.0 * r_eff + h)), r_eff)
+}
+
+/// Height of the part of an object of height `h_target` hidden by the Earth when seen from height
+/// `h_obs` at ground distance `d` (m), for refraction coefficient `k`; zero if nothing is hidden.
+///
+/// At the farthest distance the top could be seen, the hidden height is the whole object.
+pub fn hidden_height(h_obs: f64, h_target: f64, d: f64, k: f64) -> f64 {
 	let beyond = d - horizon_distance(h_obs, k);
 	if beyond <= 0.0 {
 		return 0.0;
 	}
-	beyond * beyond / (2.0 * R_EARTH / (1.0 - k))
+	// Past the observer's tangent point the line of sight climbs from the ground to the object's
+	// top, so the bending used is the average over that climb: the object's, not the observer's.
+	let r_target = effective_radius(h_target, k);
+	let angle = beyond / r_target;
+	if angle >= core::f64::consts::FRAC_PI_2 {
+		return f64::INFINITY;
+	}
+	r_target / cos(angle) - r_target
 }
 
 pub(crate) fn spec() -> InstrumentSpec {
@@ -101,9 +125,9 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Whether something is bright enough or large enough to be noticed at that distance is not modelled.".to_owned(),
 		],
 		formulas: vec![
-			Formula::new("d = √(2·R·h + h²)", "Distance to the horizon from height h", wikipedia("Horizon")),
+			Formula::new("θ = arccos(R_eff / (R_eff + h));  d = R_eff·θ", "Ground distance to the horizon from height h", wikipedia("Horizon")),
 			Formula::new("R_eff = R / (1 − k)", "Earth's effective radius with refraction", bomford()),
-			Formula::new("hidden = (D − d₁)² / (2·R_eff)", "How much of a far object the curve hides", wikipedia("Horizon")),
+			Formula::new("hidden = R_eff·(1 / cos((D − d₁) / R_eff) − 1)", "How much of a far object the curve hides at ground distance D", wikipedia("Horizon")),
 		],
 	}
 }
@@ -132,7 +156,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let reach_bent = horizon_distance(h_o, k_hi) + horizon_distance(h_t, k_hi);
 
 	let mut b = FindingBuilder::new(InstrumentId::SightHorizon, &sp.claim);
-	let hidden = hidden_height(h_o, dist, k);
+	let hidden = hidden_height(h_o, h_t, dist, k);
 	let visible_fraction = if dist <= 0.0 {
 		f64::NAN
 	} else if h_t <= 0.0 {
