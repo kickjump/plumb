@@ -213,3 +213,15 @@ pub fn unverified_disc() -> Element {
 		layer(&drawing)
 	})
 }
+
+pub(super) fn dashed_square() -> Element {
+	cached("dashed-square".into(), || {
+		let mut drawing = InkDrawing::new(28.0, 28.0, InkScaling::Stretch);
+		drawing.push_stroke(
+			"M3 3h7 M17 3h8 M3 25h7 M17 25h8 M3 3v7 M3 17v8 M25 3v7 M25 17v8".into(),
+			THEME.ink(),
+			CONTROL,
+		);
+		layer(&drawing).test_id("plumb-ink-layer")
+	})
+}

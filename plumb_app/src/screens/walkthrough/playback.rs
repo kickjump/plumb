@@ -1,22 +1,6 @@
 use std::time::Duration;
 
-use plumb_shared::case::PlaybackStep;
-
-const CLOSING_STOP: &str = "~balance";
-
-pub(super) fn stop_id<'a>(step: &PlaybackStep<'a>) -> &'a str {
-	match step {
-		PlaybackStep::Authored { step, .. } => &step.id,
-		PlaybackStep::ClosingBalance(_) => CLOSING_STOP,
-	}
-}
-
-pub(super) fn caption_duration(step: &PlaybackStep<'_>) -> Duration {
-	match step {
-		PlaybackStep::Authored { step, .. } => Duration::from_millis(step.duration_ms.into()),
-		PlaybackStep::ClosingBalance(_) => Duration::from_secs(12),
-	}
-}
+use super::sequence::Timing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clock {
@@ -32,17 +16,22 @@ enum Clock {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Playback {
 	pub index: usize,
+	pub paused_jump: bool,
+	visited: u128,
 	elapsed: Duration,
 	clock: Clock,
 }
 
 impl Playback {
-	pub fn at(steps: &[PlaybackStep<'_>], id: Option<&str>) -> Self {
+	pub fn at(stops: &[Timing], id: Option<&str>) -> Self {
+		let index = stops
+			.iter()
+			.position(|stop| Some(stop.id.as_str()) == id)
+			.unwrap_or(0);
 		Self {
-			index: steps
-				.iter()
-				.position(|step| Some(stop_id(step)) == id)
-				.unwrap_or(0),
+			index,
+			paused_jump: false,
+			visited: 1 << index,
 			elapsed: Duration::ZERO,
 			clock: Clock::Paused,
 		}
@@ -55,8 +44,10 @@ impl Playback {
 	pub fn play(&mut self) {
 		#[cfg(any(target_arch = "wasm32", test))]
 		if self.clock == Clock::Finished {
+			self.visited = 0;
 			self.go_to(0);
 		}
+		self.paused_jump = false;
 		self.clock = Clock::Playing { since: None };
 	}
 
@@ -71,8 +62,18 @@ impl Playback {
 
 	pub fn go_to(&mut self, index: usize) {
 		self.index = index;
+		self.visited |= 1 << index;
+		self.paused_jump = false;
 		self.elapsed = Duration::ZERO;
 		self.clock = Clock::Paused;
+	}
+
+	pub fn seek(&mut self, target: usize, stops: &[Timing]) {
+		// The format limits playback to 32 authored stops and at most 33 inserts.
+		let unseen = (self.index + 1..target)
+			.find(|&index| stops[index].insert && self.visited & (1 << index) == 0);
+		self.go_to(unseen.unwrap_or(target));
+		self.paused_jump = unseen.is_some();
 	}
 
 	#[cfg(any(target_arch = "wasm32", test))]
@@ -155,7 +156,7 @@ impl Drop for Timer {
 pub(super) fn start(
 	state: leptoskit::prelude::RwSignal<Playback>,
 	slug: String,
-	stops: Vec<(String, Duration)>,
+	stops: Vec<Timing>,
 ) -> Timer {
 	// Server output and headless widgets draw the controls without a runtime timer.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -175,10 +176,10 @@ pub(super) fn start(
 			let run = async move {
 				while let Some(cursor) = state.try_get_untracked().filter(|cursor| cursor.playing())
 				{
-					let (id, duration) = &stops[cursor.index];
-					let clip = step_audio(&slug, id).await;
+					let stop = &stops[cursor.index];
+					let clip = step_audio(&slug, &stop.id).await;
 					let result =
-						wait_for_stop(clip, *duration, cursor.elapsed(), async |remaining| {
+						wait_for_stop(clip, stop.duration, cursor.elapsed(), async |remaining| {
 							state.try_update_untracked(|cursor| {
 								cursor.start_clock(leptoskit::query::now_ms())
 							});

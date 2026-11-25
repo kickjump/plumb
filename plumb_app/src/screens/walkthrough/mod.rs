@@ -1,12 +1,11 @@
 //! A case's guided playback, including the shared format's generated balance.
 
 mod playback;
+mod sequence;
 
 use leptoskit::prelude::*;
 use playback::Playback;
 use playback::Timer;
-use playback::caption_duration;
-use playback::stop_id;
 use plumb_backend::rpc::cases::GetCase;
 use plumb_engine::Verdict;
 use plumb_shared::case::Author;
@@ -16,10 +15,13 @@ use plumb_shared::case::Claim;
 use plumb_shared::case::ClaimCheck;
 use plumb_shared::case::ContraryEvidence;
 use plumb_shared::case::GlobePosition;
+use plumb_shared::case::HypothesisBalance;
 use plumb_shared::case::NO_CONTRARY_EVIDENCE_NOTE;
-use plumb_shared::case::PlaybackStep;
 use plumb_shared::case::WalkthroughStep;
 use plumb_shared::records::CaseDetail;
+use sequence::Content;
+use sequence::Stop;
+use sequence::sequence;
 
 use super::data::Load;
 use super::data::{self};
@@ -39,7 +41,6 @@ use crate::ui::controls::ButtonKind;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::Caption;
 use crate::ui::investigation::CopyText;
-use crate::ui::investigation::Inset;
 use crate::ui::investigation::Loading;
 use crate::ui::investigation::MapPin;
 use crate::ui::investigation::Problem;
@@ -48,7 +49,9 @@ use crate::ui::investigation::Title;
 use crate::ui::sheet::Detent;
 use crate::ui::walkthrough::WalkthroughFrame;
 use crate::ui::walkthrough::citation_label;
+use crate::ui::walkthrough::evidence_square;
 use crate::ui::walkthrough::notice;
+use crate::ui::walkthrough::plot_tag;
 use crate::ui::walkthrough::stop_label;
 
 #[component]
@@ -101,7 +104,17 @@ fn WalkthroughScreen(
 				true,
 			));
 		}
-		WalkthroughFrame(close.clone(), vec![], None, caption, vec![], vec![])
+		WalkthroughFrame(
+			close.clone(),
+			vec![],
+			vec![],
+			None,
+			None,
+			caption,
+			View(),
+			vec![],
+			false,
+		)
 	};
 	let offline = matches!(&load, Load::Offline(_));
 	let detail = match load {
@@ -123,138 +136,180 @@ fn WalkthroughScreen(
 			));
 		}
 	};
-	let steps = &playback.steps;
-	let schedule: Vec<_> = steps
+	let stops = sequence(&playback.steps);
+	let schedule: Vec<_> = stops.iter().map(|stop| stop.timing()).collect();
+	let authored = schedule.iter().filter(|stop| !stop.insert).count();
+	let inserts = stops.len() - authored;
+	let total = schedule
 		.iter()
-		.map(|step| (stop_id(step).to_owned(), caption_duration(step)))
-		.collect();
-	// A new deep link or a replaced sequence gets a fresh, paused cursor. The
-	// timer is disposed with this screen's remembered state when a link leaves it.
+		.map(|stop| stop.duration)
+		.sum::<std::time::Duration>();
+	let schedule = std::sync::Arc::new(schedule);
+
+	// Only an address opened from outside the player creates a fresh cursor.
+	// The rail uses seek on the existing cursor so unread inserts stay visible.
 	let key = (&route.slug, &route.stop, &schedule);
-	let state = remember_keyed(&key, || Playback::at(steps, route.stop.as_deref()));
+	let state = remember_keyed(&key, || Playback::at(&schedule, route.stop.as_deref()));
 	let timer = remember_keyed(&key, Timer::default);
 	let cursor = state.get();
-	let step = &steps[cursor.index];
-	let total = steps.len();
 	let index = cursor.index;
-	let stop_links = steps
-		.iter()
-		.enumerate()
-		.map(|(i, step)| {
-			let title = format!("{}. {}", i + 1, stop_title(step));
-			let target = WalkthroughRoute {
-				slug: route.slug.clone(),
-				stop: Some(stop_id(step).into()),
-			};
-			navigation
-				.link_replace(target.clone(), title.clone())
-				.test_id("walkthrough-stop-link")
-				.on_press({
-					let navigation = navigation.clone();
-					let same_route = target == route;
-					move || {
-						timer.set(Timer::default());
-						if same_route {
-							state.update(|cursor| cursor.go_to(i));
+	let stop = stops[index];
+	let stop_link = |i: usize, rail: bool| {
+		let stop = stops[i];
+		let label = stop.label();
+		let target = WalkthroughRoute {
+			slug: route.slug.clone(),
+			stop: Some(schedule[i].id.clone()),
+		};
+		let seek_schedule = std::sync::Arc::clone(&schedule);
+		let rows = match stop.content {
+			Content::Author => None,
+			Content::Insert { balance, .. } => Some(balance.iter().map(row_count).sum()),
+		};
+		let detail = match stop.content {
+			Content::Author => format!("{} · {}", stop.scene.caption, mmss(schedule[i].duration)),
+			Content::Insert { balance, .. } => {
+				balance
+					.iter()
+					.map(|group| {
+						let count = row_count(group);
+						let against = if count == 0 {
+							"none recorded".into()
 						} else {
-							navigation.replace(target.clone());
-						}
-					}
-				})
-				.aria_current(if i == index {
-					leptoskit::native::Current::Step
+							format!("{count} against")
+						};
+						format!("{}: {against}", group.hypothesis.title)
+					})
+					.collect::<Vec<_>>()
+					.join(" · ")
+			}
+		};
+		let link = navigation
+			.link_replace(
+				target,
+				if rail {
+					label.clone()
 				} else {
-					leptoskit::native::Current::False
+					format!("Jump to {label}")
+				},
+			)
+			.test_id(if rail {
+				format!("walkthrough-rail-{i}")
+			} else {
+				format!("walkthrough-list-{i}")
+			})
+			.on_press(move || {
+				timer.set(Timer::default());
+				state.update(|cursor| cursor.seek(i, &seek_schedule));
+			})
+			.aria_current(if i == index {
+				leptoskit::native::Current::Step
+			} else {
+				leptoskit::native::Current::False
+			})
+			.child(stop_label(label, detail, rows, rail, i == index));
+		match (rail, rows) {
+			(true, None) => {
+				link.class("basis-0 min-w-[20px]").with_style(|style| {
+					style.flex_grow = schedule[i].duration.as_secs_f32();
 				})
-				.child(stop_label(title, i == index))
-		})
+			}
+			(true, Some(_)) => link.class("w-7 shrink-0"),
+			_ => link,
+		}
+	};
+	let rail = (0..stops.len())
+		.map(|index| stop_link(index, true))
 		.collect();
+	let list = (0..stops.len())
+		.map(|index| stop_link(index, false))
+		.collect();
+	let prev = index.checked_sub(1).map(|previous| stops[previous].label());
+	let next = stops.get(index + 1).map(|step| step.label());
 	let transport = vec![
-		ActionButton("Previous".into(), ButtonKind::Quiet, index > 0, move || {
-			timer.set(Timer::default());
-			state.update(|cursor| cursor.go_to(index.saturating_sub(1)));
-		}),
+		ActionButton(
+			prev.as_deref().map_or_else(
+				|| "Previous".into(),
+				|label| format!("Back to {}", control_label(label)),
+			),
+			ButtonKind::Quiet,
+			prev.is_some(),
+			move || {
+				timer.set(Timer::default());
+				state.update(|cursor| cursor.go_to(index.saturating_sub(1)));
+			},
+		),
 		ActionButton(
 			if cursor.playing() { "Pause" } else { "Play" }.into(),
 			ButtonKind::Primary,
 			true,
 			{
 				let slug = route.slug.clone();
+				let schedule = std::sync::Arc::clone(&schedule);
 				move || {
 					if state.get_untracked().playing() {
 						timer.set(Timer::default());
 						state.update(|cursor| cursor.pause(leptoskit::query::now_ms()));
 					} else {
 						state.update(Playback::play);
-						timer.set(playback::start(state, slug.clone(), schedule.clone()));
+						timer.set(playback::start(
+							state,
+							slug.clone(),
+							schedule.as_ref().clone(),
+						));
 					}
 				}
 			},
 		),
 		ActionButton(
-			"Next".into(),
+			next.as_deref().map_or_else(
+				|| "Next".into(),
+				|label| format!("Next: {}", control_label(label)),
+			),
 			ButtonKind::Quiet,
-			index + 1 < total,
-			move || {
-				timer.set(Timer::default());
-				state.update(|cursor| cursor.go_to((index + 1).min(total - 1)));
+			next.is_some(),
+			{
+				let len = stops.len();
+				move || {
+					timer.set(Timer::default());
+					state.update(|cursor| cursor.go_to((index + 1).min(len - 1)));
+				}
 			},
 		),
-		case_link(&navigation, &case, "Open the case"),
 	];
 
+	let current_scene = stop.scene;
 	let mut scene = globe::scene(
-		format!("walkthrough:{}:{}", route.slug, stop_id(step)),
+		format!("walkthrough:{}:{}", route.slug, current_scene.id),
 		None,
 		Detent::Half,
 		false,
 		false,
 	);
 	let pins = if globe::ready() {
-		let camera_stop = steps[..=index].iter().rev().find_map(|step| {
-			match step {
-				PlaybackStep::Authored { step, .. } => Some(*step),
-				PlaybackStep::ClosingBalance(_) => None,
-			}
+		let camera = &current_scene.camera;
+		scene.shot = Some(WalkthroughShot {
+			position: Position::new(
+				camera.place.point.lat_deg,
+				camera.place.point.lon_deg,
+				camera.height_m,
+			),
+			heading: camera.heading_deg,
+			tilt: camera.tilt_deg,
 		});
-		if let Some(camera_stop) = camera_stop {
-			let camera = &camera_stop.camera;
-			scene.shot = Some(WalkthroughShot {
-				position: Position::new(
-					camera.place.point.lat_deg,
-					camera.place.point.lon_deg,
-					camera.height_m,
-				),
-				heading: camera.heading_deg,
-				tilt: camera.tilt_deg,
-			});
-			scene.time = Some(camera_stop.moment.timestamp_millis() as f64 / 1000.0);
-		}
-		let pins = match step {
-			PlaybackStep::Authored { step, .. } => add_step(&mut scene, step, &detail, &navigation),
-			PlaybackStep::ClosingBalance(_) => vec![],
-		};
+		scene.time = Some(current_scene.moment.timestamp_millis() as f64 / 1000.0);
+		let pins = add_step(&mut scene, current_scene, &detail, &navigation);
 		globe::present(scene);
 		pins
 	} else {
 		vec![]
 	};
 
-	let meta = format!(
-		"{} · {}{}",
-		playback.title,
-		duration_label(steps),
-		if document.illustrative {
-			" · illustrative"
-		} else {
-			""
-		}
-	);
 	let author = if document.authors.is_empty() {
-		"No authors declared".into()
+		"No author declared on this case".into()
 	} else {
 		format!(
-			"Case authors: {}",
+			"Written by {}",
 			document
 				.authors
 				.iter()
@@ -268,18 +323,69 @@ fn WalkthroughScreen(
 				.join(", ")
 		)
 	};
+	let inserted = matches!(stop.content, Content::Insert { .. });
+	let head = match stop.content {
+		Content::Author => AuthoredHeader(current_scene, stop.ordinal, authored),
+		Content::Insert { balance, closing } => InsertHeader(stop.ordinal, balance.len(), closing),
+	};
+	let details = match stop.content {
+		Content::Author => AuthoredDetails(document, current_scene, &navigation),
+		Content::Insert { balance, closing } => {
+			InsertDetails(document, balance, stop.ordinal, closing)
+		}
+	};
+	let facts = format!(
+		"{authored} stops by the author, {inserts} inserts by Plumb · {}",
+		mmss(total)
+	);
+	let controls = View()
+		.class("gap-1")
+		.child(close)
+		.child(CopyText(playback.title.into()).class("font-semibold"))
+		.child(Caption("The author's account, not a Plumb finding".into()))
+		.child(Caption(author))
+		.child(Caption(facts))
+		.children(offline.then(|| Caption("Offline · bundled case".into())));
+	let moment = View()
+		.class("gap-1")
+		.child(CopyText(
+			current_scene
+				.moment
+				.format("%H:%M:%S UTC · %a %e %b %Y")
+				.to_string(),
+		))
+		.child(Caption(current_scene.camera.place.label.clone()))
+		.child(Caption("Globe imagery · July 2004".into()))
+		.child(notice("Simulation, not footage"));
+	let pause = if cursor.paused_jump {
+		Some("Your jump paused here at an unread insert.")
+	} else if inserted && !cursor.playing() {
+		Some("Paused on Plumb's insert")
+	} else {
+		None
+	};
 	WalkthroughFrame(
+		controls,
+		rail,
+		list,
+		Some(moment),
+		Some(head),
+		details,
 		View()
 			.class("gap-1")
-			.child(close)
-			.child(CopyText(meta))
-			.child(Caption(author)),
-		stop_links,
-		Some(StopHeader(step, index, total, offline)),
-		StopDetails(document, step, &navigation),
-		transport,
+			.children(pause.map(|message| Caption(message.into()).test_id("walkthrough-paused")))
+			.child(
+				View()
+					.class("flex-row flex-wrap items-center gap-1")
+					.children(transport),
+			),
 		pins,
+		inserted,
 	)
+}
+
+fn control_label(label: &str) -> String {
+	label.to_ascii_lowercase()
 }
 
 fn case_link(navigation: &Navigation, case: &CaseRoute, label: &str) -> Element {
@@ -289,140 +395,185 @@ fn case_link(navigation: &Navigation, case: &CaseRoute, label: &str) -> Element 
 		.child(citation_label(label.into()))
 }
 
-fn stop_title(step: &PlaybackStep<'_>) -> String {
-	match step {
-		PlaybackStep::Authored { step, .. } => {
-			let mut name = step.id.replace('-', " ");
-			if let Some(first) = name.get_mut(..1) {
-				first.make_ascii_uppercase();
-			}
-			name
-		}
-		PlaybackStep::ClosingBalance(_) => "Closing balance".into(),
-	}
-}
-
-fn duration_label(steps: &[PlaybackStep<'_>]) -> String {
-	let total = steps
-		.iter()
-		.map(caption_duration)
-		.sum::<std::time::Duration>()
-		.as_secs();
-	format!("{}:{:02}", total / 60, total % 60)
+fn mmss(duration: std::time::Duration) -> String {
+	let seconds = duration.as_secs();
+	format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 #[component]
-fn StopHeader<'a>(
-	stop: &'a PlaybackStep<'a>,
-	index: usize,
-	total: usize,
-	offline: bool,
-) -> Element {
-	let mut items = vec![
-		Caption(format!("{} of {total}", index + 1)).test_id("walkthrough-position"),
-		Title(stop_title(stop)),
-		notice("Simulation, not footage"),
-	];
-	if offline {
-		items.push(Caption("Offline · bundled case".into()));
-	}
-	if let PlaybackStep::Authored { step, .. } = stop {
-		items.push(Caption(format!(
-			"{} · {}",
-			step.camera.place.label,
-			step.moment.format("%e %b %Y, %H:%M:%S UTC")
-		)));
-		items.push(CopyText(step.caption.clone()).test_id("walkthrough-step-caption"));
-	}
-	View().class("gap-2 px-4 pt-3 pb-1").children(items)
+fn AuthoredHeader(step: &WalkthroughStep, ordinal: usize, total: usize) -> Element {
+	View()
+		.class("gap-2 px-4 pt-3 pb-1")
+		.child(
+			Caption(format!("Stop {ordinal} of {total} · the author's words"))
+				.test_id("walkthrough-position"),
+		)
+		.child(
+			CopyText(step.caption.clone())
+				.class("font-semibold")
+				.test_id("walkthrough-step-caption"),
+		)
 }
 
 #[component]
-fn StopDetails<'a>(
+fn AuthoredDetails(
 	document: &CaseDocument,
-	stop: &'a PlaybackStep<'a>,
+	step: &WalkthroughStep,
 	navigation: &Navigation,
 ) -> Element {
-	let scope = (&document.slug, stop_id(stop));
+	let scope = (&document.slug, &step.id);
 	let mut items = Vec::new();
-	items.extend(stop.balance().iter().map(|balance| {
-		let rows = match &balance.contrary {
-			ContraryEvidence::NoneRecorded => vec![CopyText(NO_CONTRARY_EVIDENCE_NOTE.into())],
-			ContraryEvidence::Rows(rows) => {
-				rows.iter()
-					.map(|evidence| {
-						View()
-							.class("gap-1")
-							.child(CopyText(evidence.row.observation.text.clone()))
-							.children(evidence.sources.iter().map(|source| {
-								source_link(source, &(scope, &balance.hypothesis.id, evidence.id))
-							}))
-					})
-					.collect()
-			}
-		};
-		Inset(vec![
-			Caption("Generated balance".into()),
-			CopyText(format!(
-				"Evidence that does not fit: {}",
-				balance.hypothesis.title
-			))
-			.class("font-semibold")
-			.role(leptoskit::native::Role::Heading)
-			.aria_level(2),
-			View().class("gap-2").children(rows),
-		])
-		.test_id("walkthrough-balance")
-	}));
-	if let PlaybackStep::Authored { step, .. } = stop {
-		items.extend(step.narration.iter().enumerate().map(|(index, sentence)| {
-			View()
-				.class("gap-1")
-				.child(CopyText(sentence.text.clone()))
-				.children(
-					sentence
-						.claim_ids
-						.iter()
-						.filter_map(|id| document.claims.iter().find(|c| &c.id == id))
-						.map(|claim| claim_link(navigation, document, claim)),
-				)
-				.children(
-					sentence
-						.source_ids
-						.iter()
-						.filter_map(|id| document.source(id))
-						.map(|source| source_link(source, &(scope, index))),
-				)
-		}));
-		if !step.visible_claim_ids.is_empty() {
-			items.push(Section(
-				"Under these assumptions".into(),
-				document
-					.claims
+	items.extend(step.narration.iter().enumerate().map(|(index, sentence)| {
+		View()
+			.class("gap-1")
+			.child(CopyText(sentence.text.clone()))
+			.children(
+				sentence
+					.claim_ids
 					.iter()
-					.filter(|claim| step.visible_claim_ids.contains(&claim.id))
-					.map(|claim| {
-						let row = View().child(claim_link(navigation, document, claim));
-						let ClaimCheck::Physics(check) = &claim.check else {
-							return row;
-						};
+					.filter_map(|id| document.claims.iter().find(|claim| &claim.id == id))
+					.map(|claim| claim_link(navigation, document, claim)),
+			)
+			.children(
+				sentence
+					.source_ids
+					.iter()
+					.filter_map(|id| document.source(id))
+					.map(|source| source_link(source, &(scope, index))),
+			)
+	}));
+	if !step.visible_claim_ids.is_empty() {
+		let assumptions = document
+			.claims
+			.iter()
+			.filter(|claim| step.visible_claim_ids.contains(&claim.id))
+			.map(|claim| {
+				let row = View().child(claim_link(navigation, document, claim));
+				match &claim.check {
+					ClaimCheck::Physics(check) => {
 						row.children(super::claim::dial_specs(check).into_iter().map(|dial| {
 							CopyText(format!("{}: {}", dial.label, dial.format(dial.reported)))
 						}))
-					})
-					.collect(),
-			));
-		}
-		let labels: Vec<_> = step
-			.paths
-			.iter()
-			.map(|path| path.label.as_str())
-			.chain(step.marks.iter().map(|mark| mark.label.as_str()))
-			.collect();
-		if !labels.is_empty() {
-			items.push(Caption(format!("On the globe: {}", labels.join(" · "))));
-		}
+					}
+					ClaimCheck::Evidence(_) => row,
+				}
+			});
+		items.push(
+			View()
+				.class("gap-1")
+				.child(CopyText("Under these assumptions".into()).class("font-semibold"))
+				.children(assumptions),
+		);
 	}
+	Body(items)
+}
+
+#[component]
+fn InsertHeader(ordinal: usize, explanations: usize, closing: bool) -> Element {
+	let kicker = if closing {
+		"After the last stop · explanations no stop presented".into()
+	} else {
+		format!("After stop {ordinal} · Plumb inserts this from the case's own evidence table")
+	};
+	let context = if closing {
+		"These are the rows the table marks as not fitting each explanation.".into()
+	} else {
+		let explanation = if explanations == 1 {
+			"explanation"
+		} else {
+			"explanations"
+		};
+		format!(
+			"Stop {ordinal} presents {explanations} {explanation}. These are the rows the table marks as not fitting each one."
+		)
+	};
+	View()
+		.class("gap-1 px-4 pt-5 pb-1")
+		.child(Caption(kicker).test_id("walkthrough-position"))
+		.child(Title("What doesn't fit".into()))
+		.child(Caption(context))
+}
+
+fn row_count(balance: &HypothesisBalance<'_>) -> usize {
+	match &balance.contrary {
+		ContraryEvidence::NoneRecorded => 0,
+		ContraryEvidence::Rows(rows) => rows.len(),
+	}
+}
+
+#[component]
+fn InsertDetails<'a>(
+	document: &CaseDocument,
+	balances: &'a [HypothesisBalance<'a>],
+	ordinal: usize,
+	closing: bool,
+) -> Element {
+	let scope = (&document.slug, ordinal, closing);
+	let mut items: Vec<_> = balances
+		.iter()
+		.map(|balance| {
+			let count = row_count(balance);
+			let count_label = match count {
+				0 => "nothing in the table".into(),
+				1 => "1 row in the table".into(),
+				_ => format!("{count} rows in the table"),
+			};
+			let row = |square, contents| {
+				View()
+					.class("flex-row items-start gap-2")
+					.child(square)
+					.child(contents)
+			};
+			let rows = match &balance.contrary {
+				ContraryEvidence::NoneRecorded => {
+					vec![row(
+						evidence_square(None),
+						CopyText(NO_CONTRARY_EVIDENCE_NOTE.into()).class("flex-1"),
+					)]
+				}
+				ContraryEvidence::Rows(rows) => {
+					rows.iter()
+						.map(|evidence| {
+							let letter = document
+								.evidence
+								.rows()
+								.position(|row| row.id.as_deref() == Some(evidence.id))
+								.map(crate::ui::evidence_matrix::letter);
+							let contents = View()
+								.class("flex-1 gap-1")
+								.child(CopyText(evidence.row.observation.text.clone()))
+								.children(evidence.sources.iter().map(|source| {
+									source_link(
+										source,
+										&(scope, &balance.hypothesis.id, evidence.id),
+									)
+								}));
+							row(evidence_square(letter), contents)
+						})
+						.collect()
+				}
+			};
+			View()
+				.class("gap-1")
+				.child(
+					CopyText(format!(
+						"Against “{}” · {count_label}",
+						balance.hypothesis.title
+					))
+					.class("font-semibold")
+					.role(leptoskit::native::Role::Heading)
+					.aria_level(2),
+				)
+				.children(rows)
+				.test_id("walkthrough-balance")
+		})
+		.collect();
+	let when = if closing {
+		"at the end".into()
+	} else {
+		format!("whenever stop {ordinal} is played")
+	};
+	items.push(Caption(format!("Written by Plumb from the case's own evidence table and shown {when}. The author can't remove it.")));
 	Body(items)
 }
 
@@ -518,7 +669,7 @@ fn add_step(
 			}
 		}
 	}));
-	document
+	let mut pins: Vec<_> = document
 		.claims
 		.iter()
 		.enumerate()
@@ -543,7 +694,29 @@ fn add_step(
 				move || navigation.navigate(route.clone()),
 			)
 		})
-		.collect()
+		.collect();
+	let mut tag = |position, label, attribution| {
+		let id = globe::pin_id(scene.pins.len());
+		scene.pins.push(position);
+		pins.push(plot_tag(id, label, attribution));
+	};
+	for path in &step.paths {
+		if let Some(point) = path.points.get(path.points.len() / 2) {
+			tag(
+				point_position(*point),
+				path.label.clone(),
+				"Author's plot · simulation, not footage",
+			);
+		}
+	}
+	for mark in &step.marks {
+		tag(
+			point_position(mark.position),
+			mark.label.clone(),
+			"Author's plot",
+		);
+	}
+	pins
 }
 
 fn point_position(point: GlobePosition) -> Position {
@@ -604,16 +777,18 @@ mod tests {
 			description: "The authored walkthrough did not consider this explanation.".into(),
 		});
 		let tester = screen(case, route(Some("~balance")));
-		tester.get_by_text("9 of 9").unwrap();
 		tester
-			.get_by_text("Evidence that does not fit: An unmentioned explanation")
+			.get_by_text("After the last stop · explanations no stop presented")
+			.unwrap();
+		tester
+			.get_by_text("Against “An unmentioned explanation” · nothing in the table")
 			.unwrap();
 		tester.get_by_text(NO_CONTRARY_EVIDENCE_NOTE).unwrap();
 		assert!(tester.get_by_test_id("walkthrough-step-caption").is_err());
 	}
 
 	#[test]
-	fn an_authored_stop_shows_contrary_rows_and_their_citations_or_the_shared_notice() {
+	fn an_insert_shows_contrary_rows_and_their_citations_or_the_shared_notice() {
 		let _owner = crate::ui::testing::owner();
 		let case = case();
 		let source = case
@@ -633,7 +808,11 @@ mod tests {
 			.observation
 			.text
 			.clone();
-		let tester = screen(case, route(Some("booster-loss")));
+		let mut tester = screen(case, route(Some("booster-loss")));
+		assert!(tester.get_by_test_id("walkthrough-balance").is_err());
+		tester
+			.tap(&Finder::label("Next: what doesn't fit"))
+			.unwrap();
 		assert_eq!(
 			tester
 				.get_all_by_test_id("walkthrough-balance")
@@ -655,19 +834,53 @@ mod tests {
 			panic!("the URL opens the walkthrough");
 		};
 		let mut tester = screen(case(), route);
-		tester.get_by_text("3 of 8").unwrap();
+		tester
+			.get_by_text("Stop 3 of 8 · the author's words")
+			.unwrap();
 		tester.get_by_label("Play").unwrap();
 
 		tester.tap(&Finder::label("Play")).unwrap();
 		tester.get_by_label("Pause").unwrap();
 		tester.tap(&Finder::label("Pause")).unwrap();
 		tester.get_by_label("Play").unwrap();
-		tester.get_by_text("3 of 8").unwrap();
+		tester
+			.get_by_text("Stop 3 of 8 · the author's words")
+			.unwrap();
 
-		tester.tap(&Finder::label("Next")).unwrap();
-		tester.get_by_text("4 of 8").unwrap();
-		tester.tap(&Finder::label("Previous")).unwrap();
-		tester.get_by_text("3 of 8").unwrap();
+		tester
+			.tap(&Finder::label("Next: what doesn't fit"))
+			.unwrap();
+		tester.get_by_text("Paused on Plumb's insert").unwrap();
+		tester.tap(&Finder::label("Back to stop 3")).unwrap();
+		tester
+			.get_by_text("Stop 3 of 8 · the author's words")
+			.unwrap();
+	}
+
+	#[test]
+	fn a_rail_jump_pauses_on_each_unread_insert_on_the_way() {
+		let _owner = crate::ui::testing::owner();
+		let mut tester = screen(case(), route(None));
+		let last = Finder::label("Stop 8");
+		tester.tap(&last).unwrap();
+		tester
+			.get_by_text("Your jump paused here at an unread insert.")
+			.unwrap();
+		tester
+			.get_by_text("After stop 3 · Plumb inserts this from the case's own evidence table")
+			.unwrap();
+		tester.tap(&last).unwrap();
+		tester
+			.get_by_text("After stop 6 · Plumb inserts this from the case's own evidence table")
+			.unwrap();
+		tester.tap(&last).unwrap();
+		tester
+			.get_by_text("After stop 7 · Plumb inserts this from the case's own evidence table")
+			.unwrap();
+		tester.tap(&last).unwrap();
+		tester
+			.get_by_text("Stop 8 of 8 · the author's words")
+			.unwrap();
 	}
 
 	#[test]

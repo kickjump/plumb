@@ -67,7 +67,7 @@ export function layoutSceneLabels() {
 	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
 	if (!layer) return;
 	const viewport = frame.getBoundingClientRect();
-	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"], [data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"]')]
+	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"], [data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"], [data-testid="walkthrough-top"], [data-testid="walkthrough-transport"]')]
 		.map(node => node.getBoundingClientRect())
 		.filter(rect => rect.width && rect.height)
 		.map(rect => ({
@@ -488,15 +488,15 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
 		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
 		if scene.shot.is_some() {
-			padding = if narrow {
+			padding = if size[0] < 1000.0 {
 				Insets {
-					top: 88.0,
+					top: 264.0,
 					bottom: size[1] * 0.48,
 					..Insets::default()
 				}
 			} else {
 				Insets {
-					left: 306.0,
+					left: 506.0,
 					bottom: size[1] * 0.16,
 					..Insets::default()
 				}

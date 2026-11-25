@@ -96,13 +96,6 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	}
 }
 
-#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"]) {
+#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"], [data-testid="walkthrough-top"], [data-testid="walkthrough-transport"]) {
 	z-index: 3;
-}
-
-@media (max-width: 759px) {
-	[data-testid="walkthrough-stops"] [data-testid="walkthrough-stop-list"] {
-		max-height: 44px;
-		overflow-x: auto;
-	}
 }

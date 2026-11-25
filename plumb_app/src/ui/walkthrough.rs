@@ -1,4 +1,4 @@
-//! Paper controls and caption slip for the globe walkthrough.
+//! Paper slips and navigation marks for a case walkthrough.
 
 use leptoskit::prelude::*;
 
@@ -7,18 +7,25 @@ use super::ink;
 use super::investigation::Caption;
 use super::investigation::CopyText;
 use super::investigation::globe_status;
+use super::lettering;
 use super::theme::classes;
 use super::theme::color;
 
-/// The walkthrough has a caption slip and no draggable investigation sheet.
 #[component]
+#[allow(
+	clippy::too_many_arguments,
+	reason = "the player has separate layout regions"
+)]
 pub(crate) fn WalkthroughFrame(
 	controls: Element,
-	stops: Vec<Element>,
+	rail: Vec<Element>,
+	list: Vec<Element>,
+	moment: Option<Element>,
 	head: Option<Element>,
 	caption: Element,
-	transport: Vec<Element>,
+	transport: Element,
 	pins: Vec<Element>,
+	inserted: bool,
 ) -> Element {
 	let frame = View()
 		.id("plumb-investigation")
@@ -33,26 +40,49 @@ pub(crate) fn WalkthroughFrame(
 			.aria_hidden(true),
 	);
 
-	frame
-		.children(globe_status())
-		.children(pins)
+	let slip_position = if inserted {
+		"top-[36%] bottom-[94px] min-[1000px]:top-[42%]"
+	} else {
+		"top-[53%] bottom-[84px] min-[1000px]:top-[48%]"
+	};
+	let phone_transport = paper(
+		"absolute bottom-3 left-3 right-3 p-2 pb-safe-offset-2 min-[1000px]:hidden",
+		"walkthrough-transport",
+	)
+	.child(transport.clone());
+	let desktop_transport = View()
+		.class("hidden min-[1000px]:flex px-2 pb-2 pt-1")
+		.child(Divider(0))
+		.child(transport);
+	frame.children(globe_status()).children(pins)
 		.child(
-			paper("absolute top-2 left-2 right-2 pt-safe p-2 min-[760px]:top-6 min-[760px]:bottom-6 min-[760px]:left-6 min-[760px]:right-auto min-[760px]:w-[272px] min-[760px]:p-4", "walkthrough-stops")
-				.child(controls)
-				.child(
-					ScrollView().class("min-[760px]:flex-1").test_id("walkthrough-stop-list")
-						.child(View().class("flex-row min-[760px]:flex-col").children(stops))
-				)
+			paper(
+				"absolute top-3 left-3 right-3 pt-safe-offset-2 px-3 pb-2 min-[1000px]:top-6 min-[1000px]:bottom-6 min-[1000px]:left-6 min-[1000px]:right-auto min-[1000px]:w-[450px] min-[1000px]:p-4",
+				"walkthrough-stops",
+			)
+			.child(controls)
+			.child(
+				ScrollView().class("hidden min-[1000px]:flex min-[1000px]:flex-1")
+					.child(View().class("gap-1").children(list))
+			)
 		)
 		.child(
-			paper("absolute top-[52%] bottom-2 left-2 right-2 pb-safe-offset-2 min-[760px]:top-[53%] min-[760px]:left-auto min-[760px]:right-6 min-[760px]:bottom-6 min-[760px]:w-[420px]", "walkthrough-caption")
+			View().class("absolute top-[156px] left-3 right-3 min-[1000px]:top-6 min-[1000px]:left-[506px] min-[1000px]:right-6 gap-1")
+				.test_id("walkthrough-top")
+				.child(paper("px-2", "walkthrough-rail").child(View().class("flex-row items-center gap-1").children(rail)))
+				.children(moment.map(|element| paper("self-start px-2 py-1", "walkthrough-moment").child(element)))
+		)
+		.child(
+			paper(
+				&format!("absolute left-3 right-3 min-[1000px]:left-[506px] min-[1000px]:right-6 min-[1000px]:bottom-6 min-[1350px]:left-auto min-[1350px]:right-[8%] min-[1350px]:w-[720px] {slip_position}"),
+				"walkthrough-caption",
+			)
+				.children(inserted.then(tapes))
 				.children(head)
-				.child(
-					ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption)
-				)
-				.child(Divider(0))
-				.child(View().class("flex-row flex-wrap items-center gap-1 px-2 pt-1").children(transport))
+				.child(ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption))
+				.child(desktop_transport)
 		)
+		.child(phone_transport)
 }
 
 fn paper(extra: &str, id: &'static str) -> Element {
@@ -62,23 +92,129 @@ fn paper(extra: &str, id: &'static str) -> Element {
 		.child(ink::frame(420.0, 400.0, ink::SHEET, ink::seed(id), None))
 }
 
-pub(crate) fn stop_label(label: String, selected: bool) -> Element {
-	let mark = if selected {
-		color::INK.bg
+fn tapes() -> Element {
+	View()
+		.class("absolute top-0 left-4 right-4 h-3 flex-row justify-between")
+		.aria_hidden(true)
+		.children(["left tape", "right tape"].map(|name| {
+			View().class("relative w-12 h-3").child(ink::frame(
+				48.0,
+				12.0,
+				ink::NOTE,
+				ink::seed(name),
+				Some(ink::tone(color::SURFACE_2)),
+			))
+		}))
+}
+
+pub(crate) fn stop_label(
+	label: String,
+	detail: String,
+	rows: Option<usize>,
+	rail: bool,
+	selected: bool,
+) -> Element {
+	let fill = if selected {
+		color::SURFACE_2.bg
 	} else {
-		color::EDGE.bg
+		color::SURFACE.bg
+	};
+	if rail {
+		let mark = if selected {
+			color::INK.bg
+		} else {
+			color::EDGE.bg
+		};
+		let symbol = match rows {
+			Some(count) => square(None, count == 0, true),
+			None => View().class(classes(&["h-1 self-stretch rounded-[2px]", mark])),
+		};
+		return View()
+			.class(classes(&[
+				"min-h-11 justify-center items-center gap-1 px-1",
+				fill,
+			]))
+			.child(symbol)
+			.children(
+				rows.is_none()
+					.then(|| Caption(label.replace("Stop ", "")).class("hidden min-[1000px]:flex")),
+			);
+	}
+
+	let (marker, title, indent) = match rows {
+		Some(count) => {
+			(
+				square(None, count == 0, false),
+				"Plumb inserts what doesn't fit".into(),
+				"ml-4",
+			)
+		}
+		None => {
+			(
+				Caption(label.replace("Stop ", "")).class("w-6 font-semibold tabular-nums"),
+				label,
+				"",
+			)
+		}
 	};
 	View()
 		.class(classes(&[
-			"w-11 min-h-11 shrink-0 justify-center px-1 min-[760px]:w-full min-[760px]:px-2",
-			if selected {
-				color::SURFACE_2.bg
-			} else {
-				color::SURFACE.bg
-			},
+			"min-h-11 flex-row items-start gap-2 px-2 py-2",
+			fill,
+			indent,
 		]))
-		.child(View().class(classes(&["h-1 rounded-[2px] min-[760px]:hidden", mark])))
-		.child(CopyText(label).class("hidden min-[760px]:flex"))
+		.child(marker)
+		.child(
+			View()
+				.class("flex-1 gap-1")
+				.child(CopyText(title).class("font-semibold"))
+				.child(Caption(detail)),
+		)
+}
+
+fn square(label: Option<String>, empty: bool, compact: bool) -> Element {
+	let (size, geometry) = if compact {
+		("w-4 h-4", 16.0)
+	} else {
+		("w-7 h-7", 28.0)
+	};
+	let border = if empty {
+		ink::dashed_square()
+	} else {
+		ink::frame(
+			geometry,
+			geometry,
+			ink::CONTROL,
+			114,
+			Some(ink::THEME.paper()),
+		)
+	};
+	View()
+		.class(classes(&[
+			"relative shrink-0 items-center justify-center",
+			size,
+		]))
+		.aria_hidden(true)
+		.child(border)
+		.children(label.map(|letter| lettering::lettering(letter, 15, color::INK)))
+}
+
+pub(crate) fn evidence_square(letter: Option<String>) -> Element {
+	let empty = letter.is_none();
+	square(letter, empty, false)
+}
+
+pub(crate) fn plot_tag(id: String, label: String, attribution: &'static str) -> Element {
+	View()
+		.id(id)
+		.test_id("map-pin")
+		.class(classes(&[
+			"absolute left-0 top-0 max-w-[240px] px-2 py-1",
+			color::SURFACE.bg,
+		]))
+		.child(ink::frame(160.0, 50.0, ink::NOTE, ink::seed(&label), None))
+		.child(CopyText(label))
+		.child(Caption(attribution.into()))
 }
 
 pub(crate) fn citation_label(title: String) -> Element {
@@ -91,5 +227,5 @@ pub(crate) fn notice(text: &'static str) -> Element {
 			"self-start rounded-[2px] px-2 py-1",
 			color::SURFACE_2.bg,
 		]))
-		.child(Caption(text.into()))
+		.child(lettering::lettering(text.into(), 14, color::INK))
 }
