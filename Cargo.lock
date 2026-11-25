@@ -4947,6 +4947,7 @@ dependencies = [
  "leptoskit_plugin_passkeys",
  "leptoskit_plugin_secure_store",
  "leptoskit_plugin_web_auth",
+ "plumb_engine_native",
 ]
 
 [[package]]
@@ -4964,6 +4965,7 @@ dependencies = [
  "leptoskit_testing",
  "plumb_backend",
  "plumb_engine",
+ "plumb_engine_native",
  "plumb_globe",
  "plumb_shared",
  "reactive_graph",
@@ -5058,6 +5060,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumb_engine_native"
+version = "0.1.0"
+dependencies = [
+ "leptoskit_bridge",
+ "plumb_engine",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "plumb_globe"
 version = "0.0.0"
 dependencies = [
@@ -5093,6 +5106,7 @@ dependencies = [
  "leptoskit_plugin_passkeys",
  "leptoskit_plugin_secure_store",
  "leptoskit_plugin_web_auth",
+ "plumb_engine_native",
 ]
 
 [[package]]
@@ -5105,6 +5119,7 @@ dependencies = [
  "leptoskit_plugin_passkeys",
  "leptoskit_plugin_secure_store",
  "leptoskit_plugin_web_auth",
+ "plumb_engine_native",
 ]
 
 [[package]]
@@ -5116,6 +5131,7 @@ dependencies = [
  "leptoskit_plugin_passkeys",
  "leptoskit_plugin_secure_store",
  "leptoskit_plugin_web_auth",
+ "plumb_engine_native",
 ]
 
 [[package]]
@@ -5139,6 +5155,8 @@ version = "0.1.0"
 dependencies = [
  "leptoskit",
  "leptoskit_bridge_ffi",
+ "plumb_engine_native",
+ "windows 0.61.3",
 ]
 
 [[package]]

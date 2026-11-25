@@ -143,8 +143,10 @@ pub struct Ruler {
 impl Ruler {
 	#[cfg(all(
 		target_arch = "wasm32",
-		feature = "hydrate",
-		not(feature = "extension")
+		any(
+			feature = "native",
+			all(feature = "hydrate", not(feature = "extension"))
+		)
 	))]
 	pub fn checking() -> Self {
 		Self {

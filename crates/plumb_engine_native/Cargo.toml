@@ -1,0 +1,32 @@
+[package]
+name = "plumb_engine_native"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The physics engine compiled into Plumb's native hosts"
+
+[package.metadata.leptoskit.runtime]
+name = "engine"
+rust-factory = "host::from_config"
+rust-async = true
+
+[features]
+default = ["async-host"]
+async-host = ["leptoskit_bridge/async-host", "dep:tokio"]
+guest = ["leptoskit_bridge/guest"]
+
+[dependencies]
+leptoskit_bridge = { workspace = true }
+plumb_engine = { path = "../plumb_engine" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1", features = ["rt", "sync", "macros"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["time"] }
+
+[lints]
+workspace = true
