@@ -1,6 +1,7 @@
 //! One application shared by the browser, server, and native runners.
 
 pub mod auth;
+// The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
 pub mod routes;
 #[cfg(feature = "extension")]

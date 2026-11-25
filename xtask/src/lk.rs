@@ -1,4 +1,4 @@
-//! Runs the LeptosKit CLI from the same git revision as the workspace.
+//! Runs the `LeptosKit` CLI from the same git revision as the workspace.
 
 use std::env;
 use std::fs;
@@ -69,7 +69,7 @@ fn run_cli(args: &[String]) -> io::Result<ExitStatus> {
 		.status()
 }
 
-/// Reads the SDK source from the workspace's primary LeptosKit dependency.
+/// Reads the SDK source from the workspace's primary `LeptosKit` dependency.
 fn pin(manifest: &str) -> io::Result<(&str, &str)> {
 	manifest
 		.lines()
@@ -96,12 +96,18 @@ fn update_pin(revision: &str) -> io::Result<ExitStatus> {
 		"git = \"{git}\", rev = \"{}\"",
 		revision.to_ascii_lowercase()
 	);
-	fs::write(path, manifest.replace(&old, &new))?;
+	fs::write(&path, manifest.replace(&old, &new))?;
 
-	Command::new("cargo")
+	let result = Command::new("cargo")
 		.current_dir(workspace)
 		.args(["update", "--workspace"])
-		.status()
+		.status();
+
+	if !result.as_ref().is_ok_and(ExitStatus::success) {
+		fs::write(path, manifest)?;
+	}
+
+	result
 }
 
 /// Resolves the XDG cache location or the default under the user's home.

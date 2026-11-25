@@ -33,7 +33,12 @@ cargo xtask lk -- build --platform web --release
 cargo xtask lk -- build --platform extension
 ```
 
-Linux CI installs GTK 4 and ALSA development libraries, then runs Clippy and tests on the workspace, excluding `plumb_android`, `plumb_ios`, `plumb_macos` and `plumb_windows`. Their native code needs their respective host toolchains. The LeptosKit lint also prepares the registrant for the current host.
+Linux CI installs GTK 4 and ALSA development libraries. Run these after the LeptosKit lint, which prepares the Linux host's registrant. The excluded native crates need their own platform toolchains.
+
+```bash
+cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
+cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
+```
 
 ### Local sign-in
 
@@ -48,7 +53,7 @@ set +a
 cargo xtask lk -- dev --platform web
 ```
 
-Open `/sign-in` for the email form. The debug server captures codes at `/_leptoskit/mail`. For `cargo xtask lk -- serve` after a release build, also set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM`. A local SMTP catcher works for release testing, for example `smtp://127.0.0.1:1025` and `plumb@example.test`. The server applies migrations to `plumb.sqlite3` by default. Tests and CI use no secrets.
+Open `/sign-in` for the email form. The debug server captures codes at `/_leptoskit/mail`. To serve a release locally, set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM` and run `monosecret run -- cargo xtask lk -- serve`. For a local SMTP catcher, use values such as `smtp://127.0.0.1:1025` and `plumb@example.test`. The server applies migrations to `plumb.sqlite3` by default. Tests and CI use no secrets.
 
 ### Updating LeptosKit
 
