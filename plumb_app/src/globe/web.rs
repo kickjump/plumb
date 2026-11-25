@@ -640,9 +640,7 @@ async fn start(globe: GlobeHandle) {
 	};
 	let host = Rc::new(host);
 	host.enable_atlas(ATLAS_BASE);
-	host.limit_zoom_to_resolution(
-		std::f64::consts::TAU * EQUATORIAL_RADIUS / (4.0 * INSTANT_WIDTH),
-	);
+	host.limit_zoom_to_resolution(std::f64::consts::TAU * EQUATORIAL_RADIUS / INSTANT_WIDTH);
 	let taps = match TapListener::new(canvas, &host, globe) {
 		Ok(listener) => listener,
 		Err(error) => {
