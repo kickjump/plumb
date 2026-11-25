@@ -42,6 +42,10 @@ cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --ex
 cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_globe --features plumb_globe/web
 ```
 
+### Globe imagery
+
+Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+
 ### Data and RPC
 
 A case is a versioned JSON document with its sources, claims, evidence matrix and

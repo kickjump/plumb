@@ -1,0 +1,448 @@
+//! Binds a mounted LeptosKit canvas to the browser's draw-on-demand renderer.
+
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use futures::future::AbortHandle;
+use futures::future::Abortable;
+use leptos::prelude::LocalStorage;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptos::prelude::StoredValue;
+use leptos::prelude::UpdateValue;
+use leptos::prelude::WithValue;
+use leptos::prelude::on_cleanup;
+use plumb_engine::Verdict;
+use plumb_globe::Dash;
+use plumb_globe::Dot;
+use plumb_globe::Path;
+use plumb_globe::PathPoint;
+use plumb_globe::Ring;
+use plumb_globe::StrokeStyle;
+use plumb_globe::Viewpoint;
+use plumb_globe::web::AnchorAlignment;
+use plumb_globe::web::AnchorOptions;
+use plumb_globe::web::TextureUrls;
+use plumb_globe::web::WebGlobe;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
+use web_sys::HtmlCanvasElement;
+use web_sys::HtmlElement;
+use web_sys::PointerEvent;
+
+use super::Anchor;
+use super::Availability;
+use super::CANVAS_ID;
+use super::GlobeHandle;
+use super::Insets;
+use super::Overlay;
+use super::Position;
+use super::Tap;
+use super::Tone;
+
+const INSTANT: TextureUrls<'_> = TextureUrls {
+	day: "/assets/generated/globe/instant/day.jpg",
+	night: "/assets/generated/globe/instant/night.jpg",
+	surface: "/assets/generated/globe/instant/surface.png",
+};
+
+const STANDARD: TextureUrls<'_> = TextureUrls {
+	day: "/assets/generated/globe/standard/day.jpg",
+	night: "/assets/generated/globe/standard/night.jpg",
+	surface: "/assets/generated/globe/standard/surface.png",
+};
+
+const STARS: &str = "/assets/generated/globe/stars.bin";
+
+#[derive(Clone, Copy)]
+pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
+
+struct Session {
+	_host_taps: TapListener,
+	host: Rc<WebGlobe>,
+	reveals: RefCell<BTreeMap<u32, Reveal>>,
+}
+
+#[derive(Clone, Copy)]
+struct Reveal {
+	start: f64,
+	duration_ms: f64,
+}
+
+impl Renderer {
+	pub(super) fn new() -> Self {
+		Self(StoredValue::new_local(None))
+	}
+
+	fn with(self, draw: impl FnOnce(&Session)) {
+		self.0.try_with_value(|session| {
+			if let Some(session) = session {
+				draw(session);
+			}
+		});
+	}
+
+	pub(super) fn fly_to(self, position: Position, seconds: f64) {
+		self.with(|session| {
+			session
+				.host
+				.fly_to(Viewpoint::nadir(position.into()), seconds)
+		});
+	}
+
+	pub(super) fn frame(self, positions: &[Position], padding: Insets, seconds: f64) {
+		self.with(|session| {
+			let positions: Vec<_> = positions.iter().copied().map(Into::into).collect();
+
+			if !positions.is_empty() {
+				session.host.set_insets(plumb_globe::Insets {
+					left: padding.left,
+					top: padding.top,
+					right: padding.right,
+					bottom: padding.bottom,
+				});
+				session.host.frame_positions(&positions, seconds);
+			}
+		});
+	}
+
+	pub(super) fn set_time(self, unix_seconds: f64) {
+		self.with(|session| session.host.set_time(unix_seconds));
+	}
+
+	pub(super) fn set_overlay(self, id: u32, overlay: &Overlay) {
+		self.with(|session| {
+			session.reveals.borrow_mut().remove(&id);
+
+			match overlay {
+				Overlay::Path {
+					points,
+					tone,
+					altitude_scale,
+				} => {
+					let points: Vec<_> = points
+						.iter()
+						.map(|point| {
+							PathPoint {
+								position: point.position.into(),
+								time: point.time,
+							}
+						})
+						.collect();
+					session.host.set_path(
+						id,
+						Path {
+							points: &points,
+							style: stroke(*tone, 3.0),
+							dash: matches!(tone, Tone::Unknown | Tone::Context)
+								.then_some(dash(120_000.0)),
+							reveal: 1.0,
+							head: Some(stroke(*tone, 7.0)),
+							altitude_exaggeration: *altitude_scale,
+						},
+					);
+				}
+				Overlay::Ring {
+					centre,
+					radius_m,
+					tone,
+				} => {
+					session.host.set_ring(
+						id,
+						Ring {
+							centre: (*centre).into(),
+							radius: *radius_m,
+							style: stroke(*tone, 2.5),
+							dash: Some(dash(radius_m * 0.08)),
+						},
+					);
+				}
+				Overlay::Dot { position, tone } => {
+					session.host.set_dot(
+						id,
+						Dot {
+							position: (*position).into(),
+							style: stroke(*tone, 7.0),
+						},
+					);
+				}
+			}
+		});
+	}
+
+	pub(super) fn remove_overlay(self, id: u32) {
+		self.with(|session| {
+			session.reveals.borrow_mut().remove(&id);
+			session.host.remove_overlay(id);
+		});
+	}
+
+	pub(super) fn reveal_path(self, id: u32, seconds: f64) {
+		let Some(window) = web_sys::window() else {
+			return;
+		};
+		let Some(clock) = window.performance() else {
+			return;
+		};
+		let reduced_motion = window
+			.match_media("(prefers-reduced-motion: reduce)")
+			.ok()
+			.flatten()
+			.is_some_and(|query| query.matches());
+
+		self.with(|session| {
+			let mut reveals = session.reveals.borrow_mut();
+			reveals.remove(&id);
+
+			if reduced_motion || !seconds.is_finite() || seconds <= 0.0 {
+				session.host.set_path_reveal(id, 1.0);
+			} else if session.host.set_path_reveal(id, 0.0) {
+				reveals.insert(
+					id,
+					Reveal {
+						start: clock.now(),
+						duration_ms: seconds * 1000.0,
+					},
+				);
+			}
+		});
+	}
+
+	fn advance_reveals(self, now: f64) {
+		self.with(|session| {
+			session.reveals.borrow_mut().retain(|id, reveal| {
+				let progress = ((now - reveal.start) / reveal.duration_ms).clamp(0.0, 1.0);
+				session.host.set_path_reveal(*id, progress) && progress < 1.0
+			});
+		});
+	}
+
+	pub(super) fn set_anchor(self, id: u32, element_id: &str, position: Position, anchor: Anchor) {
+		self.with(|session| {
+			let element = web_sys::window()
+				.and_then(|window| window.document())
+				.and_then(|document| document.get_element_by_id(element_id))
+				.and_then(|element| element.dyn_into::<HtmlElement>().ok());
+
+			if let Some(element) = element {
+				session.host.set_anchor(
+					id,
+					&element,
+					position.into(),
+					AnchorOptions {
+						alignment: if anchor.above {
+							AnchorAlignment::Above
+						} else {
+							AnchorAlignment::Centre
+						},
+						offset: anchor.offset,
+					},
+				);
+			}
+		});
+	}
+
+	pub(super) fn remove_anchor(self, id: u32) {
+		self.with(|session| {
+			session.host.remove_anchor(id);
+		});
+	}
+}
+
+impl From<Position> for plumb_globe::Position {
+	fn from(position: Position) -> Self {
+		Self::new(position.latitude, position.longitude, position.altitude)
+	}
+}
+
+fn stroke(tone: Tone, width: f32) -> StrokeStyle {
+	let core = match tone {
+		Tone::Holds => [0x86, 0xbd, 0xd9, 0xff],
+		Tone::Strained => [0xe3, 0xb3, 0x5c, 0xff],
+		Tone::Breaks => [0xf2, 0x8f, 0x69, 0xff],
+		Tone::Unknown => [0xd2, 0xce, 0xc3, 0xff],
+		Tone::Reported => [0xf4, 0xf1, 0xe8, 0xff],
+		Tone::Context => [0xc9, 0xcd, 0xd0, 0xff],
+	};
+	StrokeStyle {
+		core,
+		casing: [0x06, 0x08, 0x0a, 0xff],
+		width,
+		casing_width: 1.75,
+	}
+}
+
+fn dash(length: f64) -> Dash {
+	Dash {
+		on: length,
+		off: length * 0.55,
+	}
+}
+
+pub(super) fn mount(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+	let (abort, registration) = AbortHandle::new_pair();
+	on_cleanup(move || {
+		abort.abort();
+		globe.renderer.0.try_update_value(|value| value.take());
+		globe.availability.try_set(Availability::Loading);
+		globe.tap.try_set(None);
+		verdict.try_set(None);
+	});
+
+	// spawn_local polls on a microtask after the shared tree has hydrated or mounted.
+	wasm_bindgen_futures::spawn_local(async move {
+		let _ = Abortable::new(start(globe, verdict), registration).await;
+	});
+}
+
+async fn start(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+	let renderer = globe.renderer;
+	let (canvas, host) = match attach(renderer).await {
+		Ok(viewport) => viewport,
+		Err(status) => {
+			globe.availability.set(status);
+			return;
+		}
+	};
+	let host = Rc::new(host);
+	let taps = match TapListener::new(canvas, &host, globe) {
+		Ok(listener) => listener,
+		Err(error) => {
+			web_sys::console::warn_1(&error);
+			globe.availability.set(Availability::Unavailable);
+			return;
+		}
+	};
+	renderer.0.update_value(|session| {
+		*session = Some(Session {
+			_host_taps: taps,
+			host: Rc::clone(&host),
+			reveals: RefCell::default(),
+		})
+	});
+	verdict.set(super::sample::show_starship(globe));
+	globe.availability.set(Availability::Ready);
+
+	let (textures, stars) = futures::join!(host.load_textures(STANDARD), host.load_stars(STARS));
+
+	for error in [textures, stars].into_iter().filter_map(Result::err) {
+		web_sys::console::warn_1(&error);
+	}
+}
+
+async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Availability> {
+	let window = web_sys::window().ok_or(Availability::Unavailable)?;
+	let gpu = js_sys::Reflect::get(window.navigator().as_ref(), &JsValue::from_str("gpu"))
+		.map_err(|_| Availability::NoWebGpu)?;
+
+	if gpu.is_null() || gpu.is_undefined() {
+		return Err(Availability::NoWebGpu);
+	}
+
+	let canvas = window
+		.document()
+		.and_then(|document| document.get_element_by_id(CANVAS_ID))
+		.and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
+		.ok_or(Availability::Unavailable)?;
+	let clock = window.performance().ok_or(Availability::Unavailable)?;
+	let host = WebGlobe::attach(
+		canvas.clone(),
+		INSTANT,
+		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 8_800_000.0)),
+		js_sys::Date::now() / 1000.0,
+		move |_| renderer.advance_reveals(clock.now()),
+	)
+	.await
+	.map_err(|error| {
+		// The pinned web host reports a missing adapter or device as this JS Error.
+		if error
+			.dyn_ref::<js_sys::Error>()
+			.is_some_and(|error| error.message() == "WebGPU is unavailable")
+		{
+			Availability::NoWebGpu
+		} else {
+			web_sys::console::warn_1(&error);
+			Availability::Unavailable
+		}
+	})?;
+
+	Ok((canvas, host))
+}
+
+type PointerListener = Closure<dyn FnMut(PointerEvent)>;
+
+struct TapListener {
+	canvas: HtmlCanvasElement,
+	listener: PointerListener,
+}
+
+impl TapListener {
+	const EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
+
+	fn new(
+		canvas: HtmlCanvasElement,
+		host: &Rc<WebGlobe>,
+		globe: GlobeHandle,
+	) -> Result<Self, JsValue> {
+		let start = Cell::new(None);
+		let target = canvas.clone();
+		let host = Rc::downgrade(host);
+		let listener: PointerListener = Closure::new(move |event: PointerEvent| {
+			let pixel = [f64::from(event.client_x()), f64::from(event.client_y())];
+
+			if event.type_() == "pointerdown" {
+				start.set(
+					(event.is_primary() && event.button() == 0)
+						.then_some((event.pointer_id(), pixel)),
+				);
+				return;
+			}
+
+			let Some((id, [x, y])) = start.get() else {
+				return;
+			};
+
+			if id != event.pointer_id() {
+				return;
+			}
+
+			let kind = event.type_();
+			if kind == "pointercancel" || (pixel[0] - x).hypot(pixel[1] - y) > 6.0 {
+				start.set(None);
+				return;
+			}
+
+			if kind == "pointerup" {
+				start.set(None);
+				let Some(host) = host.upgrade() else { return };
+				let bounds = target.get_bounding_client_rect();
+				let pixel = [pixel[0] - bounds.left(), pixel[1] - bounds.top()];
+				let overlay = host.pick_overlay(pixel, 8.0).map(|hit| hit.id);
+				globe.tap.set(Some(Tap { pixel, overlay }));
+			}
+		});
+		let subscription = Self { canvas, listener };
+
+		for event in Self::EVENTS {
+			subscription.canvas.add_event_listener_with_callback(
+				event,
+				subscription.listener.as_ref().unchecked_ref(),
+			)?;
+		}
+
+		Ok(subscription)
+	}
+}
+
+impl Drop for TapListener {
+	fn drop(&mut self) {
+		for event in Self::EVENTS {
+			let _ = self
+				.canvas
+				.remove_event_listener_with_callback(event, self.listener.as_ref().unchecked_ref());
+		}
+	}
+}

@@ -9,6 +9,13 @@
 //! * Launch azimuth from `sin β = cos i / cos φ` (Sellers, *Understanding Space*, ch. 6), giving
 //!   an eastward bonus from the Earth's spin of `ω·R·cos φ·sin β`.
 //! * Required velocity change = speed at orbit − rotation bonus + gravity, drag and steering losses.
+//! * Energy sets a floor under that requirement. For a craft in flight,
+//!   `w = √(v² + 2μ(1/R − 1/r))` is the speed it would have at the ground with the same energy. It
+//!   is never less than `v`, and it grows at most as fast as the engines accelerate the craft, so
+//!   the total speed change is at least `w` at the end minus `w` at the start:
+//!   `√(μ(2/R − 1/a)) − ω·R·cos φ` for an orbit of semi-major axis `a` launched from latitude `φ`.
+//!   Without this floor a high orbit looks cheap, because its orbital speed is small and the
+//!   energy of the climb to it is left out.
 //!
 //! The three losses are inputs with plausible ranges because they depend on the exact flight;
 //! typical totals are 1.3 to 2.0 km/s for launches to low Earth orbit (Wertz & Larson,
@@ -33,11 +40,13 @@ use crate::instruments::stages::stage_budget;
 use crate::instruments::stages::stage_facts;
 use crate::instruments::stages::stage_inputs;
 use crate::instruments::wikipedia;
+use crate::math::MU_EARTH;
 use crate::math::OMEGA_EARTH;
 use crate::math::PI;
 use crate::math::R_EARTH;
 use crate::math::cos;
 use crate::math::rad;
+use crate::math::sqrt;
 use crate::math::vis_viva;
 use crate::unit::Unit;
 use crate::unit::pct;
@@ -101,11 +110,13 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Upper stages are assumed to fire in near-vacuum; stages are assumed to separate cleanly with nothing left over; the payload fairing is counted as part of the payload.".to_owned(),
 			"The target orbit is reached at its lowest point; changing the plane of an orbit is not modelled.".to_owned(),
 			"Earth is a sphere with a steady spin, and launch is straight to the east-north-east azimuth that gives the chosen tilt.".to_owned(),
+			"For an orbit far above the Earth the speed requirement is only the least that energy allows, which no real flight achieves: the loss figures that suit a low orbit do not describe the climb to a high one, so a pass there is not a promise the rocket gets up.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("Δv = Isp · g0 · ln(m0 / mf)", "Speed a stage adds (the rocket equation)", Source::new("Sutton & Biblarz, Rocket Propulsion Elements, 9th ed., ch. 4", SUTTON)),
 			Formula::new("v = √(μ(2/r − 1/a))", "Speed at the low point of the target orbit", wikipedia("Vis-viva_equation")),
 			Formula::new("sin β = cos i / cos φ;  bonus = ω·R·cos φ·sin β", "Launch direction and the push borrowed from the Earth's spin", wikipedia("Launch_azimuth")),
+			Formula::new("Δv ≥ √(μ(2/R − 1/a)) − ω·R·cos φ", "Least speed change energy allows, from the ground to an orbit", Source::new("Worked out in this engine from conservation of energy, using the vis-viva speed at ground level", "https://en.wikipedia.org/wiki/Vis-viva_equation")),
 		],
 	}
 }
@@ -127,6 +138,19 @@ pub fn rotation_bonus(lat: f64, incl: f64) -> Result<f64> {
 		)));
 	}
 	Ok(OMEGA_EARTH * R_EARTH * cos(lat) * c)
+}
+
+/// The least speed change that any rocket needs to carry something from the ground to an orbit of
+/// semi-major axis `a`, m/s, for a launch site at latitude `lat`. Energy alone sets it.
+///
+/// For a craft in flight let `E = v²/2 − μ/r` and `w = √(2(E + μ/R))`, the speed it would have at
+/// the ground with the same energy. Above the ground `w ≥ v`, so `dw/dt = v·a_thrust / w` is at
+/// most the thrust's acceleration, and the total speed change (the integral of that acceleration)
+/// is at least `w` at the end minus `w` at the start. The start is at rest on a site that turns
+/// with the Earth at `ω·R·cos φ`; the end is on the orbit, where `E = −μ/2a`. No flight plan, no
+/// burn schedule and no loss gets under this, so it is the floor under any requirement.
+pub fn energy_floor(a: f64, lat: f64) -> f64 {
+	sqrt(MU_EARTH * (2.0 / R_EARTH - 1.0 / a)) - OMEGA_EARTH * R_EARTH * cos(lat)
 }
 
 /// The largest payload (kg) for which the total available velocity change still reaches `required`.
@@ -176,7 +200,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let bonus = rotation_bonus(lat, incl)?;
 	let (g, d, s) = (r.v("gravity_loss"), r.v("drag_loss"), r.v("steering_loss"));
 	let losses = g + d + s;
-	let required = v_orbit + losses - bonus;
+	let mission = v_orbit + losses - bonus;
+	// However small the losses entered, the requirement never drops below what energy alone demands.
+	let floor = energy_floor(a, lat);
+	let required = mission.max(floor);
+	let floor_governs = floor > mission;
 	let budget = stage_budget(&stages, payload, vac_frac, reserve);
 	let available: f64 = budget.iter().map(|b| b.dv).sum();
 
@@ -210,8 +238,17 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			required,
 			Unit::KilometrePerSecond,
 		)
-		.between(v_orbit + loss_low - bonus, v_orbit + loss_high - bonus),
+		.between(
+			(v_orbit + loss_low - bonus).max(floor),
+			(v_orbit + loss_high - bonus).max(floor),
+		),
 	);
+	b.fact(Fact::new(
+		"energy_floor",
+		"Least speed change any rocket needs for this orbit, with no losses at all",
+		floor,
+		Unit::KilometrePerSecond,
+	));
 	b.fact(Fact::new(
 		"available_delta_v",
 		"Velocity change the propellant can give",
@@ -267,6 +304,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		"Gravity, drag and steering losses are the values you gave; real flights vary.",
 	);
 	b.assume(Some("target_inclination"), "The launch heads in the direction that puts the rocket straight into the target tilt, borrowing as much of the Earth's spin as that direction allows.");
+	if floor_governs {
+		b.assume(
+			None,
+			&format!(
+				"The speed requirement used is the least that energy allows for this orbit, {}, and not the figure from the losses entered: the climb alone needs more than they add up to.",
+				Unit::KilometrePerSecond.show(floor)
+			),
+		);
+	}
 
 	// What makes it hard, by how much of the speed budget each part takes.
 	b.difficulty(
@@ -292,8 +338,16 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.difficulty(
 		"The rocket equation",
 		"Each extra kilogram of payload needs fuel, and that fuel needs more fuel to lift it. Speed gained grows only with the logarithm of the mass ratio, so a little more speed can mean a lot more rocket.",
-		(required - v_orbit - losses + bonus).abs() + 0.15 * required,
+		// The share of the rocket's whole reach that the requirement takes.
+		0.15 * required,
 	);
+	if floor_governs {
+		b.difficulty(
+			"Climbing out of Earth's gravity well",
+			"Reaching a high orbit is mostly a matter of energy, not of speed once there: even a perfect flight with no losses must give the craft the speed it would have falling from that orbit to the ground, less the launch site's own motion.",
+			floor - v_orbit,
+		);
+	}
 
 	let sum = move |verdict: Verdict, _m: &[Margin]| {
 		let ratio = pct(if available > 0.0 {
@@ -301,6 +355,29 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		} else {
 			f64::INFINITY
 		});
+		if floor_governs {
+			return match verdict {
+				Verdict::Holds | Verdict::Strained => {
+					format!(
+						"Even a perfect flight with no losses needs at least {} of speed change for this orbit, and the propellant can add {}, so it uses {ratio} of what the rocket can give. Real flights need far more than this minimum, so this only shows that the budget clears the lowest bar physics sets.",
+						Unit::KilometrePerSecond.show(floor),
+						Unit::KilometrePerSecond.show(available)
+					)
+				}
+				Verdict::Breaks => {
+					format!(
+						"Even a perfect flight with no losses would need at least {} of speed change for this orbit, but the propellant can add only {}: the rocket falls {} short whatever the losses. The most it could carry to this orbit is about {}.",
+						Unit::KilometrePerSecond.show(floor),
+						Unit::KilometrePerSecond.show(available),
+						Unit::MetrePerSecond.show(required - available),
+						Unit::Tonne.show(cap)
+					)
+				}
+				Verdict::CantTell => {
+					"The velocity budget could not be worked out from these values.".to_owned()
+				}
+			};
+		}
 		match verdict {
 			Verdict::Holds => {
 				format!(
