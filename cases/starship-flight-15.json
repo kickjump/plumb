@@ -801,11 +801,13 @@
   ],
   "evidence": [
     {
+      "id": "huot-friday",
       "text": "Friday: Huot said the booster \"aborted itself for a GNC issue that it detected, and that put it into its contingency landing offshore.\"",
       "source_ids": ["spacecom-abort"],
       "fits": {"guidance-fault": "fits", "guidance-worked": "does_not_fit", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
     },
     {
+      "id": "huot-correction",
       "text": "Saturday: Huot said \"I did a disservice to our booster GNC guys last night,\" then \"It was not a GNC issue that caused us not to come back. GNC triggered that abort; it was doing what it was supposed to do\": it \"detected that the booster was not in the place that it was supposed to be to proceed with a catch.\"",
       "source_ids": ["spacecom-abort"],
       "fits": {"guidance-fault": "does_not_fit", "guidance-worked": "fits", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
@@ -816,6 +818,7 @@
       "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "fits", "engine-underperformance": "says_nothing"}
     },
     {
+      "id": "musk-engine-account",
       "text": "Musk, replying in a thread about the booster's green flame and fuel depletion, wrote that \"Slight underperformance of engines on this flight is the reason,\" and that the fix is better engine consistency (Raptor V3.2) and a MECO1 about one second earlier \"to ensure enough propellant for boostback and landing.\" Seventy-two minutes later he added: \"As always, initial conclusions are often wrong to some degree. Full review of the flight telemetry is needed for high probability final conclusions.\"",
       "source_ids": ["musk-x", "musk-x-caveat"],
       "fits": {"guidance-fault": "does_not_fit", "guidance-worked": "says_nothing", "low-fuel-boostback": "fits", "engine-underperformance": "fits"}
@@ -910,9 +913,9 @@
         "id": "liftoff",
         "camera": {
           "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
-          "height_m": 3500.0,
-          "heading_deg": 75.0,
-          "tilt_deg": 62.0
+          "height_m": 3500,
+          "heading_deg": 75,
+          "tilt_deg": 62
         },
         "moment": "2026-11-13T22:47:36Z",
         "visible_claim_ids": ["payload-26-satellites", "seen-from-brownsville"],
@@ -920,8 +923,8 @@
           {
             "label": "Line of sight from Brownsville to Pad 2 (33.45 km)",
             "points": [
-              {"lat_deg": 25.93028, "lon_deg": -97.48444, "altitude_m": 2.0},
-              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 124.0}
+              {"lat_deg": 25.93028, "lon_deg": -97.48444, "altitude_m": 2},
+              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 124}
             ],
             "dashed": true
           }
@@ -929,28 +932,39 @@
         "marks": [
           {
             "label": "Orbital Launch Pad 2 (124 m stack)",
-            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 124.0}
+            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 124}
           },
           {
             "label": "Brownsville, Texas",
-            "position": {"lat_deg": 25.93028, "lon_deg": -97.48444, "altitude_m": 2.0}
+            "position": {"lat_deg": 25.93028, "lon_deg": -97.48444, "altitude_m": 2}
           }
         ],
-        "caption": "Liftoff from Pad 2 at 22:47:36 UTC, visible across 33.45 km to Brownsville.",
-        "narration": {
-          "text": "Starship Flight 15 lifted off from Orbital Launch Pad 2 at Starbase, Texas at 22:47:36 UTC on 13 November 2026. At 124 metres tall, the pad stack clears the horizon from Brownsville 33.45 km west, and the two-stage delta-v check holds for 26 satellites under Plumb's stated ranges.",
-          "claim_ids": ["payload-26-satellites", "seen-from-brownsville"],
-          "source_ids": ["wiki-f15", "cnbc-launch", "ap-pbs", "wiki-spacex-starbase", "wiki-brownsville"]
-        },
-        "duration_ms": 9000
+        "caption": "Wikipedia's timeline places liftoff at 22:47:36 UTC.",
+        "narration": [
+          {
+            "text": "Wikipedia places liftoff at Orbital Launch Pad 2 at 22:47:36 UTC on 13 November 2026.",
+            "source_ids": ["wiki-f15"]
+          },
+          {
+            "text": "Plumb calculates 33.45 km to Brownsville and its horizon check puts the top of the 124 m stack above the horizon.",
+            "source_ids": ["plumb-derived", "ap-pbs"],
+            "claim_ids": ["seen-from-brownsville"]
+          },
+          {
+            "text": "At its assumed inputs, the launch check holds for 26 satellites.",
+            "source_ids": ["plumb-estimates"],
+            "claim_ids": ["payload-26-satellites"]
+          }
+        ],
+        "duration_ms": 22000
       },
       {
         "id": "hot-staging",
         "camera": {
           "place": {"label": "Gulf of Mexico east-southeast of Starbase", "point": {"lat_deg": 25.85, "lon_deg": -96.4}},
-          "height_m": 180000.0,
+          "height_m": 180000,
           "heading_deg": 106.5,
-          "tilt_deg": 52.0
+          "tilt_deg": 52
         },
         "moment": "2026-11-13T22:49:57Z",
         "visible_claim_ids": ["booster-could-return", "short-of-orbit-at-cutoff"],
@@ -958,9 +972,9 @@
           {
             "label": "Illustrative ascent to staging (position unpublished)",
             "points": [
-              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0.0},
-              {"lat_deg": 25.9, "lon_deg": -96.75, "altitude_m": 32000.0},
-              {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000.0}
+              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0},
+              {"lat_deg": 25.9, "lon_deg": -96.75, "altitude_m": 32000},
+              {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000}
             ],
             "dashed": true
           }
@@ -968,36 +982,45 @@
         "marks": [
           {
             "label": "Estimated staging zone (unpublished)",
-            "position": {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000.0},
-            "radius_m": 30000.0
+            "position": {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000},
+            "radius_m": 30000
           }
         ],
-        "caption": "T+02:21 hot staging; 32 of 33 booster engines relit for boostback.",
-        "narration": {
-          "text": "At about T+02:21, Ship 42 separated during hot staging. SpaceX's Dan Huot said one engine dropped out after separation and 32 of 33 booster engines lit for boostback; Booster 22's exact staging position and remaining propellant remain unpublished.",
-          "claim_ids": ["booster-could-return"],
-          "source_ids": ["wiki-f15", "spacecom-abort", "plumb-estimates"]
-        },
-        "duration_ms": 9000,
-        "evidence_indices": [4]
+        "caption": "Wikipedia's timeline places hot staging at T+02:21.",
+        "narration": [
+          {
+            "text": "Wikipedia places hot staging at about T+02:21.",
+            "source_ids": ["wiki-f15"]
+          },
+          {
+            "text": "Space.com quotes Dan Huot saying one engine dropped out after separation and 32 of 33 booster engines lit for boostback.",
+            "source_ids": ["spacecom-abort"]
+          },
+          {
+            "text": "The staging position and remaining propellant are unpublished, so the plotted ascent is illustrative.",
+            "source_ids": ["plumb-estimates"],
+            "claim_ids": ["booster-could-return"]
+          }
+        ],
+        "duration_ms": 23000
       },
       {
         "id": "booster-loss",
         "camera": {
           "place": {"label": "Gulf of Mexico offshore of Starbase", "point": {"lat_deg": 25.95, "lon_deg": -96.95}},
-          "height_m": 45000.0,
-          "heading_deg": 100.0,
-          "tilt_deg": 58.0
+          "height_m": 45000,
+          "heading_deg": 100,
+          "tilt_deg": 58
         },
-        "moment": "2026-11-13T22:54:06Z",
+        "moment": "2026-11-13T22:53:46Z",
         "visible_claim_ids": ["booster-loss", "booster-explosion-seen-from-brownsville", "heard-in-brownsville"],
         "paths": [
           {
             "label": "Diverted booster descent offshore (track unpublished)",
             "points": [
-              {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000.0},
-              {"lat_deg": 25.9, "lon_deg": -96.75, "altitude_m": 15000.0},
-              {"lat_deg": 25.96, "lon_deg": -96.98, "altitude_m": 10.0}
+              {"lat_deg": 25.79, "lon_deg": -96.4, "altitude_m": 65000},
+              {"lat_deg": 25.9, "lon_deg": -96.75, "altitude_m": 15000},
+              {"lat_deg": 25.96, "lon_deg": -96.98, "altitude_m": 10}
             ],
             "dashed": true
           }
@@ -1005,89 +1028,50 @@
         "marks": [
           {
             "label": "Offshore splashdown zone (exact point unpublished)",
-            "position": {"lat_deg": 25.96, "lon_deg": -96.98, "altitude_m": 0.0},
-            "radius_m": 15000.0
+            "position": {"lat_deg": 25.96, "lon_deg": -96.98, "altitude_m": 0},
+            "radius_m": 15000
           }
         ],
-        "caption": "Catch called off; Booster 22 hovered offshore and was destroyed.",
-        "narration": {
-          "text": "Onboard checks called off the tower catch and diverted Booster 22 offshore. Dan Huot said it lit 13 landing engines, hovered, shut down, and its flight termination system triggered about 6.5 minutes after liftoff, while CNBC, KeepTrack and CBS differ on fuel exhaustion versus impact.",
-          "claim_ids": ["booster-loss", "booster-explosion-seen-from-brownsville", "heard-in-brownsville"],
-          "source_ids": ["spacecom-abort", "spacex-x-diversion", "wiki-f15", "cnbc-catch", "cbs-catch", "keeptrack"]
-        },
-        "duration_ms": 10000,
-        "evidence_indices": [5]
-      },
-      {
-        "id": "booster-cause-guidance",
-        "camera": {
-          "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
-          "height_m": 18000.0,
-          "heading_deg": 115.0,
-          "tilt_deg": 50.0
-        },
-        "moment": "2026-11-13T22:55:15Z",
-        "visible_claim_ids": ["booster-cause", "booster-could-return"],
-        "marks": [
+        "caption": "Wikipedia puts the landing burn at T+06:10. The booster position is illustrative.",
+        "narration": [
           {
-            "label": "Orbital Launch Pad 2 catch tower",
-            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100.0}
-          }
-        ],
-        "caption": "Competing guidance accounts: Friday's GNC remark versus Saturday's retraction.",
-        "narration": {
-          "text": "Two guidance explanations conflict directly. On Friday Dan Huot said the booster aborted for a GNC issue it detected, which does not fit guidance working cleanly; on Saturday he retracted that wording, saying it was not a GNC issue and guidance worked properly when off path, which does not fit a guidance fault.",
-          "claim_ids": ["booster-cause"],
-          "source_ids": ["spacecom-abort"]
-        },
-        "duration_ms": 12000,
-        "hypothesis_ids": ["guidance-fault", "guidance-worked"],
-        "evidence_indices": [0, 1]
-      },
-      {
-        "id": "booster-cause-fuel-and-engines",
-        "camera": {
-          "place": {"label": "Gulf of Mexico approaching Starbase", "point": {"lat_deg": 25.92, "lon_deg": -96.8}},
-          "height_m": 65000.0,
-          "heading_deg": 285.0,
-          "tilt_deg": 55.0
-        },
-        "moment": "2026-11-14T16:56:20Z",
-        "visible_claim_ids": ["booster-cause", "booster-could-return"],
-        "marks": [
+            "text": "SpaceX said its onboard checks called off the catch and that the booster diverted offshore.",
+            "source_ids": ["spacecom-abort", "spacex-x-diversion"]
+          },
           {
-            "label": "Orbital Launch Pad 2, Starbase, Texas",
-            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100.0}
+            "text": "Space.com reports 13 landing engines and an explosion about 6.5 minutes after liftoff.",
+            "source_ids": ["spacecom-abort", "wiki-f15"]
+          },
+          {
+            "text": "Huot described the booster hovering, cutting its engines and triggering flight termination.",
+            "source_ids": ["spacecom-abort"]
+          },
+          {
+            "text": "CBS reports fuel exhaustion, KeepTrack reports an explosion on impact and CNBC reports a pre-impact explosion without naming a cause.",
+            "source_ids": ["cbs-catch", "keeptrack", "cnbc-catch"],
+            "claim_ids": ["booster-loss"]
           }
         ],
-        "caption": "Low fuel alarm, slight engine shortfall, and Musk's caveat awaiting telemetry.",
-        "narration": {
-          "text": "Kate Tice cited early indications that a low fuel mass alarm ended boostback early with the root cause still under investigation. Elon Musk blamed slight engine underperformance—pointing away from a guidance fault—then cautioned 72 minutes later that initial conclusions are often partly wrong before full telemetry review.",
-          "claim_ids": ["booster-cause", "booster-could-return"],
-          "source_ids": ["spacecom-abort", "spaceinfo", "musk-x", "musk-x-caveat"]
-        },
-        "duration_ms": 12000,
-        "hypothesis_ids": ["low-fuel-boostback", "engine-underperformance"],
-        "evidence_indices": [2, 3]
+        "duration_ms": 31000
       },
       {
         "id": "ship-orbit",
         "camera": {
-          "place": {"label": "Low Earth orbit over the Atlantic (ground track unpublished)", "point": {"lat_deg": 12.0, "lon_deg": -45.0}},
-          "height_m": 12000000.0,
-          "heading_deg": 0.0,
-          "tilt_deg": 18.0
+          "place": {"label": "Low Earth orbit over the Atlantic (ground track unpublished)", "point": {"lat_deg": 12, "lon_deg": -45}},
+          "height_m": 12000000,
+          "heading_deg": 0,
+          "tilt_deg": 18
         },
-        "moment": "2026-11-13T23:14:06Z",
+        "moment": "2026-11-13T23:13:46Z",
         "visible_claim_ids": ["short-of-orbit-at-cutoff", "reached-orbit"],
         "paths": [
           {
-            "label": "Illustrative 30.5-degree orbital arc at ~276 km (ground track unpublished)",
+            "label": "Illustrative path using Wikipedia’s uncited 30.5° inclination",
             "points": [
-              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0.0},
-              {"lat_deg": 22.0, "lon_deg": -72.0, "altitude_m": 168000.0},
-              {"lat_deg": 12.0, "lon_deg": -45.0, "altitude_m": 276000.0},
-              {"lat_deg": 0.0, "lon_deg": -20.0, "altitude_m": 278000.0}
+              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0},
+              {"lat_deg": 22, "lon_deg": -72, "altitude_m": 168000},
+              {"lat_deg": 12, "lon_deg": -45, "altitude_m": 276000},
+              {"lat_deg": 0, "lon_deg": -20, "altitude_m": 278000}
             ],
             "dashed": true
           }
@@ -1095,48 +1079,152 @@
         "marks": [
           {
             "label": "Starbase launch site",
-            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0.0}
+            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 0}
           }
         ],
-        "caption": "At T+26:06 an 18 s burn (~92 m/s) raised perigee to ~276 km.",
-        "narration": {
-          "text": "Ship 42 shut down at T+08:10 on a path Plumb's derived pre-burn check puts short of a 150 km orbit floor. An 18-second single-engine burn of about 92 m/s at T+26:06 raised perigee to a near-circular orbit reported at 276 km by Jonathan McDowell, around 275 km on Wikipedia and roughly 260 km in Interesting Engineering.",
-          "claim_ids": ["short-of-orbit-at-cutoff", "reached-orbit"],
-          "source_ids": ["mcdowell-x", "wiki-f15", "ie-catch", "spaceinfo", "plumb-derived"]
-        },
-        "duration_ms": 11000
+        "caption": "Wikipedia puts insertion burn start at T+26:10.",
+        "narration": [
+          {
+            "text": "McDowell reports initial orbit at T+08:10, while Wikipedia describes a planned suborbital trajectory before insertion.",
+            "source_ids": ["mcdowell-x", "wiki-f15"]
+          },
+          {
+            "text": "Assuming a forward burn at the high point, Plumb estimates that the preceding path fell short of its 150 km orbit threshold.",
+            "source_ids": ["plumb-derived"],
+            "claim_ids": ["short-of-orbit-at-cutoff"]
+          },
+          {
+            "text": "McDowell places an 18-second burn of about 92 m/s at T+26:06 and reports a near-circular orbit at 276 km.",
+            "source_ids": ["mcdowell-x"],
+            "claim_ids": ["reached-orbit"]
+          },
+          {
+            "text": "Wikipedia gives around 275 km and Interesting Engineering reports the ship reached about 260 km altitude.",
+            "source_ids": ["wiki-f15", "ie-catch"]
+          }
+        ],
+        "duration_ms": 32000
       },
       {
         "id": "satellite-deploy",
         "camera": {
-          "place": {"label": "Central Pacific near Hawaii contingency zone", "point": {"lat_deg": 21.3, "lon_deg": -157.85}},
-          "height_m": 10000000.0,
-          "heading_deg": 0.0,
-          "tilt_deg": 22.0
+          "place": {"label": "Map focus: Honolulu, not a tracked vehicle position", "point": {"lat_deg": 21.3, "lon_deg": -157.85}},
+          "height_m": 10000000,
+          "heading_deg": 0,
+          "tilt_deg": 22
         },
-        "moment": "2026-11-13T23:45:00Z",
+        "moment": "2026-11-13T23:22:37Z",
         "visible_claim_ids": ["satellites-deployed", "fourteen-orbits", "hawaii-airspace-pause"],
         "marks": [
           {
             "label": "Honolulu (reported Hawaii DOT flight pause)",
-            "position": {"lat_deg": 21.3, "lon_deg": -157.85, "altitude_m": 0.0}
+            "position": {"lat_deg": 21.3, "lon_deg": -157.85, "altitude_m": 0}
           }
         ],
-        "caption": "26 Starlink V3 satellites deployed over ~42 minutes; ~14 orbits flown.",
-        "narration": {
-          "text": "From around 23:22 UTC, SpaceX reported deploying 26 Starlink V3 satellites over about 42 minutes, completing at 00:06 UTC, with several carrying heat-shield inspection cameras; no images or public tracking sets for all 26 objects were found. CNBC also reported a Hawaii DOT pause over debris risk whose notice remains unseen.",
-          "claim_ids": ["satellites-deployed", "fourteen-orbits", "hawaii-airspace-pause"],
-          "source_ids": ["spacex-x-deploy", "spacex-x-complete", "wiki-f15", "spacecom-abort", "cnbc-catch", "wiki-honolulu"]
+        "caption": "Wikipedia's timeline places deployment start at 23:22:37 UTC.",
+        "narration": [
+          {
+            "text": "Wikipedia gives a deployment window of about 42 minutes from 23:22:37 UTC.",
+            "source_ids": ["wiki-f15"],
+            "claim_ids": ["satellites-deployed"]
+          },
+          {
+            "text": "SpaceX announced at 00:06 UTC that all 26 satellites were in orbit.",
+            "source_ids": ["spacex-x-complete"]
+          },
+          {
+            "text": "Several carried cameras for heat-shield inspection, and Plumb found no published images or tracking sets for all 26.",
+            "source_ids": ["wiki-f15", "spacecom-abort"],
+            "claim_ids": ["satellites-deployed"]
+          },
+          {
+            "text": "CNBC reported a Hawaii flight pause over debris risk without timing or a link to a specific flight path.",
+            "source_ids": ["cnbc-catch"],
+            "claim_ids": ["hawaii-airspace-pause"]
+          }
+        ],
+        "duration_ms": 30000
+      },
+      {
+        "id": "booster-cause-guidance",
+        "camera": {
+          "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
+          "height_m": 18000,
+          "heading_deg": 115,
+          "tilt_deg": 50
         },
-        "duration_ms": 11000
+        "moment": "2026-11-14T16:50:00Z",
+        "visible_claim_ids": ["booster-cause", "booster-could-return"],
+        "marks": [
+          {
+            "label": "Orbital Launch Pad 2 catch tower",
+            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100}
+          }
+        ],
+        "caption": "Space.com updated its report with Saturday’s correction.",
+        "narration": [
+          {
+            "text": "On Friday Dan Huot described an abort for a guidance issue.",
+            "source_ids": ["spacecom-abort"],
+            "claim_ids": ["booster-cause"]
+          },
+          {
+            "text": "On Saturday he said guidance had worked as intended when it detected the booster off its path.",
+            "source_ids": ["spacecom-abort"],
+            "claim_ids": ["booster-cause"]
+          }
+        ],
+        "duration_ms": 18000,
+        "hypothesis_ids": ["guidance-fault", "guidance-worked"]
+      },
+      {
+        "id": "booster-cause-fuel-and-engines",
+        "camera": {
+          "place": {"label": "Gulf of Mexico approaching Starbase", "point": {"lat_deg": 25.92, "lon_deg": -96.8}},
+          "height_m": 65000,
+          "heading_deg": 285,
+          "tilt_deg": 55
+        },
+        "moment": "2026-11-14T18:08:04Z",
+        "visible_claim_ids": ["booster-cause", "booster-could-return"],
+        "marks": [
+          {
+            "label": "Orbital Launch Pad 2, Starbase, Texas",
+            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100}
+          }
+        ],
+        "caption": "Preliminary fuel and engine explanations await telemetry.",
+        "narration": [
+          {
+            "text": "Kate Tice said early indications pointed to a low fuel mass alarm ending boostback early, with the root cause under investigation.",
+            "source_ids": ["spacecom-abort"],
+            "claim_ids": ["booster-cause"]
+          },
+          {
+            "text": "Elon Musk pointed to engine underperformance and said 72 minutes later that full telemetry review was needed.",
+            "source_ids": ["musk-x", "musk-x-caveat"]
+          },
+          {
+            "text": "Plumb treats engine shortfall, early boostback cutoff and a normal guidance abort as possible parts of one chain.",
+            "source_ids": ["spacecom-abort", "musk-x"],
+            "claim_ids": ["booster-cause"]
+          },
+          {
+            "text": "Wikipedia calls the boostback shutdown successful, which does not itself resolve whether the burn ended early.",
+            "source_ids": ["wiki-f15", "spacecom-abort"],
+            "claim_ids": ["booster-cause"]
+          }
+        ],
+        "duration_ms": 31000,
+        "hypothesis_ids": ["low-fuel-boostback", "engine-underperformance"]
       },
       {
         "id": "reentry-and-catch",
         "camera": {
           "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
-          "height_m": 8000.0,
-          "heading_deg": 65.0,
-          "tilt_deg": 68.0
+          "height_m": 8000,
+          "heading_deg": 65,
+          "tilt_deg": 68
         },
         "moment": "2026-11-14T21:20:04Z",
         "visible_claim_ids": ["survived-reentry", "ship-caught", "fourteen-orbits"],
@@ -1144,9 +1232,9 @@
           {
             "label": "Final approach into Pad 2 (track unpublished)",
             "points": [
-              {"lat_deg": 26.1, "lon_deg": -97.6, "altitude_m": 25000.0},
-              {"lat_deg": 26.03, "lon_deg": -97.3, "altitude_m": 6000.0},
-              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100.0}
+              {"lat_deg": 26.1, "lon_deg": -97.6, "altitude_m": 25000},
+              {"lat_deg": 26.03, "lon_deg": -97.3, "altitude_m": 6000},
+              {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100}
             ],
             "dashed": true
           }
@@ -1154,16 +1242,28 @@
         "marks": [
           {
             "label": "Orbital Launch Pad 2 catch arms",
-            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100.0}
+            "position": {"lat_deg": 25.9967, "lon_deg": -97.1581, "altitude_m": 100}
           }
         ],
-        "caption": "After ~22.5 hours, Ship 42 returned from orbit and was caught at Pad 2.",
-        "narration": {
-          "text": "After roughly 14 orbits and 22.5 hours in flight, Ship 42 returned from orbit—with Plumb's heating check reading Can't tell under unpublished mass, nose radius and Shuttle-tile limits—and was caught by the Pad 2 arms near 21:20 UTC on 14 November 2026, photographed by Space.com from almost four miles away.",
-          "claim_ids": ["survived-reentry", "ship-caught", "fourteen-orbits"],
-          "source_ids": ["wiki-f15", "cnbc-catch", "cbs-catch", "ie-catch", "spacecom-photos", "plumb-estimates"]
-        },
-        "duration_ms": 11000
+        "caption": "Wikipedia's timeline puts the tower catch near 21:20 UTC.",
+        "narration": [
+          {
+            "text": "CNBC and Wikipedia report about 14 orbits, but Plumb’s count depends on where a lap starts and ends.",
+            "source_ids": ["cnbc-catch", "wiki-f15", "plumb-derived"],
+            "claim_ids": ["fourteen-orbits"]
+          },
+          {
+            "text": "The heating check reads Can’t tell at Plumb’s assumed inputs using the Space Shuttle tile limit as a stand-in.",
+            "source_ids": ["plumb-estimates", "plumb-settings"],
+            "claim_ids": ["survived-reentry"]
+          },
+          {
+            "text": "After about 22.5 hours the Pad 2 arms caught Ship 42, and Space.com photographed it from almost four miles away.",
+            "source_ids": ["wiki-f15", "spacecom-photos"],
+            "claim_ids": ["ship-caught"]
+          }
+        ],
+        "duration_ms": 28000
       }
     ]
   }

@@ -3,10 +3,14 @@
 #[cfg(feature = "server")]
 use leptoskit::auth::SignedIn;
 #[cfg(feature = "server")]
+use leptoskit::db::DbError;
+#[cfg(feature = "server")]
 use leptoskit::db::Read;
 use leptoskit_rpc as rpc;
 #[cfg(feature = "server")]
 use plumb_db::Case;
+#[cfg(feature = "server")]
+use plumb_db::ReleaseError;
 #[cfg(feature = "server")]
 use plumb_engine::Finding;
 #[cfg(feature = "server")]
@@ -37,7 +41,8 @@ pub async fn list_public_cases(
 		.limit(limit)
 		.offset(offset)
 		.all(cx.db())
-		.await?;
+		.await
+		.map_err(case_read_error)?;
 	summarize(page, rows)
 }
 
@@ -57,7 +62,8 @@ pub async fn list_my_cases(
 		.limit(limit)
 		.offset(offset)
 		.all(cx.db())
-		.await?;
+		.await
+		.map_err(case_read_error)?;
 	summarize(page, rows)
 }
 
@@ -82,14 +88,55 @@ pub async fn get_case(cx: &rpc::QueryCx, slug: String) -> rpc::Result<CaseDetail
 	})
 }
 
+/// Releases the exact case revision a signed-in owner reviewed.
+#[rpc::api(internal, tag = "cases")]
+#[rpc::mutation]
+pub async fn release_case(cx: &rpc::MutationCx, slug: String, revision: String) -> rpc::Result<()> {
+	let owner = cx.get::<SignedIn>().ok_or_else(super::sign_in_required)?;
+	validation::slug("slug", &slug).map_err(super::invalid)?;
+	let mut case = Case::query()
+		.filter(|case| case.slug.eq(slug.as_str()) & case.owner_id.eq(Some(owner.account)))
+		.first(cx.tx())
+		.await
+		.map_err(case_read_error)?
+		.ok_or_else(|| super::not_found("case"))?;
+	case.release_revision(cx.tx(), &revision)
+		.await
+		.map_err(|error| {
+			match error {
+				ReleaseError::Invalid(error) => super::invalid(error),
+				ReleaseError::Stale => rpc::Error::conflict(error.to_string()),
+				ReleaseError::Database(error) => rpc::Error::from(error),
+				ReleaseError::OwnerRequired | ReleaseError::OwnedSlug(_) => {
+					super::not_found("case")
+				}
+			}
+		})
+}
+
 #[cfg(feature = "server")]
 pub(super) async fn find(db: &impl Read, slug: &str) -> rpc::Result<Case> {
 	validation::slug("slug", slug).map_err(super::invalid)?;
 	Case::query()
 		.filter(|case| case.slug.eq(slug))
 		.first(db)
-		.await?
+		.await
+		.map_err(case_read_error)?
 		.ok_or_else(|| super::not_found("case"))
+}
+
+#[cfg(feature = "server")]
+fn case_read_error(error: DbError) -> rpc::Error {
+	if let DbError::Decode(detail) = &error
+		&& detail.to_string().contains("version: case format version")
+	{
+		return rpc::Error::Refused {
+			code: "case_needs_newer_reader".to_owned(),
+			message: "this case format needs a newer reader".to_owned(),
+			status: 409,
+		};
+	}
+	error.into()
 }
 
 #[cfg(feature = "server")]

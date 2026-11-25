@@ -1,10 +1,7 @@
 //! Extended investigation sections for version 2 case documents.
-//!
-//! Every section here is optional on [`super::CaseDocument`], keeping version 1
-//! documents valid unchanged while enforcing Plumb's epistemic and safety rules
-//! by construction.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use chrono::DateTime;
 use chrono::Utc;
@@ -12,17 +9,20 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::CaseDocument;
+use super::CaseSource;
+use super::Fit;
+use super::Hypothesis;
+use super::IdentifiedEvidence;
 use super::Place;
+use crate::validation::InvalidField;
+use crate::validation::Result;
 
-/// Mandatory notice carried by every who-benefits ledger so readers see it in the document.
+/// Shown beside ledger entries.
 pub const LEDGER_EPISTEMIC_NOTE: &str = "Motive is not proof. Gains, losses, and actions under an explanation never establish or imply a verdict.";
 
-/// Mandatory notice carried by any corpus containing news queries or pinned publications.
-pub const CORPUS_PUBLICATION_NOTE: &str = "Publication evidence only: a news item is evidence that something was published, not that it happened.";
-
-// ---------------------------------------------------------------------------
-// Rule 9: Who made this
-// ---------------------------------------------------------------------------
+/// Shown beside every set of precedents.
+pub const PRECEDENT_SELECTION_NOTE: &str = "These examples were selected for context. They do not establish how often either account fails.";
 
 /// Who authored or contributed to a case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -42,54 +42,6 @@ pub enum Author {
 	},
 }
 
-/// Record of a human review of the case.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HumanReview {
-	/// Name or handle of the person who reviewed the case.
-	pub reviewer: String,
-	/// UTC timestamp when the person completed the review.
-	pub reviewed_at: DateTime<Utc>,
-	/// Optional note on what the reviewer checked.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub note: Option<String>,
-}
-
-/// Editorial publication status of a case.
-///
-/// Anything drafted with an agent remains a draft until a person reviews and
-/// publishes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PublicationStatus {
-	/// Unpublished draft; required for any agent-drafted case until a person publishes it.
-	Draft,
-	/// Published by a named person.
-	Published {
-		/// Name or handle of the person who published the case.
-		published_by: String,
-		/// UTC timestamp when the person published the case.
-		published_at: DateTime<Utc>,
-	},
-}
-
-/// Authorship, human review status, and draft/published state of a case.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CaseAuthorship {
-	/// People and/or agents who authored the case (at least one).
-	pub authors: Vec<Author>,
-	/// Record of human review, when a person has reviewed the case.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub review: Option<HumanReview>,
-	/// Whether the case is still a draft or has been published by a person.
-	pub publication: PublicationStatus,
-}
-
-// ---------------------------------------------------------------------------
-// Rules 1, 2, 3: Who-benefits ledger
-// ---------------------------------------------------------------------------
-
 /// How the official account is represented in a who-benefits ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -99,6 +51,8 @@ pub enum OfficialAccountRef {
 	Included {
 		/// ID of the hypothesis representing the official account.
 		hypothesis_id: String,
+		/// Citation identifying the issuing authority and what it said.
+		source_id: String,
 	},
 	/// The official account is absent from the ledgered hypotheses, with the
 	/// reason stated explicitly.
@@ -147,8 +101,8 @@ pub struct Actor {
 	pub name: String,
 	/// Specific entity classification (`state`, `organisation`, `office`, or `public_person`).
 	pub entity: ActorEntity,
-	/// Sources establishing this actor's identity and role, by source ID.
-	pub source_ids: Vec<String>,
+	/// Citation establishing this actor's identity and role.
+	pub source_id: String,
 }
 
 /// Whether a ledger entry records a gain, a loss, or a documented action.
@@ -175,8 +129,8 @@ pub struct LedgerEntry {
 	pub kind: LedgerEntryKind,
 	/// Plain statement of the documented gain, loss, or action.
 	pub summary: String,
-	/// Supporting sources, by source ID (at least one).
-	pub source_ids: Vec<String>,
+	/// Citation supporting this specific gain, loss, or action.
+	pub source_id: String,
 }
 
 /// One explanation's section in the who-benefits ledger.
@@ -197,45 +151,16 @@ pub enum HypothesisLedger {
 
 /// Who gained, lost, and acted under every hypothesis in the case.
 ///
-/// Motive is not proof: every ledger carries [`LEDGER_EPISTEMIC_NOTE`] verbatim
-/// and covers every hypothesis symmetrically (including the official account,
-/// or explicitly recording that it is missing).
+/// Display [`LEDGER_EPISTEMIC_NOTE`] beside this ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BenefitsLedger {
-	/// Mandatory notice visible to readers; must match [`LEDGER_EPISTEMIC_NOTE`].
-	pub epistemic_note: String,
 	/// Which hypothesis represents the official account, or why it is missing.
 	pub official_account: OfficialAccountRef,
 	/// Specific, sourced actors referenced by entries in this ledger.
 	pub actors: Vec<Actor>,
 	/// Exactly one ledger section per hypothesis in `CaseDocument.hypotheses`, keyed by hypothesis ID.
 	pub by_hypothesis: BTreeMap<String, HypothesisLedger>,
-}
-
-// ---------------------------------------------------------------------------
-// Rule 4: Both directions of history (Precedents)
-// ---------------------------------------------------------------------------
-
-/// How the precedents in a case were selected.
-///
-/// Only an exhaustive selection with a stated inclusion rule may carry a rate note.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PrecedentSelection {
-	/// Hand-picked examples chosen for context; cannot present a statistical rate.
-	Illustrative {
-		/// Plain explanation of how these examples were picked and why they are not a rate.
-		criterion: String,
-	},
-	/// Defined by a reproducible, exhaustive rule over a stated population and time window.
-	Exhaustive {
-		/// Reproducible inclusion rule stating population, time span, and criteria.
-		inclusion_rule: String,
-		/// Optional rate statement scoped strictly to the stated inclusion rule.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		rate_note: Option<String>,
-	},
 }
 
 /// Which account failed when later evidence emerged.
@@ -258,8 +183,6 @@ pub struct ResolutionSpan {
 	pub min_days: u32,
 	/// Upper bound in whole days (equal to `min_days` when known precisely).
 	pub max_days: u32,
-	/// Plain-language description of the timeline (for example, `"14 days until the log check"`).
-	pub note: String,
 }
 
 /// One documented historical precedent.
@@ -274,184 +197,25 @@ pub struct Precedent {
 	pub claimed_at_the_time: String,
 	/// What later turned out.
 	pub what_turned_out: String,
-	/// How long it took for that to emerge.
-	pub time_to_resolution: ResolutionSpan,
+	/// How long it took for that to emerge, when resolved and known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub time_to_resolution: Option<ResolutionSpan>,
 	/// Whether the official account fell, the alternative theory fell, or the outcome was mixed.
 	pub outcome: PrecedentOutcome,
 	/// Supporting sources, by source ID (at least one).
 	pub source_ids: Vec<String>,
 }
 
-/// Historical precedents collected for a case, with their selection rule.
+/// Illustrative historical precedents collected for a case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PrecedentSet {
-	/// How this set was chosen, and whether an exhaustive inclusion rule permits a rate.
-	pub selection: PrecedentSelection,
+	/// Why one outcome direction is absent, when the set only has one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub missing_direction_reason: Option<String>,
 	/// Documented precedents (at least one).
 	pub items: Vec<Precedent>,
 }
-
-// ---------------------------------------------------------------------------
-// Rule 5: Corpus of what else was happening
-// ---------------------------------------------------------------------------
-
-/// Inclusive UTC time window `[start, end]` queried in the atlas store.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TimeRange {
-	/// Inclusive start of the window (UTC).
-	pub start: DateTime<Utc>,
-	/// Inclusive end of the window (UTC).
-	pub end: DateTime<Utc>,
-}
-
-/// Geographic centre and search radius in kilometres for a corpus query.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SearchArea {
-	/// Centre point and display label.
-	pub place: Place,
-	/// Geodesic radius in kilometres (`> 0` and `<= 20,050`).
-	pub radius_km: f64,
-}
-
-/// World-event category matching `plumb_atlas::events::EventKind`.
-#[derive(
-	Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum CorpusEventKind {
-	/// Seismic event.
-	Earthquake,
-	/// Cyclone, hurricane, typhoon, or severe storm.
-	Storm,
-	/// Wildfire or large vegetation fire.
-	Wildfire,
-	/// Volcanic eruption or unrest.
-	VolcanicActivity,
-	/// Orbital or suborbital rocket or spacecraft launch.
-	Launch,
-	/// Military clash, strike, or armed attack.
-	ArmedConflict,
-	/// Public demonstration, rally, strike, or civil unrest.
-	Protest,
-	/// Election, treaty, legislative action, coup, or diplomatic milestone.
-	PoliticalEvent,
-	/// Natural or industrial disaster.
-	Disaster,
-	/// Event outside the categories above.
-	Other,
-}
-
-/// A bounded question put to Plumb's atlas event or news store.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CorpusQuery {
-	/// World-events query matching `atlas::events_nearby` and `atlas::event_counts_by_day`.
-	Events {
-		/// Identifier unique among this corpus's queries.
-		id: String,
-		/// Inclusive UTC window queried.
-		time: TimeRange,
-		/// Optional geographic centre and radius in kilometres.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		area: Option<SearchArea>,
-		/// Optional filter of event kinds (empty means all kinds).
-		#[serde(default, skip_serializing_if = "Vec::is_empty")]
-		event_kinds: Vec<CorpusEventKind>,
-		/// Optional atlas source slug filter (for example `usgs-earthquakes`).
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		source_slug: Option<String>,
-		/// Optional note explaining why this window was queried.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		note: Option<String>,
-	},
-	/// News-coverage query matching `atlas::stored_news_for_query` and `atlas::news_summary`.
-	News {
-		/// Identifier unique among this corpus's queries.
-		id: String,
-		/// Subject query string (1 to 120 characters, no control characters).
-		subject: String,
-		/// Inclusive UTC window queried.
-		time: TimeRange,
-		/// Optional geographic focus (place and radius in kilometres).
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		area: Option<SearchArea>,
-		/// Optional note explaining why this subject window was queried.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		note: Option<String>,
-	},
-}
-
-/// One world event pinned from Plumb's atlas store by source and ID.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PinnedEvent {
-	/// Atlas source slug (for example `usgs-earthquakes`).
-	pub source_slug: String,
-	/// Upstream event identifier within that atlas source.
-	pub source_event_id: String,
-	/// Optional HTTP(S) reference link for the catalogue record.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub url: Option<String>,
-	/// Optional ID of the `events` query in `corpus.queries` that surfaced this record.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub query_id: Option<String>,
-	/// Short note on why this event was pinned to the case.
-	pub note: String,
-}
-
-/// One published news item pinned from Plumb's atlas store by link and ID.
-///
-/// Evidence that something was published, not that it happened. Never stores
-/// copies of article text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PinnedPublication {
-	/// Atlas source slug (for example `gdelt-doc-2`).
-	pub source_slug: String,
-	/// Stable item identifier in the atlas store (such as `atlas_news_items.item_key`).
-	pub atlas_item_id: String,
-	/// Published article HTTP(S) URL.
-	pub url: String,
-	/// Publisher or outlet name.
-	pub publisher: String,
-	/// Published headline (bounded; never full article text).
-	pub headline: String,
-	/// Publication or first-seen timestamp in UTC, when known.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub published_at: Option<DateTime<Utc>>,
-	/// Optional ID of the `news` query in `corpus.queries` that surfaced this item.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub query_id: Option<String>,
-	/// Short note explaining why this publication is relevant as publication evidence.
-	pub note: String,
-}
-
-/// Questions put to Plumb's atlas store around the case, plus pinned events and
-/// pinned publications kept strictly separate.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ContextCorpus {
-	/// Epistemic notice keeping publication evidence separate from evidence of occurrence.
-	/// Required to match [`CORPUS_PUBLICATION_NOTE`] whenever any news query or pinned
-	/// publication is present.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub publication_note: Option<String>,
-	/// Bounded atlas queries asked for this case (at least one).
-	pub queries: Vec<CorpusQuery>,
-	/// World events pinned by atlas source and ID (catalogue records of occurrences).
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub pinned_events: Vec<PinnedEvent>,
-	/// News items pinned by link and atlas ID (publication evidence only, never article copies).
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub pinned_publications: Vec<PinnedPublication>,
-}
-
-// ---------------------------------------------------------------------------
-// Rules 6 & 7: Narrated walkthrough (pure data, never one-sided)
-// ---------------------------------------------------------------------------
 
 /// A position on or above Earth's WGS 84 ellipsoid.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -505,16 +269,16 @@ pub struct WalkthroughMark {
 	pub radius_m: Option<f64>,
 }
 
-/// One spoken narration line and the case claims or sources that support it.
+/// One spoken sentence and its citations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NarrationLine {
+pub struct NarratedSentence {
 	/// Plain text to be spoken aloud (no markup, no script, no remote resource).
 	pub text: String,
-	/// Claims in this case backing this line, by claim ID.
+	/// Claims in this case cited for this sentence, by claim ID.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub claim_ids: Vec<String>,
-	/// Sources in this case backing this line, by source ID.
+	/// Sources in this case cited for this sentence, by source ID.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub source_ids: Vec<String>,
 }
@@ -540,41 +304,174 @@ pub struct WalkthroughStep {
 	pub marks: Vec<WalkthroughMark>,
 	/// Short plain-text on-screen caption.
 	pub caption: String,
-	/// Spoken narration line and its supporting claims or sources.
-	pub narration: NarrationLine,
+	/// Spoken sentences, each with its own claim or source citations.
+	pub narration: Vec<NarratedSentence>,
 	/// Duration of this step in milliseconds (1,000 to 60,000).
 	pub duration_ms: u32,
 	/// Explanations presented in this step, by hypothesis ID.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hypothesis_ids: Vec<String>,
-	/// Rows of `CaseDocument.evidence` covered by this step, by 0-based index.
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub evidence_indices: Vec<usize>,
 }
 
 /// A narrated, camera-directed walkthrough stored purely as data.
-///
-/// Contains no scripting, markup, or remote resources, and cannot present a
-/// hypothesis while omitting contrary (`does_not_fit`) evidence from the case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Walkthrough {
 	/// Plain-text display title of the walkthrough.
 	pub title: String,
 	/// Ordered steps (1 to 32).
-	pub steps: Vec<WalkthroughStep>,
+	pub(super) steps: Vec<WalkthroughStep>,
 }
 
-// ---------------------------------------------------------------------------
-// Rule 8: Agent-written explainer (leptoskit_agent_ui markup as data)
-// ---------------------------------------------------------------------------
+/// The walkthrough available to a player or exporter.
+#[derive(Debug)]
+pub struct WalkthroughPlayback<'a> {
+	/// The title of the walkthrough.
+	pub title: &'a str,
+	/// The sequence to play, including any generated closing balance.
+	pub steps: Vec<PlaybackStep<'a>>,
+}
+
+/// A stop in the playback sequence.
+#[derive(Debug)]
+pub enum PlaybackStep<'a> {
+	/// Play the author's stop and show the contrary evidence together.
+	Authored {
+		/// Camera, plain text, and narration.
+		step: &'a WalkthroughStep,
+		/// Generated from the case's evidence matrix.
+		balance: Vec<HypothesisBalance<'a>>,
+	},
+	/// Show balance for explanations absent from the author's stops.
+	ClosingBalance(Vec<HypothesisBalance<'a>>),
+}
+
+impl<'a> PlaybackStep<'a> {
+	/// The generated evidence to show at this stop.
+	pub fn balance(&self) -> &[HypothesisBalance<'a>] {
+		match self {
+			Self::Authored { balance, .. } | Self::ClosingBalance(balance) => balance,
+		}
+	}
+}
+
+/// Evidence that the current matrix marks as contrary to one explanation.
+#[derive(Debug)]
+pub struct HypothesisBalance<'a> {
+	/// The canonical explanation from the case.
+	pub hypothesis: &'a Hypothesis,
+	/// Canonical contrary rows, or an explicit statement that none are recorded.
+	pub contrary: ContraryEvidence<'a>,
+}
+
+/// What to show beside the presented explanation.
+#[derive(Debug)]
+pub enum ContraryEvidence<'a> {
+	/// The current matrix marks no evidence as contrary.
+	NoneRecorded,
+	/// Display these contrary rows and their own citations.
+	Rows(Vec<PlaybackEvidence<'a>>),
+}
+
+/// A canonical observation and its resolved citations.
+#[derive(Debug)]
+pub struct PlaybackEvidence<'a> {
+	/// The row's stable identifier.
+	pub id: &'a str,
+	/// Text and judgements as recorded in the matrix.
+	pub row: &'a IdentifiedEvidence,
+	/// The row's sources, including any excerpts.
+	pub sources: Vec<&'a CaseSource>,
+}
+
+impl CaseDocument {
+	/// Resolves a citation, including its excerpt, for display and editorial review.
+	pub fn source(&self, id: &str) -> Option<&CaseSource> {
+		self.sources.iter().find(|source| source.id == id)
+	}
+
+	/// Returns the only playback sequence for the case's walkthrough.
+	///
+	/// # Errors
+	///
+	/// Returns an error if a referenced hypothesis, evidence ID, or source is missing.
+	pub fn walkthrough_playback(&self) -> Result<Option<WalkthroughPlayback<'_>>> {
+		let Some(walkthrough) = &self.walkthrough else {
+			return Ok(None);
+		};
+		let mut steps = walkthrough
+			.steps
+			.iter()
+			.map(|step| {
+				let balance = step
+					.hypothesis_ids
+					.iter()
+					.map(|id| self.hypothesis_balance(id))
+					.collect::<Result<_>>()?;
+				Ok(PlaybackStep::Authored { step, balance })
+			})
+			.collect::<Result<Vec<_>>>()?;
+		let presented: BTreeSet<_> = walkthrough
+			.steps
+			.iter()
+			.flat_map(|step| &step.hypothesis_ids)
+			.collect();
+		let remaining_balance = self
+			.hypotheses
+			.iter()
+			.filter(|hypothesis| !presented.contains(&hypothesis.id))
+			.map(|hypothesis| self.hypothesis_balance(&hypothesis.id))
+			.collect::<Result<Vec<_>>>()?;
+		if !remaining_balance.is_empty() {
+			steps.push(PlaybackStep::ClosingBalance(remaining_balance));
+		}
+		Ok(Some(WalkthroughPlayback {
+			title: &walkthrough.title,
+			steps,
+		}))
+	}
+
+	fn hypothesis_balance(&self, id: &str) -> Result<HypothesisBalance<'_>> {
+		let hypothesis = self
+			.hypotheses
+			.iter()
+			.find(|hypothesis| hypothesis.id == id)
+			.ok_or_else(|| InvalidField::new("walkthrough", format!("unknown hypothesis: {id}")))?;
+		let rows: Vec<_> = self
+			.evidence
+			.rows()
+			.filter(|row| row.observation.fits.get(id) == Some(&Fit::DoesNotFit))
+			.map(|row| {
+				let id = row.id.as_deref().ok_or_else(|| {
+					InvalidField::new("evidence", "walkthrough balance needs a stable evidence ID")
+				})?;
+				let sources = row
+					.observation
+					.source_ids
+					.iter()
+					.map(|id| {
+						self.source(id).ok_or_else(|| {
+							InvalidField::new("evidence", format!("unknown source: {id}"))
+						})
+					})
+					.collect::<Result<_>>()?;
+				Ok(PlaybackEvidence { id, row, sources })
+			})
+			.collect::<Result<_>>()?;
+		let contrary = if rows.is_empty() {
+			ContraryEvidence::NoneRecorded
+		} else {
+			ContraryEvidence::Rows(rows)
+		};
+		Ok(HypothesisBalance {
+			hypothesis,
+			contrary,
+		})
+	}
+}
 
 /// An interactive explainer stored as `leptoskit_agent_ui` Markdown-with-components
 /// markup.
-///
-/// Data, never code: validated against the built-in `leptoskit_agent_ui`
-/// component registry, class restrictions, formula grammar, size limits, and
-/// web-URL limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Explainer {

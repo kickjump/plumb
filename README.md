@@ -57,10 +57,13 @@ runs the current engine on each read. Evidence questions count as Can't tell.
 See [the case schema](plumb_shared/tests/case.schema.json) and the
 [test fixture](plumb_shared/tests/fixtures/harbour-sound.json) for the format.
 Register bundled files in [the bundled case list](plumb_shared/src/case.rs).
-After migrations, server startup publishes that list in one transaction. A
-changed file updates the existing public row by slug and preserves its ID.
-Identical files leave the row untouched. An owned slug stops the import. The
-same documents are embedded for offline clients. Refresh the schema snapshot
+After migrations, server startup imports cases released by repository merge in
+one transaction. Changed files update the existing row by slug and preserve its
+ID. Identical files leave the row untouched. An owned slug stops the import.
+Owned cases start private, and each edited revision needs a signed-in owner
+release. The same bundle is embedded for offline clients. See the
+[case authoring guide](cases/README.md) for the admission checks and playback
+contract. Refresh the schema snapshot
 with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
 
 Server operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.

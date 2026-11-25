@@ -410,54 +410,46 @@ fn the_case_never_says_true_or_false() {
 }
 
 #[test]
-fn starship_walkthrough_covers_flight_and_contrary_evidence() {
-	let doc = document();
-	assert!(
-		doc.ledger.is_none(),
-		"Starship case must not carry a ledger"
-	);
-	assert!(
-		doc.precedents.is_none(),
-		"Starship case must not carry precedents"
-	);
+fn starship_walkthrough_plays_in_time_order_with_generated_balance() {
+	use plumb_shared::case::ContraryEvidence;
+	use plumb_shared::case::PlaybackStep;
 
-	let walkthrough = doc
-		.walkthrough
-		.as_ref()
-		.expect("Starship case carries a flight walkthrough");
-	let step_ids: Vec<&str> = walkthrough.steps.iter().map(|s| s.id.as_str()).collect();
-	assert_eq!(
-		step_ids,
-		[
-			"liftoff",
-			"hot-staging",
-			"booster-loss",
-			"booster-cause-guidance",
-			"booster-cause-fuel-and-engines",
-			"ship-orbit",
-			"satellite-deploy",
-			"reentry-and-catch",
-		]
-	);
+	let document = document();
+	assert!(document.ledger.is_none() && document.precedents.is_none());
 
-	let presented: BTreeSet<&str> = walkthrough
+	let playback = document.walkthrough_playback().unwrap().unwrap();
+	assert_eq!(playback.steps.len(), 8);
+	let moments: Vec<_> = playback
 		.steps
 		.iter()
-		.flat_map(|s| s.hypothesis_ids.iter().map(String::as_str))
+		.map(|stop| {
+			match stop {
+				PlaybackStep::Authored { step, .. } => step.moment,
+				PlaybackStep::ClosingBalance(_) => {
+					panic!("all sample explanations should be declared")
+				}
+			}
+		})
 		.collect();
-	let all_hypotheses: BTreeSet<&str> = doc.hypotheses.iter().map(|h| h.id.as_str()).collect();
-	assert_eq!(presented, all_hypotheses);
+	assert!(moments.is_sorted());
 
-	// Dropping any contrary evidence row (0, 1, or 3) must fail Rule 7 validation.
-	for contrary in [0_usize, 1, 3] {
-		let mut stripped = doc.clone();
-		for step in &mut stripped.walkthrough.as_mut().unwrap().steps {
-			step.evidence_indices.retain(|&idx| idx != contrary);
-		}
-		let error = stripped.validate().unwrap_err();
-		assert!(
-			error.message.contains(&format!("evidence[{contrary}]")),
-			"expected missing evidence[{contrary}], got {error}"
-		);
-	}
+	let summaries: BTreeMap<_, _> = playback
+		.steps
+		.iter()
+		.flat_map(PlaybackStep::balance)
+		.map(|state| {
+			let ids = match &state.contrary {
+				ContraryEvidence::NoneRecorded => vec![],
+				ContraryEvidence::Rows(rows) => rows.iter().map(|row| row.id).collect(),
+			};
+			(state.hypothesis.id.as_str(), ids)
+		})
+		.collect();
+	assert_eq!(
+		summaries["guidance-fault"],
+		["huot-correction", "musk-engine-account"]
+	);
+	assert_eq!(summaries["guidance-worked"], ["huot-friday"]);
+	assert!(summaries["low-fuel-boostback"].is_empty());
+	assert!(summaries["engine-underperformance"].is_empty());
 }

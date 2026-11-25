@@ -1,6 +1,8 @@
 //! Versioned documents for published and offline cases.
 
-mod explainer_ui;
+#[cfg(feature = "case-renderer")]
+mod explainer;
+mod json;
 mod sections;
 mod validate;
 mod validate_sections;
@@ -10,6 +12,9 @@ use std::collections::BTreeSet;
 
 use chrono::DateTime;
 use chrono::Utc;
+#[cfg(feature = "case-renderer")]
+pub use explainer::case_explainer_renderer;
+pub use json::CASE_JSON_LIMIT;
 use plumb_engine::Finding;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
@@ -77,9 +82,9 @@ pub enum Prompt {
 	},
 }
 
-/// A complete editorial case, independent of ownership and publication status.
+/// A complete editorial case. Visibility and release records belong to the store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CaseDocument {
 	/// Format version: 1 for core cases, 2 when extended investigation sections are present.
 	pub version: u16,
@@ -104,21 +109,18 @@ pub struct CaseDocument {
 	/// Competing accounts of the event, in matrix column order.
 	pub hypotheses: Vec<Hypothesis>,
 	/// Observations and what they establish for every hypothesis, in matrix row order.
-	pub evidence: Vec<Evidence>,
+	pub evidence: EvidenceRows,
 	/// Outstanding factual questions, in display order.
 	pub unknowns: Vec<Unknown>,
-	/// Who authored the case, whether a person has reviewed it, and whether it is a draft.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub authorship: Option<CaseAuthorship>,
+	/// Declared authors. The store does not use these bylines as proof of identity.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub authors: Vec<Author>,
 	/// Who gained, lost, and acted under each explanation (motive is not proof).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub ledger: Option<BenefitsLedger>,
-	/// Historical precedents in both directions, with their selection rule.
+	/// Illustrative historical precedents in both directions.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub precedents: Option<PrecedentSet>,
-	/// Bounded atlas queries around the case and items pinned by link and ID.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub corpus: Option<ContextCorpus>,
 	/// Narrated, camera-directed globe walkthrough stored as pure data.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub walkthrough: Option<Walkthrough>,
@@ -130,22 +132,12 @@ pub struct CaseDocument {
 impl CaseDocument {
 	/// Returns `true` when any version 2 investigation section is populated.
 	pub fn has_extended_sections(&self) -> bool {
-		self.authorship.is_some()
+		!self.authors.is_empty()
 			|| self.ledger.is_some()
 			|| self.precedents.is_some()
-			|| self.corpus.is_some()
 			|| self.walkthrough.is_some()
 			|| !self.explainers.is_empty()
-	}
-
-	/// Returns `true` when the document is explicitly marked as an unpublished draft.
-	pub fn is_draft(&self) -> bool {
-		matches!(
-			self.authorship
-				.as_ref()
-				.map(|authorship| &authorship.publication),
-			Some(PublicationStatus::Draft)
-		)
+			|| self.evidence.rows().any(|row| row.id.is_some())
 	}
 }
 
@@ -300,6 +292,68 @@ pub struct Evidence {
 	pub source_ids: Vec<String>,
 	/// One judgement per hypothesis, keyed by hypothesis ID.
 	pub fits: BTreeMap<String, Fit>,
+}
+
+/// Evidence with the stable identifier introduced in version 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifiedEvidence {
+	/// Stable within the case. Older rows may omit it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<String>,
+	/// The observation and its relation to the hypotheses.
+	#[serde(flatten)]
+	pub observation: Evidence,
+}
+
+/// Matrix rows in display order. Existing UI code can still read observations directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct EvidenceRows(Vec<IdentifiedEvidence>);
+
+impl EvidenceRows {
+	/// The number of observations.
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Whether there are no observations.
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// The observations in display order.
+	pub fn iter(&self) -> impl Iterator<Item = &Evidence> {
+		self.0.iter().map(|row| &row.observation)
+	}
+
+	/// The observations with their stable IDs, in display order.
+	pub fn rows(&self) -> impl Iterator<Item = &IdentifiedEvidence> {
+		self.0.iter()
+	}
+
+	/// Removes an observation from the display order.
+	///
+	/// # Panics
+	///
+	/// Panics when `index` is outside the matrix.
+	pub fn remove(&mut self, index: usize) -> Evidence {
+		self.0.remove(index).observation
+	}
+}
+
+impl std::ops::Index<usize> for EvidenceRows {
+	type Output = Evidence;
+
+	fn index(&self, index: usize) -> &Self::Output {
+		&self.0[index].observation
+	}
+}
+
+impl std::ops::IndexMut<usize> for EvidenceRows {
+	fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+		&mut self.0[index].observation
+	}
 }
 
 /// An unresolved question and how it might be answered.

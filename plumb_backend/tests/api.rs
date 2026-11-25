@@ -16,6 +16,7 @@ use leptoskit::server::tokio;
 use leptoskit_rpc::FnError;
 use plumb_db::Case;
 use plumb_db::NewCase;
+use plumb_db::ReleaseSource;
 use plumb_db::User;
 use plumb_engine::Verdict;
 use plumb_engine::evaluate;
@@ -124,6 +125,22 @@ impl Server {
 			.as_str()
 			.unwrap()
 			.to_owned()
+	}
+
+	async fn publish_fixture(&self, document: CaseDocument) {
+		let name = format!("editor-{}", document.slug);
+		let token = self.sign_in(&name).await;
+		let owner = User::query()
+			.filter(|row| row.name.eq(name.as_str()))
+			.one(&self.db)
+			.await
+			.unwrap();
+		let input = json!({"slug": document.slug, "revision": document.revision().unwrap()});
+		NewCase::from_document(document, Some(owner.id))
+			.insert(&self.db.system("stage case fixture"))
+			.await
+			.unwrap();
+		self.call::<()>("release_case", Some(&token), input).await;
 	}
 
 	async fn ask(&self, token: &str, text: &str, lat: f64, lon: f64) -> Question {
@@ -289,9 +306,7 @@ async fn cases_respect_visibility_and_verdicts_match_the_engine() {
 	let owner = server.sign_in("owner").await;
 	let neighbour = server.sign_in("neighbour").await;
 	let document = CaseDocument::from_json(FIXTURE).unwrap();
-	plumb_backend::publish_cases(&server.db, vec![document.clone()])
-		.await
-		.unwrap();
+	server.publish_fixture(document.clone()).await;
 
 	let user = User::query()
 		.filter(|row| row.name.eq("owner"))
@@ -300,7 +315,7 @@ async fn cases_respect_visibility_and_verdicts_match_the_engine() {
 		.unwrap();
 	let mut private = document.clone();
 	private.slug = "private-case".into();
-	NewCase::from_document(private, Some(user.id), false)
+	NewCase::from_document(private, Some(user.id))
 		.insert(&server.db.system("test fixture"))
 		.await
 		.unwrap();
@@ -363,9 +378,8 @@ async fn saves_only_verified_breaks_and_rescues() {
 		panic!("expected physics")
 	};
 	check.inputs.set("distance", 8000.0);
-	plumb_backend::publish_cases(&server.db, vec![document, broken])
-		.await
-		.unwrap();
+	server.publish_fixture(document).await;
+	server.publish_fixture(broken).await;
 	let before: u64 = server
 		.call(
 			"count_breaks",
@@ -441,9 +455,7 @@ async fn questions_and_answers_are_public_and_names_are_opt_in() {
 	let server = Server::start().await;
 	let token = server.sign_in("observer").await;
 	let document = CaseDocument::from_json(FIXTURE).unwrap();
-	plumb_backend::publish_cases(&server.db, vec![document])
-		.await
-		.unwrap();
+	server.publish_fixture(document).await;
 
 	let mut input = ask_input("How high is the quay?", 0.0, 0.0);
 	input["input"]["case_slug"] = json!("harbour-sound");
@@ -601,101 +613,180 @@ async fn rejected_inputs_name_the_invalid_fields() {
 	}
 }
 
-/// The fixture's row, whatever else the bundle has published.
-async fn fixture_row(server: &Server) -> Case {
-	Case::query()
-		.filter(|row| row.slug.eq("harbour-sound"))
-		.first(&server.db)
-		.await
-		.unwrap()
-		.expect("the fixture case is published")
-}
-
 #[tokio::test]
-async fn the_bundle_is_idempotent_and_updates_existing_rows() {
+async fn the_merged_bundle_updates_a_legacy_row_and_is_idempotent() {
 	let server = Server::start().await;
+	let document = plumb_shared::case::bundled_cases().unwrap().pop().unwrap();
+	let mut legacy = document.clone();
+	legacy.version = 1;
+	legacy.walkthrough = None;
+	// Existing rows predate the release receipt and use the v1 wire format.
+	let mut wire = serde_json::to_value(&legacy).unwrap();
+	for row in wire["evidence"].as_array_mut().unwrap() {
+		row.as_object_mut().unwrap().remove("id");
+	}
+	let legacy = CaseDocument::from_json(&wire.to_string()).unwrap();
+	let original = NewCase::from_document(legacy, None)
+		.insert(&server.db.system("stage legacy bundle"))
+		.await
+		.unwrap();
+
 	plumb_backend::publish_bundled_cases(&server.db)
 		.await
 		.unwrap();
-	let document = CaseDocument::from_json(FIXTURE).unwrap();
-	plumb_backend::publish_cases(&server.db, vec![document.clone()])
-		.await
-		.unwrap();
-	let original = fixture_row(&server).await;
-	plumb_backend::publish_cases(&server.db, vec![document.clone()])
-		.await
-		.unwrap();
-	let same = fixture_row(&server).await;
-	assert_eq!(original.id, same.id);
-	assert_eq!(original.updated_at, same.updated_at);
-	assert_eq!(same.document.0, document);
-
-	let mut updated = document;
-	updated.title = "Revised harbour log".into();
-	updated.summary = "The same report with a revised title and place.".into();
-	updated.place.point.lon_deg = 12.0;
-	updated.time.as_mut().unwrap().start += std::time::Duration::from_secs(3600);
-	plumb_backend::publish_cases(&server.db, vec![updated.clone()])
-		.await
-		.unwrap();
-	let changed = fixture_row(&server).await;
-	assert_eq!(changed.id, original.id);
-	assert_eq!(changed.created_at, original.created_at);
-	assert_eq!(changed.document.0, updated);
-	assert_eq!(changed.title, updated.title);
-	assert_eq!(changed.summary, updated.summary);
-	assert_eq!(changed.event_start, updated.time.map(|time| time.start));
-	assert_eq!(plumb_db::point(&changed.location), updated.place.point);
-
-	let mut valid = updated.clone();
-	valid.slug = "different-case".into();
-	let mut invalid = updated;
-	invalid.summary = "Invalid\nsummary".into();
-	let error = plumb_backend::publish_cases(&server.db, vec![valid, invalid])
-		.await
-		.unwrap_err();
-	assert!(error.to_string().contains("summary"), "{error}");
-	// The bundled cases and the fixture; the failed batch left nothing behind.
-	let bundled = plumb_shared::case::bundled_cases().unwrap().len();
-	assert_eq!(
-		Case::query().count(&server.db).await.unwrap(),
-		u64::try_from(bundled + 1).unwrap()
-	);
-}
-
-#[tokio::test]
-async fn agent_drafts_cannot_be_published_publicly() {
-	let server = Server::start().await;
-	let _owner = server.sign_in("editor").await;
-	let user = User::query()
-		.filter(|row| row.name.eq("editor"))
+	let row = Case::query()
+		.filter(|row| row.slug.eq(document.slug.as_str()))
 		.one(&server.db)
 		.await
 		.unwrap();
+	assert_eq!(row.id, original.id);
+	assert_eq!(row.document.0, document);
+	assert!(row.public);
+	let receipt = row.last_release().unwrap();
+	assert_eq!(receipt.source, ReleaseSource::MergedBundle);
+	assert_eq!(receipt.revision, document.revision().unwrap());
 
-	let mut draft = CaseDocument::from_json(FIXTURE).unwrap();
-	draft.slug = "agent-draft-case".into();
-	draft.authorship = Some(plumb_shared::case::CaseAuthorship {
-		authors: vec![plumb_shared::case::Author::Agent {
-			name: "Plumb Analyst".into(),
-			model: "gemini-4-neon".into(),
-		}],
-		review: None,
-		publication: plumb_shared::case::PublicationStatus::Draft,
-	});
-	assert!(draft.is_draft());
-
-	let error = plumb_backend::publish_cases(&server.db, vec![draft.clone()])
+	plumb_backend::publish_bundled_cases(&server.db)
 		.await
-		.unwrap_err();
+		.unwrap();
+	let again = Case::query()
+		.filter(|row| row.slug.eq(document.slug.as_str()))
+		.one(&server.db)
+		.await
+		.unwrap();
+	assert_eq!(again.last_release(), Some(receipt));
+	assert_eq!(again.updated_at, row.updated_at);
+}
+
+#[tokio::test]
+async fn a_case_requires_owner_release_for_each_revision() {
+	let server = Server::start().await;
+	let owner = server.sign_in("editor").await;
+	let neighbour = server.sign_in("neighbour").await;
+	let account = User::query()
+		.filter(|row| row.name.eq("editor"))
+		.one(&server.db)
+		.await
+		.unwrap()
+		.id;
+	let document = CaseDocument::from_json(FIXTURE).unwrap();
+	let slug = document.slug.clone();
+	let revision = document.revision().unwrap();
+	let release = json!({"slug": slug, "revision": revision});
+	let db = server.db.system("case release invariant test");
+
+	let mut incorrectly_public = NewCase::from_document(document.clone(), Some(account));
+	incorrectly_public.public = true;
+	let error = incorrectly_public.insert(&db).await.unwrap_err();
 	assert!(
-		error.to_string().contains("authorship.publication"),
+		error.to_string().contains("release the current revision"),
 		"{error}"
 	);
 
-	// Private storage for the owning account still succeeds for a draft.
-	NewCase::from_document(draft, Some(user.id), false)
-		.insert(&server.db.system("test draft"))
+	let mut row = NewCase::from_document(document.clone(), Some(account))
+		.insert(&db)
 		.await
 		.unwrap();
+	server
+		.rejected(
+			"release_case",
+			None,
+			release.clone(),
+			StatusCode::UNAUTHORIZED,
+		)
+		.await;
+	server
+		.rejected(
+			"release_case",
+			Some(&neighbour),
+			release.clone(),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": slug}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	let draft: CaseDetail = server
+		.call("get_case", Some(&owner), json!({"slug": slug}))
+		.await;
+	assert!(!draft.public);
+
+	row.public = true;
+	let error = row.save(&db).await.unwrap_err();
+	assert!(
+		error.to_string().contains("release the current revision"),
+		"{error}"
+	);
+	server
+		.call::<()>("release_case", Some(&owner), release.clone())
+		.await;
+	let public: CaseDetail = server.call("get_case", None, json!({"slug": slug})).await;
+	assert!(public.public);
+
+	let mut row = Case::query()
+		.filter(|row| row.slug.eq(slug.as_str()))
+		.one(&db)
+		.await
+		.unwrap();
+	let receipt = row.last_release().unwrap().clone();
+	assert_eq!(receipt.source, ReleaseSource::Owner(account));
+	assert_eq!(receipt.revision, revision);
+
+	row.document.0.summary = "The owner changed the case after releasing it.".into();
+	row.save(&db).await.unwrap();
+	let mut row = Case::query()
+		.filter(|row| row.slug.eq(slug.as_str()))
+		.one(&db)
+		.await
+		.unwrap();
+	assert!(!row.public);
+	assert_eq!(row.last_release(), Some(&receipt));
+	server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": slug}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	server
+		.rejected("release_case", Some(&owner), release, StatusCode::CONFLICT)
+		.await;
+
+	row.document.0 = document;
+	row.save(&db).await.unwrap();
+	server
+		.rejected(
+			"get_case",
+			None,
+			json!({"slug": slug}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+	server
+		.call::<()>(
+			"release_case",
+			Some(&owner),
+			json!({"slug": slug, "revision": revision}),
+		)
+		.await;
+	let rereleased: CaseDetail = server.call("get_case", None, json!({"slug": slug})).await;
+	assert!(rereleased.public);
+}
+
+#[tokio::test]
+async fn case_writes_use_the_explainer_renderer() {
+	let server = Server::start().await;
+	let mut document = CaseDocument::from_json(FIXTURE).unwrap();
+	document.explainers[0].body = r#"<Progress value="full" />"#.into();
+	let error = NewCase::from_document(document, None)
+		.insert(&server.db.system("validate explainer fixture"))
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("explainers[0].body"), "{error}");
 }

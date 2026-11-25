@@ -28,9 +28,17 @@
       "site": "Example Harbour Bulletin",
       "author": "Example Harbour Authority (fictional)",
       "published_at": "2026-01-05T14:00:00Z",
-      "excerpt": "Invented notice for tests: Bay Crossing Ferry Co. logged a routine noon horn check while Harbour Master Jordan Ellis inspected the south quay siren.",
+      "excerpt": "Invented notice: the fictional Authority attributed the sound to the ferry and logged its routine noon horn check at the outer buoy. The Harbour Master inspected the south quay siren. The Authority files an outage report and opens a review when an unannounced quay test sounds.",
       "retrieved_at": "2026-01-06T10:35:00Z",
       "content_sha256": null
+    },
+    {
+      "id": "harbour-register",
+      "kind": "official_statement",
+      "url": "https://example.test/harbour-register",
+      "title": "Fictional Harbour register",
+      "excerpt": "Invented register: the Example Harbour Authority oversees the quay, Jordan Ellis holds the office of Harbour Master, and Bay Crossing Ferry Co. operates the outer buoy route.",
+      "retrieved_at": "2026-01-06T10:35:00Z"
     },
     {
       "id": "fictional-archive",
@@ -40,7 +48,7 @@
       "site": "Example Maritime Archive",
       "author": "Example Harbour Digest (fictional)",
       "published_at": "2025-12-01T00:00:00Z",
-      "excerpt": "Invented precedent records for tests: the 2021 West Pier siren misfire (resolved in 14 days) and the 2023 North Buoy test echo (resolved in 3 days).",
+      "excerpt": "Invented archive: the West Pier notice blamed a passing vessel. An audit found a siren misfire 14 days later. In 2023, a rumour blamed blasting for a boom. Audio released three days later matched the scheduled North Buoy test.",
       "retrieved_at": "2026-01-06T10:40:00Z",
       "content_sha256": null
     }
@@ -101,37 +109,32 @@
   "unknowns": [
     {"question": "Which vessel signalled?", "would_settle": "Synchronized recording", "held_by": ["Harbour office"], "claim_ids": ["ferry-signal"]}
   ],
-  "authorship": {
-    "authors": [
-      {"kind": "person", "name": "Fictional Harbour Editor (illustrative)"},
-      {"kind": "agent", "name": "Plumb Fixture Agent (illustrative)", "model": "example-model-v1"}
-    ],
-    "review": {
-      "reviewer": "Fictional Harbour Editor (illustrative)",
-      "reviewed_at": "2026-01-06T11:00:00Z",
-      "note": "Illustrative fictional fixture checked for automated tests."
-    },
-    "publication": {
-      "status": "published",
-      "published_by": "Fictional Harbour Editor (illustrative)",
-      "published_at": "2026-01-06T11:15:00Z"
-    }
-  },
+  "authors": [
+    {"kind":"person","name":"Fictional Harbour Editor (illustrative)"},
+    {"kind":"agent","name":"Plumb Fixture Agent (illustrative)","model":"example-model-v1"}
+  ],
   "ledger": {
-    "epistemic_note": "Motive is not proof. Gains, losses, and actions under an explanation never establish or imply a verdict.",
-    "official_account": {"status": "included", "hypothesis_id": "ferry"},
+    "official_account": {
+      "status": "included",
+      "hypothesis_id": "ferry",
+      "source_id": "harbour-bulletin"
+    },
     "actors": [
       {
         "id": "harbour-authority",
         "name": "Example Harbour Authority (fictional)",
-        "entity": {"kind": "state"},
-        "source_ids": ["harbour-bulletin"]
+        "entity": {
+          "kind": "organisation"
+        },
+        "source_id": "harbour-register"
       },
       {
         "id": "ferry-co",
         "name": "Bay Crossing Ferry Co. (fictional)",
-        "entity": {"kind": "organisation"},
-        "source_ids": ["harbour-bulletin"]
+        "entity": {
+          "kind": "organisation"
+        },
+        "source_id": "harbour-register"
       },
       {
         "id": "harbour-master",
@@ -141,7 +144,7 @@
           "institution": "Example Harbour Authority (fictional)",
           "holder": "Jordan Ellis (fictional)"
         },
-        "source_ids": ["harbour-bulletin"]
+        "source_id": "harbour-register"
       }
     ],
     "by_hypothesis": {
@@ -152,13 +155,13 @@
             "actor_id": "ferry-co",
             "kind": "action",
             "summary": "Invented example: logged a routine noon horn check at the outer buoy.",
-            "source_ids": ["harbour-bulletin"]
+            "source_id": "harbour-bulletin"
           },
           {
             "actor_id": "harbour-authority",
             "kind": "gain",
-            "summary": "Invented example: avoids filing a shore-siren maintenance outage report.",
-            "source_ids": ["harbour-bulletin"]
+            "summary": "Under this account no quay outage report is required.",
+            "source_id": "harbour-bulletin"
           }
         ]
       },
@@ -169,23 +172,19 @@
             "actor_id": "harbour-master",
             "kind": "action",
             "summary": "Invented example: inspected the south quay warning siren near noon.",
-            "source_ids": ["harbour-bulletin"]
+            "source_id": "harbour-bulletin"
           },
           {
             "actor_id": "harbour-authority",
             "kind": "loss",
-            "summary": "Invented example: faces a routine review if an unannounced quay test sounded.",
-            "source_ids": ["harbour-bulletin"]
+            "summary": "An unannounced quay test would trigger the required review.",
+            "source_id": "harbour-bulletin"
           }
         ]
       }
     }
   },
   "precedents": {
-    "selection": {
-      "kind": "illustrative",
-      "criterion": "Two invented harbour-signal incidents chosen to exercise both directions of history in this fictional test case; not a statistical sample."
-    },
     "items": [
       {
         "id": "west-pier-siren-2021",
@@ -194,11 +193,12 @@
         "what_turned_out": "Maintenance logs showed a test siren on the fictional West Pier triggered during wiring work.",
         "time_to_resolution": {
           "min_days": 14,
-          "max_days": 14,
-          "note": "14 days until the fictional pier maintenance log was audited."
+          "max_days": 14
         },
         "outcome": "official_account_fell",
-        "source_ids": ["fictional-archive"]
+        "source_ids": [
+          "fictional-archive"
+        ]
       },
       {
         "id": "north-buoy-echo-2023",
@@ -207,59 +207,12 @@
         "what_turned_out": "Time-stamped fictional harbour audio logs matched the scheduled buoy test.",
         "time_to_resolution": {
           "min_days": 3,
-          "max_days": 3,
-          "note": "3 days until the fictional harbour audio log was released."
+          "max_days": 3
         },
         "outcome": "alternative_theory_fell",
-        "source_ids": ["fictional-archive"]
-      }
-    ]
-  },
-  "corpus": {
-    "publication_note": "Publication evidence only: a news item is evidence that something was published, not that it happened.",
-    "queries": [
-      {
-        "kind": "events",
-        "id": "harbour-weather-window",
-        "time": {"start": "2026-01-04T00:00:00Z", "end": "2026-01-06T23:59:59Z"},
-        "area": {
-          "place": {"label": "Harbour entrance", "point": {"lat_deg": 0.0, "lon_deg": 0.0}},
-          "radius_km": 50.0
-        },
-        "event_kinds": ["storm", "other"],
-        "note": "Fictional illustrative window checking local events around the signal."
-      },
-      {
-        "kind": "news",
-        "id": "harbour-signal-news",
-        "subject": "example harbour signal",
-        "time": {"start": "2026-01-05T00:00:00Z", "end": "2026-01-06T23:59:59Z"},
-        "area": {
-          "place": {"label": "Harbour entrance", "point": {"lat_deg": 0.0, "lon_deg": 0.0}},
-          "radius_km": 50.0
-        },
-        "note": "Fictional illustrative window checking published news items about the signal."
-      }
-    ],
-    "pinned_events": [
-      {
-        "source_slug": "example-atlas-events",
-        "source_event_id": "fictional-squall-2026-01-05",
-        "url": "https://example.test/atlas/events/fictional-squall-2026-01-05",
-        "query_id": "harbour-weather-window",
-        "note": "Invented coastal squall event pinned from the fictional atlas catalogue."
-      }
-    ],
-    "pinned_publications": [
-      {
-        "source_slug": "example-atlas-news",
-        "atlas_item_id": "example-atlas-news|example-harbour-signal|0001",
-        "url": "https://example.test/news/harbour-signal-report",
-        "publisher": "Example Harbour Gazette (fictional)",
-        "headline": "Noon signal heard across Example Harbour (fictional)",
-        "published_at": "2026-01-05T14:00:00Z",
-        "query_id": "harbour-signal-news",
-        "note": "Invented news link pinned strictly as publication evidence, with no article copy."
+        "source_ids": [
+          "fictional-archive"
+        ]
       }
     ]
   },
@@ -268,8 +221,12 @@
       "id": "sound-delay-explorer",
       "title": "How distance and air temperature change the signal delay",
       "summary": "Fictional interactive explainer comparing expected sound travel time against the reported 8.7 s delay.",
-      "claim_ids": ["sound-delay"],
-      "source_ids": ["field-notes"],
+      "claim_ids": [
+        "sound-delay"
+      ],
+      "source_ids": [
+        "field-notes"
+      ],
       "body": "Explore how distance and air temperature shift the expected sound delay in this fictional harbour case ([Field notes](https://example.test/field-notes)).\n\n<Var name=\"distance_m\" value={3000} />\n<Var name=\"temp_c\" value={15} />\n<Let name=\"speed_mps\" value={331.3 + 0.606 * temp_c} />\n<Let name=\"expected_s\" value={distance_m / speed_mps} />\n<Let name=\"diff_s\" value={expected_s - 8.7} />\n\n<Row equal>\n  <Stat label=\"Speed of sound (m/s)\" value={round(speed_mps, 1)} />\n  <Stat label=\"Expected delay (s)\" value={round(expected_s, 2)} delta={round(diff_s, 2)} />\n</Row>\n\n<Slider bind=\"distance_m\" min={2700} max={3300} step={50} label=\"Distance (m)\" />\n<Slider bind=\"temp_c\" min={-5} max={30} step={1} label=\"Air temperature (C)\" />\n\n<Chart type=\"bar\" title=\"Reported vs expected delay (s)\" labels={[\"Reported\", \"Expected\"]} values={[8.7, round(expected_s, 2)]} />\n\n<Show when={abs(diff_s) > 0.3}>\n\n<Callout kind=\"warning\">At these settings the expected delay differs from the reported 8.7 s by {format(abs(diff_s), 2)} s.</Callout>\n\n</Show>\n"
     }
   ]

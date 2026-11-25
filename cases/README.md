@@ -1,142 +1,150 @@
-# Bundled cases
+# Writing a case
 
-Add a case as `<slug>.json` and register it with `include_str!` in
-`plumb_shared::case::BUNDLED_CASES`. The same list is available to offline
-clients and seeds public cases at server startup. See
-[the case schema](../plumb_shared/tests/case.schema.json) and the illustrative
-test fixture [harbour-sound.json](../plumb_shared/tests/fixtures/harbour-sound.json).
+A case is one JSON document of at most 256 KiB. Start with the
+[fictional harbour fixture](../plumb_shared/tests/fixtures/harbour-sound.json)
+or the [case schema](../plumb_shared/tests/case.schema.json). Use version 1 for
+existing core cases and version 2 for the optional investigation sections or
+stable evidence IDs. A reader that supports this format checks the version before
+decoding the case fields. Upgrade older clients before serving them version 2.
+Clients shipped before this version check can report an unknown JSON field.
 
-## Document versions
+Run the same admission checks as the server before submitting a case.
 
-- **`"version": 1`** — Core case format (`slug`, `title`, `summary`, `prompt`, `illustrative`, `place`, `time`, `sources`, `claims`, `hypotheses`, `evidence`, `unknowns`). Existing version 1 documents continue to load unchanged.
-- **`"version": 2`** — Required whenever any extended investigation section below is present (`authorship`, `ledger`, `precedents`, `corpus`, `walkthrough`, `explainers`). All six sections are optional. Because `CaseDocument` uses `deny_unknown_fields`, bumping to version 2 makes compatibility explicit for older readers.
+```sh
+cargo run -p plumb_shared --features case-renderer --bin validate-case -- cases/starship-flight-15.json
+```
 
-The whole JSON file is capped at **256 KiB**. Every identifier (`id`, `slug`) uses lowercase ASCII letters and digits separated by single hyphens (`^[a-z0-9]+(-[a-z0-9]+)*$`, max 80 bytes). Every URL must be an ordinary `http://` or `https://` address without credentials (max 2048 bytes).
+Use lowercase ASCII slugs of at most 80 bytes. Source links are absolute HTTP(S)
+URLs with no credentials and a 2,048-byte limit. Cite source IDs from the case's
+`sources` array. Include a short excerpt when a reader needs to see what a source
+actually said. Set `illustrative` for invented examples or numbers.
 
----
+## Byline and release
 
-## 1. Authorship and draft status (`authorship`)
-
-Records who made the case, whether a person has reviewed it, and whether it is a draft or published.
-
-- `authors` (1–16): each entry is either:
-  - `{"kind": "person", "name": "..."}`
-  - `{"kind": "agent", "name": "...", "model": "..."}` — `model` is required.
-- `review` (optional): `{"reviewer": "...", "reviewed_at": "<RFC3339 UTC>", "note": "..."}`.
-- `publication`: either:
-  - `{"status": "draft"}`
-  - `{"status": "published", "published_by": "...", "published_at": "<RFC3339 UTC>"}`
-
-**Rules enforced by validation and publishing:**
-- Anything drafted with an `agent` author **cannot** have `status: "published"` unless `review` is present and `published_at >= review.reviewed_at`.
-- Neither `review.reviewer` nor `publication.published_by` may match an authoring agent's `name` or `model`.
-- `plumb_backend::publish_cases` refuses any document whose `publication.status` is `"draft"`.
+`authors` is an optional array of up to 16 declared contributors.
 
 ```json
-"authorship": {
-  "authors": [
-    {"kind": "agent", "name": "Plumb Analyst", "model": "gemini-4-neon"}
+[
+  {"kind": "person", "name": "Example Editor"},
+  {"kind": "agent", "name": "Example Analyst", "model": "example-model-v1"}
+]
+```
+
+The case file carries bylines. The server keeps visibility and release receipts on
+the stored row. An owned case starts private. Its signed-in owner can release
+the revision they reviewed. The server records the account, time and SHA-256 of
+the canonical case JSON. Editing the document sends it back to private, even if
+a later edit restores the earlier text. Show a case's visibility from the store
+and label its bylines “Declared authors.”
+
+The repository's bundled cases are released by merge. Add the file to
+`BUNDLED_CASES` in [case.rs](../plumb_shared/src/case.rs) only when it is ready to
+ship to server and offline readers. The importer records a merged-bundle release.
+
+## Who-benefits ledger
+
+Include one `by_hypothesis` entry for each hypothesis ID. Use
+`{"status":"missing","reason":"…"}` to show a missing investigation. A documented
+entry has `"status":"documented"` and an `entries` array. Each entry names an
+`actor_id`, `kind` (`gain`, `loss` or `action`), `summary` and `source_id`.
+
+The official account is `{"status":"included","hypothesis_id":"…","source_id":"…"}`
+or `{"status":"missing","reason":"…"}`. Cite the issuing authority and the
+statement giving its explanation. Each actor has an `id`, `name`, `entity` and
+`source_id`. Use `state`, `organisation`, `office` with an `institution` and
+optional `holder`, or `public_person` with a `public_role` and optional
+`affiliation`. Review whether the name refers to a specific entity or a person in
+a documented public role. A declared category cannot establish that.
+
+The validator checks that the official account, actor identity and individual
+entries cite sources with excerpts. Give each action, gain or loss its own
+citation, separate from the actor's identity. Review whether each excerpt
+supports the title, classification or statement it accompanies. Show the official
+account's citation, entries and reasons for missing evidence with equal prominence
+for every hypothesis. Show actor identity and entry excerpts separately. Display
+`LEDGER_EPISTEMIC_NOTE` beside the entries and keep them out of the verdict UI.
+
+## Historical precedents
+
+`precedents.items` lists 1–32 illustrative examples. Each needs an `id`, `title`,
+`claimed_at_the_time`, `what_turned_out`, `source_ids` and an `outcome` of
+`official_account_fell`, `alternative_theory_fell` or `mixed_or_unresolved`.
+Include both directional outcomes or supply `missing_direction_reason` for the
+one that is absent. Add `time_to_resolution: {"min_days":3,"max_days":5}` only
+when the range is known. Present these as selected examples with
+`PRECEDENT_SELECTION_NOTE`, and show the missing direction and its reason.
+Editorial review checks the selection and removes rate claims from the prose.
+
+## Globe walkthrough
+
+`walkthrough` has a `title` and up to 32 stops. Here is one stop using IDs from
+the harbour fixture.
+
+```json
+{
+  "id": "harbour-view",
+  "camera": {
+    "place": {"label": "Map focus: harbour", "point": {"lat_deg": 0, "lon_deg": 0}},
+    "height_m": 1800,
+    "heading_deg": 0,
+    "tilt_deg": 30
+  },
+  "moment": "2026-01-05T12:00:00Z",
+  "caption": "The reported signal delay",
+  "narration": [
+    {"text": "The observer recorded a delay of 8.7 seconds.", "source_ids": ["field-notes"]}
   ],
-  "review": null,
-  "publication": {"status": "draft"}
+  "visible_claim_ids": ["sound-delay"],
+  "hypothesis_ids": ["ferry"],
+  "duration_ms": 7000
 }
 ```
 
----
+Use UTC timestamps. The globe clock is the displayed moment, and the camera is
+the map focus. Mark estimated positions and paths as illustrative. A path has a
+`label`, optional `dashed` and 2–128 `points` with `lat_deg`, `lon_deg` and
+`altitude_m`. A mark has a `label`, a `position` in that same shape and optional
+`radius_m`. Text fields are literal text for display and speech. Render them
+without HTML, Markdown, speech markup, link activation or remote fetches.
 
-## 2. Who-benefits ledger (`ledger`)
+Keep captions within 300 bytes and narration sentences within 600 bytes each.
+Each sentence cites at least one case claim or source. Each stop is 1–60 seconds.
+Across the walkthrough the limits are 10 minutes, 512 path points, 128 marks and
+32 KiB of visible text. Review the captions, sentences, timings and plots against
+their sources. Declare every explanation presented by a stop.
 
-Records what specific actors gained, lost, and did under **every** explanation in `hypotheses`.
+All playback and exports use `CaseDocument::walkthrough_playback()`. Alongside
+each declared explanation, show the generated `does_not_fit` rows, their text
+and their own citations. Show “No contrary evidence is recorded in this matrix”
+when the playback result is `NoneRecorded`. Show the closing balance for
+explanations the author did not declare. The balance comes from the current
+matrix. Give each row it uses a unique stable `id` next to `text`, `source_ids`
+and `fits`. Old rows can omit IDs. Review how the case classifies or omits
+evidence, and whether narrated statements agree with the citations.
 
-- `epistemic_note` (required): must match verbatim:
-  `"Motive is not proof. Gains, losses, and actions under an explanation never establish or imply a verdict."`
-- `official_account` (required):
-  - `{"status": "included", "hypothesis_id": "<id in hypotheses>"}` — when the official account is among `hypotheses`, or
-  - `{"status": "missing", "reason": "..."}` — when no official account is included.
-- `actors` (0–64): specific, sourced entities only (`id`, `name`, `entity`, `source_ids` with >= 1 source). Allowed `entity` kinds:
-  - `{"kind": "state"}`
-  - `{"kind": "organisation"}`
-  - `{"kind": "office", "institution": "...", "holder": "..."}` (`holder` optional)
-  - `{"kind": "public_person", "public_role": "...", "affiliation": "..."}` (`public_role` required; `affiliation` optional)
-  - Demographic categories (ethnic groups, religions, nationalities as peoples) do not exist in the schema, and unnamed collectives such as `"they"` or `"elites"` are rejected.
-- `by_hypothesis` (required map): **must have one key for every hypothesis in `hypotheses`** (no missing or extra keys). Each value is either:
-  - `{"status": "documented", "entries": [...]}` (1–32 entries), where each entry has `actor_id`, `kind` (`"gain"`, `"loss"`, or `"action"`), `summary`, and `source_ids` (>= 1 source). No verdict, score, or weighting fields exist.
-  - `{"status": "missing", "reason": "..."}` — explicit explanation of why that hypothesis's ledger is absent.
+## Explainers
 
----
+Each of up to eight `explainers` has an `id`, `title`, one-line `summary`,
+`claim_ids`, `source_ids` and a `body`. The body is LeptosKit Agent UI Markdown
+with components. A small body could be
+`<Stat label="Reported delay" value={8.7} />`. Use the pinned renderer's
+`AgentUi::reference()` for supported props and formula signatures. Anchor the
+explanation to the case and display its citations with it.
 
-## 3. Historical precedents (`precedents`)
+The shared format checks claims, sources and byte budgets (32 KiB per body,
+64 KiB combined). The feature-gated renderer checks admission on server writes
+and in `validate-case`. It refuses partial parses and renderer diagnostics.
+Playback uses a fresh `case_explainer_renderer()` with its default evaluation
+budgets, local document state and images and host actions disabled. The renderer
+styles inline links as text. Use cited case sources for links a reader can open.
+Show a clear error if an interactive formula later fails.
 
-Records comparable historical events in **both** directions, plus how the set was chosen.
+## Refreshing the schema
 
-- `selection` (required):
-  - `{"kind": "illustrative", "criterion": "..."}` — hand-picked examples. Has no rate field and rejects percentage or fraction rate claims (`80%`, `75 percent`, `4 out of 5`) in `criterion`.
-  - `{"kind": "exhaustive", "inclusion_rule": "...", "rate_note": "..."}` — reproducible inclusion rule over a stated population and window; optional `rate_note` is allowed only here.
-- `items` (1–32): each precedent has:
-  - `id`, `title`
-  - `claimed_at_the_time`, `what_turned_out`
-  - `time_to_resolution`: `{"min_days": <u32>, "max_days": <u32>, "note": "..."}` (`min_days <= max_days <= 365000`)
-  - `outcome`: `"official_account_fell"`, `"alternative_theory_fell"`, or `"mixed_or_unresolved"`
-  - `source_ids`: >= 1 source ID from `sources`.
-
----
-
-## 4. Context corpus (`corpus`)
-
-Stores the bounded questions put to Plumb's atlas store (`plumb_atlas`) and specific records pinned by ID and link — **never copies of articles**.
-
-- `publication_note`: **required** whenever `corpus` includes any `news` query or `pinned_publications`, and must match verbatim:
-  `"Publication evidence only: a news item is evidence that something was published, not that it happened."`
-- `queries` (1–24), each with a unique slug `id` and inclusive `time: {"start": "...", "end": "..."}` (`start <= end`):
-  - `{"kind": "events", "id": "...", "time": {...}, "area": {"place": {...}, "radius_km": 50.0}, "event_kinds": [...], "source_slug": "...", "note": "..."}` (`area`, `event_kinds`, `source_slug`, `note` optional; `radius_km` in `0.001..=20050.0`; `event_kinds` from `earthquake`, `storm`, `wildfire`, `volcanic_activity`, `launch`, `armed_conflict`, `protest`, `political_event`, `disaster`, `other`).
-  - `{"kind": "news", "id": "...", "subject": "...", "time": {...}, "area": {...}, "note": "..."}` (`subject` 1–120 chars, no control characters).
-- `pinned_events` (0–64): catalogue records of occurrences (`source_slug`, `source_event_id`, optional web `url`, optional `query_id` referencing an `events` query, `note`).
-- `pinned_publications` (0–64): publication records kept strictly separate from events (`source_slug`, `atlas_item_id`, required web `url`, `publisher`, `headline` <= 300 bytes, optional `published_at`, optional `query_id` referencing a `news` query, `note` <= 400 bytes). Unknown fields such as full article bodies are rejected.
-
----
-
-## 5. Narrated walkthrough (`walkthrough`)
-
-Pure data played by Plumb's globe — never code, HTML, or remote media.
-
-- `title` (<= 160 bytes) and `steps` (1–32, unique slug `id`s; total duration <= 600,000 ms; total path points <= 512; total marks <= 128; combined text <= 32 KiB).
-- Each step has:
-  - `camera`: `{"place": {"label": "...", "point": {"lat_deg": ..., "lon_deg": ...}}, "height_m": 20..=100000000, "heading_deg": 0..=360, "tilt_deg": 0..=89.9}`
-  - `moment`: RFC 3339 UTC timestamp displayed on the globe
-  - `visible_claim_ids`: claim IDs shown on screen
-  - `paths` (0–8 per step): `{"label": "...", "points": [{"lat_deg": ..., "lon_deg": ..., "altitude_m": -500..=100000000}, ...], "dashed": false}` (2–128 points per path)
-  - `marks` (0–16 per step): `{"label": "...", "position": {...}, "radius_m": 1..=20000000}` (`radius_m` optional)
-  - `caption` (<= 300 bytes)
-  - `narration`: `{"text": "...", "claim_ids": [...], "source_ids": [...]}` — `text` <= 600 bytes, and **at least one of `claim_ids` or `source_ids` must be non-empty**
-  - `duration_ms`: `1000..=60000`
-  - `hypothesis_ids`: hypotheses presented in this step
-  - `evidence_indices`: 0-based indices into `CaseDocument.evidence` covered by this step
-- **Anti-one-sidedness (Rule 7):**
-  - Every `evidence_indices` entry on a step must be backed by citing at least one of that evidence row's `source_ids` in `step.narration.source_ids`.
-  - If any step presents a hypothesis in `hypothesis_ids`, the walkthrough's steps **must** cover every row of `CaseDocument.evidence` marked `"does_not_fit"` for that hypothesis, or validation rejects the walkthrough.
-- **Safety (Rule 6):** no control characters, HTML/XML tags, Markdown images (`![...](...)`), or disallowed URI schemes (`javascript:`, `vbscript:`, `data:`, `blob:`, `file:`). Any embedded `scheme://...` link must be an ordinary HTTP(S) web URL.
-
----
-
-## 6. Agent-written explainers (`explainers`)
-
-Zero to eight interactive explainers stored as `leptoskit_agent_ui` Markdown-with-components markup (`<= 32 KiB` each, `<= 64 KiB` combined).
-
-Each explainer has:
-- `id` (unique slug), `title` (<= 160 bytes), `summary` (single line, <= 320 bytes)
-- `claim_ids` (>= 1 claim ID in the case)
-- `source_ids` (>= 1 source ID in the case)
-- `body`: `leptoskit_agent_ui` document validated statically against:
-  - **Built-in components only** (24 components): `View`, `Text`, `Stack`, `Row`, `Card`, `Callout`, `Divider`, `Show`, `Var`, `Let`, `Stat`, `Progress`, `Spinner`, `Chart`, `Series`, `DataTable`, `Button`, `Pressable`, `Slider`, `Stepper`, `NumberField`, `TextField`, `Choice`, `Toggle`. Raw HTML tags (`<div>`, `<script>`, `<!--`, etc.) and unknown components are refused.
-  - **Component rules:** `<Series>` only directly inside `<Chart>` (<= 8 series, <= 500 points); `<Pressable>` holds inert components only (no buttons or inputs inside); leaf components take no children; no `{...spread}` attributes; all required props present.
-  - **Class rules:** max 512 bytes and 32 classes per element; positioning/overlay/scrolling classes refused (`absolute`, `fixed`, `sticky`, `inset`, `top-`, `right-`, `bottom-`, `left-`, `start-`, `end-`, `z-`, `translate`, negative utilities `-*`, `*-screen`, `overflow-visible`, `overflow-scroll`, `overflow-auto`, `overflow-x-`, `overflow-y-`), including inside `class={...}` string literals.
-  - **Formulas and state:** max 128 variables (`<Var>` / `<Let>`), formulas <= 2048 bytes and depth <= 32 using only the 27 built-in `leptoskit_agent_ui` functions (`sum`, `avg`, `min`, `max`, `len`, `round`, `floor`, `ceil`, `abs`, `clamp`, `pow`, `if`, `money`, `percent`, `format`, `text`, `number`, `range`, `repeat`, `cumsum`, `growth`, `get`, `pluck`, `contains`, `join`, `reverse`, `slice`), all referenced variables declared, no `<Let>` cycles, and `bind`/`set` targeting a `<Var>`.
-  - **No remote resources / safe links:** Markdown images `![...](...)` and disallowed URI schemes are refused; every Markdown link `[label](url)` must be an ordinary `http://` or `https://` URL.
-
-## Refreshing the schema snapshot
-
-After changing any type in `plumb_shared/src/case`, refresh `plumb_shared/tests/case.schema.json`:
-
-```bash
+```sh
 UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot
 ```
+
+The schema describes the wire shape. The validator also checks referential
+integrity and section limits. Editorial review establishes what the evidence
+actually supports.
