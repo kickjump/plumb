@@ -341,7 +341,12 @@ fn CaseScreen(
 					sources: claim.source_ids.len() as u32,
 					difficulty: finding.map_or_else(
 						|| "No physics to push. Evidence decides this one.".into(),
-						|finding| finding.summary.clone(),
+						|finding| {
+							finding.difficulties.first().map_or_else(
+								|| finding.summary.clone(),
+								|difficulty| difficulty.title.clone(),
+							)
+						},
 					),
 					verdict,
 				},

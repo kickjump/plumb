@@ -201,11 +201,21 @@ pub fn EvidenceMatrix(
 		}
 	}
 
+	let explanation_count = explanations.len();
+	let observation_count = rows.len();
+	let explanation_noun = if explanation_count == 1 {
+		"explanation"
+	} else {
+		"explanations"
+	};
+	let observation_noun = if observation_count == 1 {
+		"observation"
+	} else {
+		"observations"
+	};
 	Body(vec![
 		CopyText(format!(
-			"{} explanations, compared against {} observations. Rows that don't separate them are faded.",
-			explanations.len(),
-			rows.len()
+			"{explanation_count} {explanation_noun}, compared against {observation_count} {observation_noun}. Rows that don't separate them are faded."
 		)),
 		View().class("flex-row flex-wrap gap-2").children(
 			[

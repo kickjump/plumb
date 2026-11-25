@@ -329,7 +329,12 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 				|| (scene.world && old.positions != scene.positions)
 		});
 	if reframe {
-		let padding = super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
+		let mut padding =
+			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
+		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
+		if scene.world && narrow {
+			padding.top = 84.0;
+		}
 		if scene.world && scene.positions.len() <= 1 {
 			session.host.set_insets(plumb_globe::Insets {
 				left: padding.left,
@@ -343,7 +348,11 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 				.copied()
 				.unwrap_or(Position::new(26.0, -90.0, 0.0));
 			globe.fly_to(
-				Position::new(centre.latitude, centre.longitude, 8_800_000.0),
+				Position::new(
+					centre.latitude,
+					centre.longitude,
+					if narrow { 40_000_000.0 } else { 16_000_000.0 },
+				),
 				0.5,
 			);
 		} else {

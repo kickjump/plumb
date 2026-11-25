@@ -196,13 +196,13 @@ pub fn MapPin(
 				.class(classes(&[
 					"min-w-7 h-7 px-2 border-2 items-center justify-center",
 					Radius::pill(28).as_str(),
-					colour.border,
-					color::SURFACE.bg,
+					&format!("border-[{}]", colour.night),
+					color::SLATE.bg,
 				]))
 				.child(Text(label).class(classes(&[
 					Step::Xs.class(),
 					Weight::Bold.class(),
-					colour.text,
+					color::ON_GLOBE.text,
 				]))),
 		)
 }

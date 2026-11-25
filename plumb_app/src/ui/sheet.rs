@@ -506,7 +506,7 @@ pub(crate) fn globe_insets(
 		};
 	}
 	Insets {
-		top: 128.0,
+		top: 172.0,
 		bottom: match detent {
 			Detent::Peek => 210.0,
 			Detent::Half => height * 0.54 + 8.0,

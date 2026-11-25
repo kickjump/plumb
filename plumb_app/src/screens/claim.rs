@@ -434,7 +434,12 @@ pub(super) fn physics_claim(
 			.iter()
 			.enumerate()
 			.map(|(index, dial)| {
-				PillOption::new(&index.to_string(), &dial.spec().label).marked(dial.is_moved())
+				let label = dial.spec().label.as_str();
+				let short = label
+					.split_once(" between ")
+					.or_else(|| label.split_once(" per "))
+					.map_or(label, |(short, _)| short);
+				PillOption::new(&index.to_string(), short).marked(dial.is_moved())
 			})
 			.collect();
 		let picker = PillGroup("Dials".into(), options, active.to_string(), move |id| {
@@ -556,8 +561,8 @@ fn readout(
 		|| ("—".into(), "".into(), Lean::resting(finding.verdict)),
 		|margin| {
 			(
-				format!("{}%", plumb_engine::unit::sig4(margin.utilisation * 100.0)),
-				format!("of available · {}", margin.label),
+				margin.required_text.clone(),
+				format!("of {} available", margin.available_text),
 				if margin.status == finding.verdict {
 					Lean::from_utilisation(margin.utilisation)
 				} else {
