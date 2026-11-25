@@ -29,6 +29,7 @@ cargo xtask lk -- --version
 cargo xtask lk -- doctor --all
 cargo fmt --all --check
 cargo xtask lk -- lint --deny-warnings
+cargo xtask lk -- db check
 cargo xtask lk -- build --platform web --release
 cargo xtask lk -- build --platform extension
 ```
@@ -39,6 +40,47 @@ Linux CI installs GTK 4 and ALSA development libraries. Run these after the Lept
 cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
 cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
 ```
+
+### Data and RPC
+
+A case is a versioned JSON document with its sources, claims, evidence matrix and
+unknowns. SQLite indexes its slug, ownership, visibility, title, location and
+event time. A write validates the document and refreshes the row metadata.
+Physics claims store their instrument, SI inputs and cited ranges. The server
+runs the current engine on each read. Evidence questions count as Can't tell.
+
+See [the case schema](plumb_shared/tests/case.schema.json) and the
+[test fixture](plumb_shared/tests/fixtures/harbour-sound.json) for the format.
+Register bundled files in [the bundled case list](plumb_shared/src/case.rs).
+After migrations, server startup publishes that list in one transaction. A
+changed file updates the existing public row by slug and preserves its ID.
+Identical files leave the row untouched. An owned slug stops the import. The
+same documents are embedded for offline clients. Refresh the schema snapshot
+with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
+
+All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+The generated Rust request types live under `plumb_backend::rpc`. Client
+builds can use that crate without its `server` feature. Other languages can
+use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
+return a continuation offset when another page is available.
+
+| Records | Operations | Access |
+| ------- | ---------- | ------ |
+| Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
+| Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
+| Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
+
+Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
+narrow the search, then measures and sorts by WGS 84 geodesic distance. The
+stored coordinates describe the subject of the question. The search point is
+used only for the query. A question can surface a case link while that case
+is public.
+
+The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
+or 600 signed-in calls per caller. Tighter limits on `ask_question` and
+`answer_question` would help curb public spam. A lower cap on case-list calls
+would limit expensive batches of physics evaluations if needed.
 
 ### Local sign-in
 

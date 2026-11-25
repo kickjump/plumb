@@ -7,9 +7,38 @@ repository.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[package.metadata.leptoskit.rpc]
+server-feature = "server"
+
 [dependencies]
 plumb_shared = { path = "../plumb_shared" }
-leptos = { version = "0.9.0-rc0", default-features = false }
-leptoskit = { workspace = true, features = ["server", "rpc-ssr", "db-sqlite"] }
+plumb_db = { path = "../plumb_db", optional = true }
+plumb_engine = { path = "../crates/plumb_engine", optional = true }
+leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
+leptoskit = { workspace = true, optional = true }
+leptoskit_rpc = { workspace = true, features = ["client"] }
+uuid = { version = "1", features = ["serde"] }
+thiserror = { workspace = true, optional = true }
+
+[features]
+server = [
+    "dep:leptos",
+    "dep:leptoskit",
+    "dep:plumb_db",
+    "dep:plumb_engine",
+    "dep:thiserror",
+    "leptoskit/server",
+    "leptoskit/auth",
+    "leptoskit/rpc-ssr",
+    "leptoskit/db-sqlite",
+    "leptoskit/db-geo",
+    "plumb_db/server",
+]
+
+[dev-dependencies]
+http-body-util = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
