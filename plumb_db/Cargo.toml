@@ -8,8 +8,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+plumb_shared = { path = "../plumb_shared" }
+plumb_engine = { path = "../crates/plumb_engine" }
 leptoskit_auth = { workspace = true }
-leptoskit_db = { workspace = true }
+leptoskit_db = { workspace = true, features = ["geo"] }
 # The server side keeps the operations' receipts in the `rpc` schema pack.
 leptoskit_rpc = { workspace = true, optional = true }
 

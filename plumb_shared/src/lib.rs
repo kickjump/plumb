@@ -10,3 +10,7 @@ pub struct Health {
 	/// Whether the backend is ready to receive requests.
 	pub ready: bool,
 }
+
+pub mod case;
+pub mod records;
+pub mod validation;

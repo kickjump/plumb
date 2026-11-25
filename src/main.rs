@@ -67,13 +67,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		println!("applied migration {name}");
 	}
 
+	plumb_backend::publish_bundled_cases(&db).await?;
+
 	migrated.pass();
 
 	// Sign-in, from `[auth]` in leptoskit.toml. Each new account gets a
 	// `User` row.
 	let auth = sign_in::service::<plumb_db::User>(&db)?;
 
-	// The queries and mutations in `plumb_shared`, each run as whoever
+	// The queries and mutations in plumb_backend, each run as whoever
 	// signed in, so the tables' policies apply: `POST {path}/<name>`
 	// (`/rpc` by default, with the JSON routes also kept on `/api`), and the
 	// live socket at `[rpc].live_path`, or `{path}/live`, where a screen or

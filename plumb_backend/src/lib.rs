@@ -2,9 +2,13 @@
 //!
 //! The server's RPC and health endpoints.
 
+#[cfg(feature = "server")]
 use leptoskit::db::Db;
+#[cfg(feature = "server")]
 use leptoskit::rpc::server::RateLimit;
+#[cfg(feature = "server")]
 use leptoskit::rpc::server::Server;
+#[cfg(feature = "server")]
 use leptoskit::server::axum;
 
 pub mod rpc;
@@ -20,15 +24,25 @@ pub mod rpc;
 /// operation with `#[rpc::mutation(rate_limit = 5 / 1h)]`. Behind a proxy,
 /// add `.client_ip_header("…")` with the header it sets, so callers are
 /// counted by their own address rather than the proxy's.
+#[cfg(feature = "server")]
 pub fn operations(db: Db) -> Server {
 	Server::new(db).rate_limit(RateLimit::new())
 }
 
 /// Installs `POST /api/<name>` for every query and mutation in
 /// `operations`, and the backend's own axum routes.
+#[cfg(feature = "server")]
 pub fn router<S>(operations: &Server) -> axum::Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
 	operations.router()
 }
+
+#[cfg(feature = "server")]
+mod bundle;
+
+#[cfg(feature = "server")]
+pub use bundle::publish_bundled_cases;
+#[cfg(feature = "server")]
+pub use bundle::publish_cases;

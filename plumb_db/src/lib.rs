@@ -4,10 +4,13 @@
 //! After changing a table, run `leptoskit db migration create <name>` and
 //! commit what it writes under `migrations/`.
 
+mod records;
+
 use leptoskit_auth::Account;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 use leptoskit_db::table;
+pub use records::*;
 
 // Sign-in keeps its own tables (accounts, sessions, codes, and its audit
 // trail) in this database, under the `auth` namespace.

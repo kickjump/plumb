@@ -74,7 +74,7 @@ ssr = ["plumb_app/web", "plumb_app/ssr", "leptoskit/ssr", "leptoskit_router/ssr"
 
 [dependencies]
 plumb_app = { path = "plumb_app", default-features = false }
-plumb_backend = { path = "plumb_backend" }
+plumb_backend = { path = "plumb_backend", features = ["server"] }
 plumb_db = { path = "plumb_db", features = ["server"] }
 leptoskit = { workspace = true, features = ["server", "rpc-ssr", "db-sqlite", "rpc-live", "auth-smtp"] }
 leptoskit_router = { workspace = true }
