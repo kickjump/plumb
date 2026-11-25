@@ -95,6 +95,8 @@ would limit expensive batches of physics evaluations if needed.
 
 `crates/plumb_cli` builds the `plumb` binary, exposing one shared set of
 operations from the terminal and over MCP (Model Context Protocol, stdio).
+The root package builds the web server as `plumb-server`. The workspace
+test suite checks that each binary has a unique name.
 Pass `--json` to any CLI command to print the exact JSON object returned in
 `structuredContent` by the matching MCP tool.
 

@@ -7,6 +7,10 @@ repository.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "plumb-server"
+path = "src/main.rs"
+
 [workspace]
 resolver = "3"
 members = [
