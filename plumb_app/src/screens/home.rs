@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use leptoskit::prelude::*;
 use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::cases::ListPublicCases;
@@ -40,14 +42,20 @@ pub fn HomePage(navigation: Navigation) -> Element {
 			},
 		}
 	});
-	let state = data::load(request, data::offline_catalogue);
-	HomeScreen(navigation, state, offset, data::retry(request))
+	let mut uncomputed = BTreeMap::new();
+	let state = data::load(request, || {
+		let (page, counts) = data::offline_catalogue();
+		uncomputed = counts;
+		page
+	});
+	HomeScreen(navigation, state, uncomputed, offset, data::retry(request))
 }
 
 #[component]
 fn HomeScreen(
 	navigation: Navigation,
 	state: Load<Page<CaseSummary>>,
+	uncomputed: BTreeMap<String, usize>,
 	offset: RwSignal<u32>,
 	retry: impl Fn() + Send + Sync + 'static,
 ) -> Element {
@@ -134,7 +142,8 @@ fn HomeScreen(
 					));
 				}
 				let slug = case.slug.clone();
-				rows.push(CaseCard(case, open(slug)));
+				let count = uncomputed.get(&slug).copied().unwrap_or_default();
+				rows.push(CaseCard(case, count, open(slug)));
 			}
 			if let Some(next) = page.next_offset {
 				rows.push(ActionButton(
@@ -199,6 +208,43 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn the_bundled_catalogue_opens_a_case_while_its_findings_are_uncomputed() {
+		let _owner = crate::ui::testing::owner();
+		let navigation = Navigation::new(Route::Home);
+		let current = navigation.clone();
+		let offset = RwSignal::new(0);
+		let mut detail = data::fixture();
+		detail.findings.clear();
+		let missing = BTreeMap::from([(detail.document.slug.clone(), data::uncomputed(&detail))]);
+		let page = Page {
+			items: vec![data::local_summary(detail)],
+			next_offset: None,
+		};
+		let mut tester = WidgetTester::new(
+			move || {
+				HomeScreen(
+					current.clone(),
+					Load::Offline(page.clone()),
+					missing.clone(),
+					offset,
+					|| {},
+				)
+			},
+			1440.0,
+			900.0,
+		)
+		.unwrap();
+		assert!(tester.get_by_text("1 not yet computed").is_ok());
+		tester
+			.tap(&Finder::aria_role(
+				leptoskit::native::Role::Button,
+				"A sound at the harbour",
+			))
+			.unwrap();
+		assert!(matches!(navigation.current(), Route::CaseRoute(_)));
+	}
+
+	#[test]
 	fn the_catalogue_lists_cases_and_handles_empty_and_error_states() {
 		let _owner = crate::ui::testing::owner();
 		let navigation = Navigation::new(Route::Home);
@@ -214,9 +260,13 @@ mod tests {
 		let mut tester = WidgetTester::new(
 			move || {
 				state.build(|| {
-					HomeScreen(screen_nav.clone(), load.get(), offset, move || {
-						load.set(Load::Loading)
-					})
+					HomeScreen(
+						screen_nav.clone(),
+						load.get(),
+						BTreeMap::new(),
+						offset,
+						move || load.set(Load::Loading),
+					)
 				})
 			},
 			1440.0,

@@ -141,7 +141,11 @@ pub fn BobStrip(verdicts: Vec<Verdict>) -> Element {
 }
 
 #[component]
-pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn CaseCard(
+	case: CaseSummary,
+	uncomputed: usize,
+	open: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	let counts = case.verdicts;
 	let verdicts = [
 		(Verdict::Holds, counts.holds),
@@ -165,6 +169,7 @@ pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> E
 		.child(CopyText(case.summary))
 		.child(Caption(case.place.label))
 		.child(BobStrip(verdicts))
+		.children((uncomputed > 0).then(|| Caption(format!("{uncomputed} not yet computed"))))
 }
 
 #[component]

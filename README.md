@@ -163,7 +163,7 @@ On macOS, select the Xcode SDK explicitly when building from a shell that does n
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo xtask lk -- build --platform macos
 ```
 
-The native hosts compile the physics engine into the `engine` runtime plugin. The app's Wasm sends evaluations, ruler samples and break searches over LeptosKit's async bridge, including for bundled cases offline. Superseded requests are cancelled and their replies cannot update the screen. The host reserves one slot for evaluations, one for ruler samples and two for searches. A search already inside the engine retains its slot until the call finishes.
+The native hosts compile the physics engine into the `engine` runtime plugin. The app's Wasm sends evaluations, ruler samples and break searches over LeptosKit's async bridge, including for bundled cases offline. Bundled cases open while their findings compute. A failed check stays uncomputed and other findings can still arrive. Superseded requests are cancelled and their replies cannot update the screen. The host reserves one slot for evaluations, one for ruler samples and two for searches. A search already inside the engine retains its slot until the call finishes.
 
 The plugin ships with the native host. A guest bundle using it needs a host with that plugin installed. Web claims continue to use the browser worker.
 

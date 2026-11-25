@@ -55,7 +55,7 @@ fn local_detail(document: CaseDocument) -> Option<CaseDetail> {
 	})
 }
 
-fn local_summary(detail: CaseDetail) -> CaseSummary {
+pub(super) fn local_summary(detail: CaseDetail) -> CaseSummary {
 	let mut verdicts = VerdictCounts::default();
 	for claim in &detail.document.claims {
 		verdicts.add(
@@ -86,86 +86,130 @@ fn local_summary(detail: CaseDetail) -> CaseSummary {
 	}
 }
 
-pub(super) fn offline_case(slug: &str) -> Load<CaseDetail> {
-	let find = |slug| local_cases().into_iter().find(|case| case.slug == slug);
-
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
-	return offline(&("case", slug), || {
-		let slug = slug.to_owned();
-		async move { local_detail_native(find(slug)?).await }
-	});
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
-	remember_keyed(&slug, || {
-		find(slug)
-			.and_then(local_detail)
-			.map_or(Load::Error, Load::Offline)
-	})
-	.get()
+pub(super) fn uncomputed(detail: &CaseDetail) -> usize {
+	detail
+		.document
+		.claims
+		.iter()
+		.filter(|claim| {
+			matches!(claim.check, ClaimCheck::Physics(_))
+				&& !detail.findings.contains_key(&claim.id)
+		})
+		.count()
 }
 
-pub(super) fn offline_catalogue() -> Load<Page<CaseSummary>> {
+pub(super) fn offline_case(slug: &str, first_claim: Option<&str>) -> Load<CaseDetail> {
+	let find = || local_cases().into_iter().find(|case| case.slug == slug);
+
 	#[cfg(all(target_arch = "wasm32", feature = "native"))]
-	return offline(&"catalogue", || {
-		async {
-			let mut items = Vec::new();
-			for case in local_cases() {
-				if let Some(detail) = local_detail_native(case).await {
-					items.push(local_summary(detail));
-				}
-			}
-			Some(Page {
-				items,
+	return bundled_details(
+		&("case", slug, first_claim),
+		|| find().into_iter().collect(),
+		first_claim,
+	)
+	.pop()
+	.map_or(Load::Error, Load::Offline);
+	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
+	{
+		let _ = first_claim;
+		remember_keyed(&slug, || {
+			find()
+				.and_then(local_detail)
+				.map_or(Load::Error, Load::Offline)
+		})
+		.get()
+	}
+}
+
+pub(super) fn offline_catalogue() -> (Load<Page<CaseSummary>>, BTreeMap<String, usize>) {
+	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	{
+		let details = bundled_details(&"catalogue", local_cases, None);
+		let counts = details
+			.iter()
+			.filter_map(|detail| {
+				let count = uncomputed(detail);
+				(count > 0).then(|| (detail.document.slug.clone(), count))
+			})
+			.collect();
+		let page = Page {
+			items: details.into_iter().map(local_summary).collect(),
+			next_offset: None,
+		};
+		return (Load::Offline(page), counts);
+	}
+	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
+	{
+		let page = remember(|| {
+			Load::Offline(Page {
+				items: local_cases()
+					.into_iter()
+					.filter_map(local_detail)
+					.map(local_summary)
+					.collect(),
 				next_offset: None,
 			})
-		}
-	});
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
-	remember(|| {
-		Load::Offline(Page {
-			items: local_cases()
-				.into_iter()
-				.filter_map(local_detail)
-				.map(local_summary)
-				.collect(),
-			next_offset: None,
 		})
-	})
-	.get()
+		.get();
+		(page, BTreeMap::new())
+	}
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
-fn offline<T: Clone + Send + Sync + 'static, F: Future<Output = Option<T>> + 'static>(
+fn bundled_details(
 	key: &impl std::hash::Hash,
-	prepare: impl FnOnce() -> F,
-) -> Load<T> {
-	let slot = remember_keyed(key, || (Load::Loading, None::<super::compute::Task>));
+	documents: impl FnOnce() -> Vec<CaseDocument>,
+	first_claim: Option<&str>,
+) -> Vec<CaseDetail> {
+	let slot = remember_keyed(key, || {
+		let details = documents()
+			.into_iter()
+			.map(|document| {
+				CaseDetail {
+					document,
+					public: true,
+					findings: BTreeMap::new(),
+				}
+			})
+			.collect::<Vec<_>>();
+		(details, None::<super::compute::Task>)
+	});
 	if slot.with_untracked(|(_, task)| task.is_none()) {
-		let request = prepare();
+		let mut jobs = slot.with_untracked(|(details, _)| {
+			details
+				.iter()
+				.enumerate()
+				.flat_map(|(index, detail)| {
+					detail.document.claims.iter().filter_map(move |claim| {
+						if let ClaimCheck::Physics(check) = &claim.check {
+							Some((
+								index,
+								claim.id.clone(),
+								check.instrument,
+								check.inputs.clone(),
+							))
+						} else {
+							None
+						}
+					})
+				})
+				.collect::<Vec<_>>()
+		});
+		if let Some(first) = first_claim {
+			jobs.sort_by_key(|(_, id, ..)| id != first);
+		}
 		let task = super::compute::background(async move {
-			let result = request.await.map_or(Load::Error, Load::Offline);
-			slot.try_update(|(state, _)| *state = result);
+			for (index, id, instrument, inputs) in jobs {
+				// A failed evaluation leaves that claim uncomputed. Other claims
+				// still get their own verdicts, and the case remains readable.
+				if let Ok(finding) = super::compute::evaluate_native(instrument, &inputs).await {
+					slot.try_update(|(details, _)| details[index].findings.insert(id, finding));
+				}
+			}
 		});
 		slot.update(|(_, current)| *current = Some(task));
 	}
-	slot.with(|(state, _)| state.clone())
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "native"))]
-async fn local_detail_native(document: CaseDocument) -> Option<CaseDetail> {
-	let mut findings = BTreeMap::new();
-	for claim in &document.claims {
-		if let ClaimCheck::Physics(check) = &claim.check {
-			let finding = super::compute::evaluate_native(check.instrument, &check.inputs)
-				.await
-				.ok()?;
-			findings.insert(claim.id.clone(), finding);
-		}
-	}
-	Some(CaseDetail {
-		document,
-		public: true,
-		findings,
-	})
+	slot.with(|(details, _)| details.clone())
 }
 
 pub(super) fn retry<T, E>(query: QueryHandle<T, E>) -> impl Fn() + Send + Sync + 'static

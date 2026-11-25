@@ -37,8 +37,8 @@ pub struct ClaimRowModel {
 	pub place: String,
 	/// How many sources report it.
 	pub sources: u32,
-	/// The verdict at the reported values.
-	pub verdict: Verdict,
+	/// The verdict at the reported values, when the check has run.
+	pub verdict: Option<Verdict>,
 }
 
 impl ClaimRowModel {
@@ -50,7 +50,8 @@ impl ClaimRowModel {
 			"Claim {}: {}. {}. {}",
 			self.number,
 			self.title,
-			style(self.verdict).word,
+			self.verdict
+				.map_or("Not yet computed", |verdict| style(verdict).word),
 			self.difficulty
 		)
 	}
@@ -94,7 +95,10 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		]))
 		.test_id(format!("claim-{}", model.number))
 		.on_press(on_press)
-		.child(ring(model.number, model.verdict))
+		.child(ring(
+			model.number,
+			model.verdict.unwrap_or(Verdict::CantTell),
+		))
 		.child(
 			View()
 				.class("flex-1 gap-1")
@@ -114,7 +118,13 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		.child(
 			View()
 				.class("items-end gap-1.5")
-				.child(VerdictChip(model.verdict))
+				.child(model.verdict.map_or_else(
+					|| {
+						Text("Not yet computed")
+							.class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))
+					},
+					VerdictChip,
+				))
 				.child(Icon(Glyph::Chevron, 20, Tone::Ink3)),
 		)
 }
@@ -184,7 +194,7 @@ mod tests {
 			difficulty: "Real uncertainty: crosswind at the tower decides it".into(),
 			place: "Starbase, Texas".into(),
 			sources: 4,
-			verdict,
+			verdict: Some(verdict),
 		}
 	}
 
