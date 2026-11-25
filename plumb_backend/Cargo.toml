@@ -1,0 +1,15 @@
+[package]
+name = "plumb_backend"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+plumb_shared = { path = "../plumb_shared" }
+leptos = { version = "0.9.0-rc0", default-features = false }
+leptoskit = { workspace = true, features = ["server", "rpc-ssr", "db-sqlite"] }
+
+[lints]
