@@ -2,6 +2,7 @@
 
 mod assets;
 mod atlas;
+mod atlas_context;
 mod lk;
 
 use std::process::ExitCode;
