@@ -58,13 +58,13 @@ pub(super) fn pump(state: &Rc<RefCell<State>>) {
 		state_ref.downloads.0.push((request, controller.clone()));
 		wasm_bindgen_futures::spawn_local(async move {
 			let result = fetch(&window, request, &controller).await.ok().flatten();
-			complete(task, request, result);
+			complete(&task, request, result);
 		});
 	}
 }
 
 fn complete(
-	state: Weak<RefCell<State>>,
+	state: &Weak<RefCell<State>>,
 	request: TileRequest,
 	result: Option<(Observation, Vec<u8>)>,
 ) {

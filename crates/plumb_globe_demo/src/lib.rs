@@ -102,16 +102,7 @@ mod browser {
 				date.value_as_number() / 1000.0 + time.value_as_number(),
 				move |stats| {
 					timing.set_text_content(Some(&timing_text(stats)));
-					APP.with(|app| {
-						let source = app
-							.borrow()
-							.as_ref()
-							.and_then(|demo| demo.host.centre_imagery());
-						if *last_source.borrow() != source {
-							imagery.set_text_content(Some(&imagery_label(source.as_ref())));
-							last_source.replace(source);
-						}
-					});
+					update_imagery_readout(&imagery, &last_source);
 					advance_ascent();
 				},
 			)
@@ -194,6 +185,19 @@ mod browser {
 		});
 
 		Ok(())
+	}
+
+	fn update_imagery_readout(output: &Element, previous: &RefCell<Option<ImagerySource>>) {
+		let source = APP.with(|app| {
+			app.borrow()
+				.as_ref()
+				.and_then(|demo| demo.host.centre_imagery())
+		});
+
+		if *previous.borrow() != source {
+			output.set_text_content(Some(&imagery_label(source.as_ref())));
+			previous.replace(source);
+		}
 	}
 
 	fn imagery_label(source: Option<&ImagerySource>) -> String {
