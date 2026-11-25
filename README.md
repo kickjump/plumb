@@ -186,13 +186,16 @@ Generic MCP client JSON (`mcpServers`):
 ```
 
 Pass case JSON inline to the MCP tools, up to 256 KiB. The MCP server runs up
-to two engine calls at a time, with a 15-second limit per call. Use
-`example: true` for an instrument demonstration.
+to two engine calls at a time, with a 15-second limit per call. Engine workers
+exit when the MCP server goes away. Use `example: true` for an instrument
+demonstration. If all inputs stay fixed, robustness reports that the run
+says nothing about robustness and omits the percentages.
 
 Set `PLUMB_SERVER_URL` in the MCP server's `env` block to expose
 `server_list_public_cases` and `server_get_case`. When you also set
 `PLUMB_SERVER_TOKEN`, `server_get_case` can return private cases your account
-can read. Case text returned by a tool can reach your model provider.
+can read. The MCP server accepts up to two concurrent HTTP requests. Case text
+returned by a tool can reach your model provider.
 
 ### Local sign-in
 

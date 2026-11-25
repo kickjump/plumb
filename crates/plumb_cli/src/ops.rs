@@ -60,6 +60,7 @@ use crate::server::ServerClient;
 
 pub(crate) const MAX_CASE_BYTES: usize = 256 * 1024;
 const EXAMPLE_SOURCE_ID: &str = "engine-example";
+const NO_VARIATION: &str = "No inputs varied. This run says nothing about robustness.";
 
 /// Empty parameter object for tools that take no inputs.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
@@ -639,12 +640,8 @@ pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> 
 		.transpose()?;
 	let (upstream_request, upstream_output) = upstream.unzip();
 	let mut baseline = sampling_baseline(&spec, &inputs)?;
-	baseline.assumptions.push(Assumption {
-		key: None,
-		text: "Each varied value follows a triangular distribution that peaks at the central value of its range.".to_owned(),
-	});
 	// Use the engine's request decoder so new engine controls can supply their own defaults.
-	let request: RobustnessRequest = serde_json::from_value(serde_json::json!({
+	let mut request: RobustnessRequest = serde_json::from_value(serde_json::json!({
 		"instrument": input.instrument,
 		"inputs": inputs,
 		"vary": input.vary,
@@ -653,12 +650,61 @@ pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> 
 		"seed": input.seed,
 		"upstream": upstream_request,
 	}))?;
-	let result = robustness(&request)?;
+	let has_spread = sampling_has_spread(
+		&spec,
+		&request.inputs,
+		request.vary.as_deref(),
+		&request.ranges,
+	) || request.upstream.as_ref().is_some_and(|upstream| {
+		sampling_has_spread(
+			&describe(upstream.instrument),
+			&upstream.inputs,
+			upstream.vary.as_deref(),
+			&upstream.ranges,
+		)
+	});
+	if !has_spread {
+		// One draw still validates the ranges and records any single-value overrides.
+		request.samples = 1;
+	}
+	let mut result = robustness(&request)?;
+	if result.varied.iter().any(|input| input.range.is_spread()) {
+		baseline.assumptions.push(Assumption {
+			key: None,
+			text: "Each varied value follows a triangular distribution that peaks at the central value of its range.".to_owned(),
+		});
+	} else {
+		result.samples = 0;
+		result.counts = plumb_engine::analysis::VerdictCounts::default();
+		result.share_of_samples_holding = None;
+		result.share_of_samples_holding_comfortably = None;
+		NO_VARIATION.clone_into(&mut result.summary);
+		"Robustness requires a range of possible values for at least one input."
+			.clone_into(&mut result.meaning);
+	}
 	Ok(RobustnessOutput {
 		robustness: result,
 		example: input.example,
 		baseline,
 		upstream: upstream_output,
+	})
+}
+
+fn sampling_has_spread(
+	spec: &InstrumentSpec,
+	fixed: &Inputs,
+	vary: Option<&[String]>,
+	ranges: &BTreeMap<String, Span>,
+) -> bool {
+	spec.inputs.iter().any(|input| {
+		if let Some(range) = ranges.get(&input.key) {
+			return range.is_spread();
+		}
+		let selected = vary.map_or_else(
+			|| input.role == InputRole::Quantity && fixed.get(&input.key).is_none(),
+			|keys| keys.contains(&input.key),
+		);
+		selected && input.plausible.is_spread()
 	})
 }
 
@@ -777,7 +823,10 @@ fn sampling_baseline(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Baseline>
 			Ok(Baseline {
 				inputs: resolved,
 				defaulted,
-				assumptions: Vec::new(),
+				assumptions: vec![Assumption {
+					key: None,
+					text: "The starting combination could not be evaluated. Model assumptions can differ between combinations that the instrument can evaluate.".to_owned(),
+				}],
 				limits: spec.limits.clone(),
 				baseline_error: Some(error.to_string()),
 			})
