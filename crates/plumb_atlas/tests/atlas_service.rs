@@ -43,6 +43,7 @@ use plumb_atlas::ingest::SOURCE_NASA_GIBS;
 use plumb_atlas::ingest::SOURCE_OSM_OVERPASS;
 use plumb_atlas::ingest::ingest_osm_history;
 use plumb_atlas::ingest::ingest_terrain_area;
+use plumb_atlas::ingest::record_coverage;
 use plumb_atlas::ingest::register_runtime;
 use plumb_atlas::ingest::seed_builtin_sources;
 use plumb_atlas::ingest::tile_key;
@@ -236,9 +237,10 @@ async fn rpc_post(addr: SocketAddr, operation: &str, args: Value) -> (u16, Strin
 
 #[test]
 fn atlas_public_rpc_operations_are_read_only() {
-	let operations = rpc::spec::descriptors()
+	let operations = rpc::server::registrations_in(Some(SERVICE))
+		.unwrap()
 		.into_iter()
-		.filter(|operation| operation.service == Some(SERVICE))
+		.filter(|operation| !operation.is_builtin())
 		.collect::<Vec<_>>();
 	assert!(
 		operations
@@ -247,7 +249,7 @@ fn atlas_public_rpc_operations_are_read_only() {
 	);
 	let writes = operations
 		.into_iter()
-		.filter(|operation| operation.kind.as_str() != "query")
+		.filter(|operation| operation.kind != rpc::Kind::Query)
 		.map(|operation| operation.name)
 		.collect::<Vec<_>>();
 	assert_eq!(writes, [] as [&str; 0]);
@@ -1000,7 +1002,6 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 	use plumb_atlas::ground_wire::GroundCapture;
 	use plumb_atlas::ingest::StoreTileParams;
 	use plumb_atlas::ingest::ensure_builtin_source;
-	use plumb_atlas::ingest::record_coverage;
 	use plumb_atlas::ingest::store_tile;
 	use plumb_atlas::schema::AtlasCoverage;
 	use plumb_atlas::schema::NewAtlasGroundPhoto;
@@ -1112,7 +1113,7 @@ async fn record_photo_test_coverage(
 	acquired: DateTime<Utc>,
 ) {
 	for layer in ["ground-jpeg-v1", "sentinel-test-other-layer"] {
-		plumb_atlas::ingest::record_coverage(
+		record_coverage(
 			tx,
 			source,
 			layer,
