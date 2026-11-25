@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Plumb globe</title>
+  <link rel="icon" href="data:,">
+
+  <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types">
+  <link data-trunk rel="copy-dir" href="../../assets/generated/globe">
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 15px/1.4 system-ui, sans-serif;
+      background: #000;
+      color: #edf0f3;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    canvas { display: block; width: 100vw; height: 100dvh; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+
+    header, footer { position: fixed; inset-inline: max(1rem, env(safe-area-inset-left)); }
+    header {
+      top: max(1rem, env(safe-area-inset-top));
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      pointer-events: none;
+    }
+
+    h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: .08em; }
+    header output { text-align: right; }
+    .instrument, .credits { color: #afb7bf; font: .75rem/1.5 ui-monospace, monospace; }
+    .controls {
+      width: min(100%, 34rem);
+      margin: 0 auto;
+      padding: .9rem 1rem;
+      border: 1px solid #333a42;
+      border-radius: .8rem;
+      background: rgb(18 23 28 / .92);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    footer { bottom: max(.8rem, env(safe-area-inset-bottom)); }
+    label { font-weight: 500; }
+    .time-control { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
+    input[type="range"] { width: 100%; margin: 0; accent-color: #93c9fb; }
+    select {
+      margin-inline-start: .45rem;
+      padding: .4rem .5rem;
+      border: 1px solid #485460;
+      border-radius: .35rem;
+      background: #222a32;
+      color: inherit;
+      font: inherit;
+    }
+    select:focus-visible, input:focus-visible { outline: 2px solid #a4d4fc; outline-offset: 3px; }
+    .credits { margin: .6rem 0 0; text-align: center; }
+    #status {
+      position: fixed;
+      inset: 46% 1rem auto;
+      text-align: center;
+      padding: .5rem;
+      pointer-events: none;
+    }
+
+    @media (max-width: 32rem) {
+      .controls { gap: .7rem; padding: .75rem; }
+      label { font-size: .81rem; }
+      select { margin-inline-start: .2rem; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="earth" aria-label="Interactive view of Earth"></canvas>
+  <header>
+    <h1>Plumb globe</h1>
+    <output id="timing" class="instrument" title="Animation interval and CPU submission time"></output>
+  </header>
+  <p id="status" role="status">Loading Earth…</p>
+  <footer>
+    <section class="controls" aria-label="Globe controls">
+      <div class="time-control">
+        <label for="time">Sun position</label>
+        <output id="utc" class="instrument" for="time">20 Mar 2024 · 15:00 UTC</output>
+        <input id="time" type="range" min="0" max="86340" step="60" value="54000" disabled>
+      </div>
+      <label for="quality">Quality
+        <select id="quality" disabled>
+          <option value="high">High</option>
+          <option value="low">Low</option>
+        </select>
+      </label>
+    </section>
+    <p class="credits">Imagery NASA Earth Observatory · Relief GEBCO / BODC</p>
+  </footer>
+</body>
+</html>
