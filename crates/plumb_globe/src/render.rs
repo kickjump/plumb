@@ -2,12 +2,23 @@ use bytemuck::Pod;
 use bytemuck::Zeroable;
 
 use crate::Camera;
+use crate::ImageryRequests;
+use crate::ImagerySource;
+use crate::Observation;
+use crate::Position;
+use crate::TileAddress;
+use crate::TileRequest;
 use crate::Viewpoint;
 use crate::atmosphere::HEIGHT;
 use crate::atmosphere::optical_columns;
 use crate::camera::Frame;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::SCALE;
+use crate::imagery::Decoded;
+use crate::imagery::Stream;
+use crate::imagery::ViewLevels;
+use crate::imagery::{self};
+use crate::imagery_atlas::Atlas;
 use crate::overlay_render::OverlayRenderer;
 use crate::stars::Stars;
 use crate::stars::earth_rotation;
@@ -24,6 +35,7 @@ pub enum Quality {
 }
 
 /// North-up equirectangular textures with Greenwich at the horizontal midpoint.
+#[derive(Clone)]
 pub struct TextureSet {
 	/// sRGB day imagery.
 	pub day: wgpu::TextureView,
@@ -94,6 +106,9 @@ pub struct Globe {
 	earth_sampler: wgpu::Sampler,
 	column_sampler: wgpu::Sampler,
 	columns: wgpu::TextureView,
+	textures: TextureSet,
+	imagery: Option<(Stream, Atlas)>,
+	date: Option<time::Date>,
 	pub(crate) camera: Camera,
 	pub(crate) overlays: OverlayRenderer,
 	quality: Quality,
@@ -111,6 +126,7 @@ struct Uniform {
 	forward: [f32; 4],
 	right: [f32; 4],
 	up: [f32; 4],
+	imagery: [f32; 4],
 }
 
 impl Globe {
@@ -154,6 +170,7 @@ impl Globe {
 			[&earth_sampler, &column_sampler],
 			textures,
 			&columns,
+			[&textures.day, &textures.surface],
 		);
 
 		Self {
@@ -165,6 +182,9 @@ impl Globe {
 			earth_sampler,
 			column_sampler,
 			columns,
+			textures: textures.clone(),
+			imagery: None,
+			date: imagery::utc_date(unix_seconds),
 			camera,
 			overlays: OverlayRenderer::new(device, format),
 			quality: Quality::default(),
@@ -195,6 +215,7 @@ impl Globe {
 		if unix_seconds.is_finite() {
 			let sun = sun_direction(unix_seconds);
 			let rotation = earth_rotation(unix_seconds);
+			self.date = imagery::utc_date(unix_seconds);
 
 			if self.sun != sun || self.sky_rotation != rotation {
 				self.sun = sun;
@@ -229,20 +250,171 @@ impl Globe {
 
 	/// Replaces the surface imagery and requests a new frame.
 	pub fn set_textures(&mut self, textures: &TextureSet) {
+		self.textures = textures.clone();
+		self.rebind_textures();
+	}
+
+	fn rebind_textures(&mut self) {
+		let tile_views = self.imagery.as_ref().map_or(
+			[&self.textures.day, &self.textures.surface],
+			|(_, atlas)| [&atlas.tiles_view, &atlas.page_view],
+		);
 		self.bindings = bind_group(
 			&self.device,
 			&self.pipeline,
 			&self.uniform,
 			[&self.earth_sampler, &self.column_sampler],
-			textures,
+			&self.textures,
 			&self.columns,
+			tile_views,
 		);
 		self.camera.invalidate();
+	}
+
+	/// Enables dated GIBS imagery. The host takes requests with `imagery_requests`,
+	/// downloads and decodes each tile, then returns it with `finish_tile`.
+	/// Requires a device with at least 4096 × 4096 textures.
+	/// Returns false when the device cannot hold the atlas.
+	pub fn enable_imagery(&mut self) -> bool {
+		if self.device.limits().max_texture_dimension_2d < 4096 {
+			return false;
+		}
+
+		if self.imagery.is_none() {
+			self.imagery = Some((
+				Stream::new(imagery::capacity(Quality::High)),
+				Atlas::new(&self.device),
+			));
+			self.rebind_textures();
+		}
+
+		true
+	}
+
+	/// Updates the request queue to match the current camera and UTC time.
+	/// It also queues at most one finished tile upload for the next submission.
+	pub fn imagery_requests(&mut self) -> ImageryRequests {
+		self.update_imagery(false)
+	}
+
+	pub(crate) fn update_imagery(&mut self, fade_in: bool) -> ImageryRequests {
+		let Some((stream, atlas)) = self.imagery.as_mut() else {
+			return ImageryRequests::default();
+		};
+		let Some(date) = self.date else {
+			return ImageryRequests::default();
+		};
+		let (levels, requests) = stream.update(
+			&self.camera,
+			date,
+			self.sun,
+			imagery::capacity(self.quality),
+			|tile| atlas.contains(tile),
+		);
+
+		if atlas.levels != levels {
+			atlas.levels = levels;
+			self.camera.invalidate();
+		}
+
+		atlas.update(|tile| stream.wants(tile));
+
+		if let Some(tile) = stream.take() {
+			atlas.upload(&self.queue, tile, fade_in);
+			self.camera.invalidate();
+		}
+
+		if atlas.flush(&self.queue) {
+			self.camera.invalidate();
+		}
+
+		requests
+	}
+
+	/// Supplies decoded 512 × 512 RGBA8 texels and the actual GIBS response metadata.
+	/// Pass `None` for unavailable, failed or unusable downloads.
+	pub fn finish_tile(&mut self, request: TileRequest, result: Option<(Observation, Vec<u8>)>) {
+		if let Some((stream, _)) = self.imagery.as_mut() {
+			stream.finish(
+				request,
+				result.map(|(observation, pixels)| {
+					Decoded {
+						observation,
+						pixels,
+					}
+				}),
+			);
+			self.camera.invalidate();
+		}
+	}
+
+	/// Returns the main imagery source at a geodetic point after the last request
+	/// update. At filtered boundaries neighbouring texels may also contribute.
+	#[must_use]
+	pub fn imagery_at(&self, position: Position) -> ImagerySource {
+		let sun_cosine =
+			crate::earth::direction(position.latitude, position.longitude).dot(self.sun);
+		let night = sun_cosine <= 0.0;
+		let fallback = if night {
+			ImagerySource::NightComposite
+		} else {
+			ImagerySource::BlueMarble
+		};
+		let Some((_, atlas)) = &self.imagery else {
+			return fallback;
+		};
+		let ViewLevels {
+			base,
+			day,
+			night: night_level,
+		} = atlas.levels;
+		let levels = if night {
+			[night_level; 4]
+		} else {
+			[day, base, 2, 0]
+		};
+
+		for level in levels {
+			if night && level == 0 {
+				break;
+			}
+
+			if let Some((address, uv)) = TileAddress::locate(level, position)
+				&& let Some((observation, previous_day)) = atlas
+					.coverage(address, night)
+					.and_then(|c| c.observation(uv))
+			{
+				let observation = observation.clone();
+				return if night {
+					ImagerySource::BlackMarble { observation, level }
+				} else {
+					ImagerySource::Daily {
+						observation,
+						level,
+						previous_day,
+					}
+				};
+			}
+		}
+
+		fallback
 	}
 
 	/// Returns whether the host should draw another frame.
 	pub fn needs_frame(&self) -> bool {
 		self.camera.needs_frame()
+			|| self.has_pending_imagery_uploads()
+			|| self
+				.imagery
+				.as_ref()
+				.is_some_and(|(_, atlas)| atlas.fading())
+	}
+
+	/// Reports whether completed downloads still need to be queued for upload.
+	pub fn has_pending_imagery_uploads(&self) -> bool {
+		self.imagery
+			.as_ref()
+			.is_some_and(|(stream, _)| stream.has_uploads())
 	}
 
 	/// Draws a complete frame into the supplied view.
@@ -268,6 +440,10 @@ impl Globe {
 			..
 		} = camera_frame;
 		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
+		let imagery = self.imagery.as_ref().map_or([0.0; 4], |(_, atlas)| {
+			let ViewLevels { base, day, night } = atlas.levels;
+			[f32::from(base), f32::from(day), f32::from(night), 1.0]
+		});
 		let frame = Uniform {
 			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
 			sun: self
@@ -288,6 +464,7 @@ impl Globe {
 				})
 				.as_vec4()
 				.to_array(),
+			imagery,
 		};
 		self.queue
 			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
@@ -364,6 +541,7 @@ fn bind_group(
 	samplers: [&wgpu::Sampler; 2],
 	textures: &TextureSet,
 	columns: &wgpu::TextureView,
+	tile_views: [&wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
 	use wgpu::BindingResource::Sampler;
 	use wgpu::BindingResource::TextureView;
@@ -399,6 +577,14 @@ fn bind_group(
 			wgpu::BindGroupEntry {
 				binding: 6,
 				resource: TextureView(columns),
+			},
+			wgpu::BindGroupEntry {
+				binding: 7,
+				resource: TextureView(tile_views[0]),
+			},
+			wgpu::BindGroupEntry {
+				binding: 8,
+				resource: TextureView(tile_views[1]),
 			},
 		],
 	})
@@ -453,3 +639,7 @@ pub(crate) fn upload_rgba(
 	);
 	texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "render_imagery_test.rs"]
+mod imagery_test;
