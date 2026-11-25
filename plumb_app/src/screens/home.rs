@@ -220,6 +220,7 @@ mod tests {
 			items: vec![data::local_summary(detail)],
 			next_offset: None,
 		};
+		assert_eq!(page.items[0].verdicts.cant_tell, 1);
 		let mut tester = WidgetTester::new(
 			move || {
 				HomeScreen(

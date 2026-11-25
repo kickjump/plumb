@@ -280,15 +280,20 @@ pub fn MomentStamp(
 }
 
 #[component]
-pub fn BobRod(findings: Vec<(Verdict, Option<Lean>)>) -> Element {
+pub fn BobRod(findings: Vec<(Option<Verdict>, Option<Lean>)>) -> Element {
 	View().class("gap-1").child(ink::rod(493, 270.0)).child(
 		View()
 			.class("flex-row flex-wrap gap-x-2 gap-y-1")
 			.children(findings.into_iter().map(|(verdict, lean)| {
-				View()
-					.class("items-center")
-					.child(PlumbBob(verdict, 32, lean))
-					.child(verdict::verdict_chip(verdict, false, false))
+				verdict.map_or_else(
+					|| Caption("Not yet computed".into()),
+					|verdict| {
+						View()
+							.class("items-center")
+							.child(PlumbBob(verdict, 32, lean))
+							.child(verdict::verdict_chip(verdict, false, false))
+					},
+				)
 			})),
 	)
 }

@@ -72,12 +72,14 @@ fn local_detail(document: CaseDocument) -> Option<CaseDetail> {
 pub(super) fn local_summary(detail: CaseDetail) -> CaseSummary {
 	let mut verdicts = VerdictCounts::default();
 	for claim in &detail.document.claims {
-		verdicts.add(
-			detail
-				.findings
-				.get(&claim.id)
-				.map_or(Verdict::CantTell, |finding| finding.verdict),
-		);
+		match &claim.check {
+			ClaimCheck::Evidence(_) => verdicts.add(Verdict::CantTell),
+			ClaimCheck::Physics(_) => {
+				if let Some(finding) = detail.findings.get(&claim.id) {
+					verdicts.add(finding.verdict);
+				}
+			}
+		}
 	}
 	let CaseDocument {
 		slug,

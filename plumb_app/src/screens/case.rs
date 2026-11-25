@@ -320,9 +320,8 @@ fn CaseScreen(
 				ClaimCheck::Physics(_) => finding.map(|finding| finding.verdict),
 				ClaimCheck::Evidence(_) => Some(Verdict::CantTell),
 			};
-			let bob = verdict.unwrap_or(Verdict::CantTell);
 			verdicts.push((
-				bob,
+				verdict,
 				finding
 					.and_then(|finding| finding.margins.first())
 					.map(|margin| Lean::from_utilisation(margin.utilisation)),
@@ -340,7 +339,7 @@ fn CaseScreen(
 					globe::pin_id(index),
 					(index + 1).to_string(),
 					claim.statement.clone(),
-					bob,
+					verdict.unwrap_or(Verdict::CantTell),
 					open.clone(),
 				));
 			}
@@ -427,7 +426,7 @@ fn CaseHead(
 	document: &CaseDocument,
 	counts: VerdictCounts,
 	uncomputed: usize,
-	verdicts: Vec<(Verdict, Option<Lean>)>,
+	verdicts: Vec<(Option<Verdict>, Option<Lean>)>,
 	tab: Tab,
 	open_tab: impl Fn(Tab) + Send + Sync + 'static,
 ) -> Element {
@@ -684,7 +683,13 @@ mod tests {
 			900.0,
 		)
 		.unwrap();
-		assert!(tester.get_by_text("Not yet computed").is_ok());
+		assert!(
+			tester
+			.get_by_text(
+				"0 hold · 0 strained · 0 breaks · 1 can't tell · 1 not yet computed · sample data, illustrative",
+			)
+				.is_ok()
+		);
 		tester.tap(&Finder::test_id("claim-1")).unwrap();
 		assert!(tester.get_by_text("Verdict not yet computed.").is_ok());
 		assert!(matches!(navigation.current(), Route::ClaimRoute(_)));
