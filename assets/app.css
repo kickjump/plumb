@@ -1,3 +1,21 @@
 body {
 	margin: 0;
 }
+
+#plumb-home {
+	height: 100dvh;
+}
+
+#plumb-globe {
+	display: block;
+}
+
+#plumb-globe-status,
+#plumb-launch-site {
+	pointer-events: none;
+}
+
+#plumb-launch-site {
+	visibility: hidden;
+	white-space: nowrap;
+}
