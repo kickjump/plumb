@@ -242,6 +242,7 @@ pub fn MomentStamp(
 	wide_panel: bool,
 	detent: Detent,
 ) -> Element {
+	const TAG_POSITION: &str = "absolute top-[68px] left-3 min-[760px]:top-6";
 	let position = if wide_panel {
 		"min-[760px]:left-[668px]"
 	} else {
@@ -286,36 +287,42 @@ pub fn MomentStamp(
 		},
 		|label| label.caption.clone(),
 	);
-	let photo_steps = globe.zip(imagery).and_then(|(globe, imagery)| {
-		(imagery.previous || imagery.next).then(|| {
-			View().class("flex-row gap-3").children(
-				[
-					(false, imagery.previous, "Earlier photo"),
-					(true, imagery.next, "Later photo"),
-				]
-				.into_iter()
-				.filter(|(_, available, _)| *available)
-				.map(|(later, _, text)| {
-					Pressable(text)
-						.class("min-h-8 justify-center")
-						.on_press(move || globe.step_ground_photo(later))
-						.child(Caption(text.into()))
-				}),
-			)
-		})
-	});
+	let position = classes(&[TAG_POSITION, position, phone, color::SURFACE.bg]);
+	if web_viewport {
+		let expanded = remember_keyed(&(&place, &moment), || false);
+		if let Some((globe, label)) = globe.zip(imagery) {
+			if let Some(photo) = label.photograph {
+				return GroundPhotoTag(position, place, photo, globe, expanded);
+			}
+			if label.missing {
+				return View()
+					.id("plumb-map-moment")
+					.class(classes(&[
+						&position,
+						"gap-2 px-4 py-3 max-w-[calc(100vw-1.5rem)] min-[760px]:max-w-80",
+					]))
+					.child(ink::dashed_slip())
+					.child(lettering::lettering(
+						"No ground photograph".into(),
+						19,
+						color::INK,
+					))
+					.child(Caption("No ground photograph collected here".into()))
+					.child(Caption(moment))
+					.child(Caption(label.caption));
+			}
+		}
+	}
 	View()
 		.id("plumb-map-moment")
 		.class(classes(&[
-			"absolute top-[68px] left-3 px-3 py-2 flex-row items-center gap-2 min-[760px]:top-6",
+			&position,
+			"px-3 py-2 flex-row items-center gap-2",
 			if web_viewport {
 				"max-w-[calc(100vw-1.5rem)] min-[760px]:max-w-72"
 			} else {
 				""
 			},
-			position,
-			phone,
-			color::SURFACE.bg,
 		]))
 		.child(ink::frame(240.0, 72.0, ink::NOTE, 72, None))
 		.child(Icon(Glyph::Clock, 20, Tone::Ink2))
@@ -328,9 +335,211 @@ pub fn MomentStamp(
 					Tone::Ink.class(),
 				])))
 				.child(Caption(place))
-				.child(Caption(image_caption))
-				.children(photo_steps),
+				.child(Caption(image_caption)),
 		)
+}
+
+#[component]
+fn GroundPhotoTag(
+	position: String,
+	place: String,
+	photo: crate::globe::PhotoReadout,
+	globe: crate::globe::GlobeHandle,
+	expanded: RwSignal<bool>,
+) -> Element {
+	let open = expanded.get();
+	let summary = Pressable(if open {
+		"Close ground photograph details"
+	} else {
+		"Open ground photograph details"
+	})
+	.test_id("ground-photo-details")
+	.class("text-left px-3 py-2 items-start gap-1")
+	.aria_pressed(open)
+	.on_press(move || expanded.set(!open))
+	.child(
+		View()
+			.class("flex-row items-center gap-2")
+			.child(GapRing(photo.gap.clone()))
+			.child(Caption(photo.relation.clone())),
+	)
+	.child(Text(photo.date.clone()).class(classes(&[
+		Step::Sm.class(),
+		Weight::Bold.class(),
+		Tone::Ink.class(),
+	])))
+	.child(Caption(format!("{} · {}", photo.source, photo.sharpness)))
+	.child(Caption(photo.moment.clone()))
+	.child(Caption(
+		if open {
+			"Hide capture details"
+		} else {
+			"Capture timeline and light"
+		}
+		.into(),
+	));
+	let card = View()
+		.id("plumb-map-moment")
+		.class(classes(&[&position, "w-80 max-w-[calc(100vw-1.5rem)]"]))
+		.child(ink::frame(320.0, 132.0, ink::NOTE, 72, None))
+		.child(summary)
+		.children(photo.mixed.as_ref().map(|mix| {
+			View()
+				.test_id("ground-mixed-dates")
+				.class("px-3 pb-2 gap-1")
+				.child(Text("Two pictures, two dates").class(classes(&[
+					Step::Sm.class(),
+					Weight::Bold.class(),
+					Tone::Ink.class(),
+				])))
+				.child(Caption(format!("Inside the dashed edge · {}", mix.inside)))
+				.child(Caption(format!("Outside · {}", mix.outside)))
+		}))
+		.children(photo.shadows.then(|| {
+			View()
+				.class("px-3 pb-2 gap-1")
+				.test_id("ground-shadow-labels")
+				.child(Caption(format!(
+					"Paper hatch · computed shadow for {}",
+					photo.shadow_time
+				)))
+				.child(Caption(format!(
+					"The photograph's own shadow · as photographed · {}",
+					photo.source
+				)))
+		}));
+	card.children(open.then(|| GroundPhotoDetails(place, photo, globe)))
+}
+
+#[component]
+fn GapRing(gap: String) -> Element {
+	View()
+		.class("relative shrink-0 min-w-24 h-11 items-center justify-center px-3")
+		.child(ink::ellipse(126.0, 46.0, ink::THEME.ink(), None, 804))
+		.child(lettering::lettering(gap, 24, color::INK))
+}
+
+#[component]
+fn GroundPhotoDetails(
+	place: String,
+	photo: crate::globe::PhotoReadout,
+	globe: crate::globe::GlobeHandle,
+) -> Element {
+	let computed = photo.shadows;
+	let shadow_label = format!("Shadows for {}, computed", photo.shadow_time);
+	let step = |later, date: Option<String>| {
+		let direction = if later { "Later" } else { "Earlier" };
+		let enabled = date.is_some();
+		let label = date.map_or_else(
+			|| format!("No {} photo", direction.to_ascii_lowercase()),
+			|date| format!("{direction}: {date}"),
+		);
+		ActionButton(label, ButtonKind::Secondary, enabled, move || {
+			globe.step_ground_photo(later)
+		})
+		.class("flex-1")
+	};
+	let light = Pressable(shadow_label.clone())
+		.class("flex-row gap-2 items-center min-h-11")
+		.test_id("ground-computed-shadows")
+		.aria_pressed(computed)
+		.on_press(move || globe.set_ground_shadows(!computed))
+		.child(
+			View()
+				.class("relative w-7 h-7 items-center justify-center")
+				.child(ink::frame(28.0, 28.0, ink::CONTROL, 927, None))
+				.children(computed.then(|| Text("✓").class(color::INK.text))),
+		)
+		.child(Caption(shadow_label));
+	View()
+		.test_id("ground-photo-readout")
+		.class(classes(&[
+			"relative gap-2 overflow-y-auto max-h-[40dvh] min-[760px]:max-h-[65dvh] px-3 py-3",
+			color::SURFACE.bg,
+		]))
+		.child(ink::frame(320.0, 460.0, ink::NOTE, 226, None))
+		.child(Caption(format!("Place · {place}")))
+		.child(lettering::heading("Ground photograph".into(), 23, 2))
+		.child(CaptureRuler(photo.timeline, photo.gap))
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(step(false, photo.earlier))
+				.child(step(true, photo.later)),
+		)
+		.child(Caption(
+			"Stepping changes the photograph, never the moment.".into(),
+		))
+		.child(Caption(photo.cloud))
+		.child(Caption(photo.credit))
+		.child(lettering::lettering("Light".into(), 18, color::INK))
+		.child(Caption(
+			"The photograph keeps its own light, as photographed.".into(),
+		))
+		.child(light)
+		.child(Caption(format!(
+			"{} · paper hatch from map heights",
+			photo.solar_position
+		)))
+}
+
+#[component]
+fn CaptureRuler(strip: crate::globe::CaptureStrip, gap: String) -> Element {
+	use leptoskit_skribble::skribble_core::InkDrawing;
+	use leptoskit_skribble::skribble_core::InkScaling;
+
+	let mut drawing = InkDrawing::new(320.0, 69.0, InkScaling::Stretch);
+	let pen = ink::THEME.ink();
+	let moment = strip.moment;
+	let photo = strip.photo;
+	drawing.push_fill(
+		format!("M{} 30h8v24h-8Z", photo - 4),
+		ink::tone(color::SURFACE_2),
+	);
+	let mut marks = String::new();
+	for (start, end, height) in strip.marks {
+		use std::fmt::Write as _;
+		let _ = write!(
+			marks,
+			"M{} 54L{start} {}H{end}L{} 54Z",
+			start - 1,
+			54 - height,
+			end + 1
+		);
+	}
+	drawing.push_fill(marks, pen);
+	drawing.push_stroke(
+		"M15 54Q105 55 175 54T305 54 M15 54v4 M88 54v4 M160 54v4 M232 54v4 M305 54v4".into(),
+		pen,
+		ink::NOTE,
+	);
+	let mut span = format!("M{photo} 8v7 M{moment} 8v7");
+	let (first, last) = (photo.min(moment), photo.max(moment));
+	for x in (first..last).step_by(8) {
+		use std::fmt::Write as _;
+		let _ = write!(span, "M{x} 11H{}", (x + 4).min(last));
+	}
+	drawing.push_stroke(span, pen, ink::NOTE);
+	drawing.push_fill(
+		format!("M{} 54a10 10 0 1 1 20 0a10 10 0 1 1 -20 0Z", moment - 10),
+		ink::THEME.paper(),
+	);
+	drawing.push_stroke(
+		format!(
+			"M{} 54a10 10 0 1 1 20 0a10 10 0 1 1 -20 0Z M{} 50q-7 -3 -7 4t7 4",
+			moment - 10,
+			moment + 3
+		),
+		pen,
+		ink::CONTROL,
+	);
+	View()
+		.test_id("ground-capture-strip")
+		.class("gap-1")
+		.child(View().class("items-end").child(Caption(if gap == "Within range" { gap } else { format!("{gap} apart") })))
+		.child(View().class("relative h-16").child(leptoskit_skribble::ink::layer(&drawing).aria_hidden(true)))
+		.child(View().class("flex-row justify-between").child(Caption(strip.start)).child(Caption(strip.end)))
+		.child(Caption("Each mark is a collected photograph. The taller the mark, the sharper the photograph. The ringed C is the selected moment.".into()))
 }
 
 #[component]

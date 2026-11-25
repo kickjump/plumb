@@ -147,7 +147,8 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
     let ground = in.material == 0u;
     let building = in.material == 1u || in.material == 2u;
     let sketch = place.parameters.z > 0.5;
-    let observed_context = !sketch && frame.photo.x > 0.0 && frame.photo.w < 0.5;
+    let predict = frame.photo.w == 1.0 || frame.photo.w == 3.0;
+    let observed_context = !sketch && frame.photo.x > 0.0 && frame.photo.w != 1.0;
     var pencil = 0.0;
     var pencil_width = 0.0;
     if sketch {
@@ -163,7 +164,7 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
         photo = ground_photograph(photo_angles);
         // Opaque photo pixels need no modeled reflectance, horizon light or shadow lookup.
         if photo.a >= 0.999 && place.parameters.x >= 0.58 && in.opacity >= 0.999
-            && frame.photo.w < 0.5 && place.comparison.z == 0u {
+            && !predict && place.comparison.z == 0u {
             return vec4f(display_photo(photo.rgb), 1.0);
         }
     }
@@ -183,7 +184,7 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
     // stripes from the coarse DEM. Keep flat-ground shadow measurements unbiased.
     let relief_bias = select(0.0, place.origin.w * smoothstep(0.025, 0.24, 1.0 - dot(normal, up)), ground);
     var shadow = 1.0;
-    if frame.photo.y < 0.0 || frame.photo.w > 0.5 {
+    if frame.photo.y < 0.0 || predict {
         shadow = light_at(local + normal * relief_bias, direct);
     }
     let old = ground || present(in.interval, place.times.zw);
@@ -218,8 +219,17 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
         color = photograph_and_context(photo_angles, photo) * photo_exposure(up);
         let phase = fract((in.pixel.x + in.pixel.y) / 9.0);
         let strokes = 1.0 - smoothstep(0.045, 0.16, abs(phase - 0.5));
-        let prediction = frame.photo.w * smoothstep(0.38, 0.78, 1.0 - shadow) * strokes * 0.32;
-        color = mix(color, vec3f(0.035, 0.67, 0.94), prediction);
+        if frame.photo.w == 3.0 {
+            let strength = 1.0 - shadow;
+            let covered = photo.a * smoothstep(0.38, 0.67, strength);
+            let edge = 1.0 - smoothstep(0.04, 0.18, abs(strength - 0.59));
+            let casing = 1.0 - smoothstep(0.11, 0.23, abs(phase - 0.5));
+            color = mix(color, vec3f(0.012, 0.008, 0.018), covered * max(casing, edge) * 0.49);
+            color = mix(color, vec3f(0.91, 0.81, 0.69), covered * max(strokes, edge) * 0.60);
+        } else if frame.photo.w == 1.0 {
+            let prediction = smoothstep(0.38, 0.78, 1.0 - shadow) * strokes * 0.32;
+            color = mix(color, vec3f(0.035, 0.67, 0.94), prediction);
+        }
     } else if ground {
         let radius = length(physical / scale) / RADIUS_M;
         let transmission = transmit(densities(0.5 * (radius + length(frame.eye.xyz))) * distance);

@@ -350,8 +350,12 @@ impl Camera {
 	}
 
 	pub(crate) fn focus_pixel(&self) -> DVec2 {
-		let (start, end) = self.insets.bounds(self.viewport);
+		let (start, end) = self.view_bounds();
 		(start + end) * 0.5
+	}
+
+	pub(crate) fn view_bounds(&self) -> (DVec2, DVec2) {
+		self.insets.bounds(self.viewport)
 	}
 
 	pub(crate) fn frame(&self) -> Frame {

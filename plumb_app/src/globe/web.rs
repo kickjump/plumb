@@ -18,6 +18,7 @@ use plumb_globe::Camera;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
 use plumb_globe::EQUATORIAL_RADIUS;
+use plumb_globe::GroundLighting;
 use plumb_globe::ImagerySource;
 use plumb_globe::Path;
 use plumb_globe::PathPoint;
@@ -65,6 +66,13 @@ const ATLAS_BASE: &str = "/_leptoskit/services/atlas";
 const INSTANT_WIDTH: f64 = 768.0;
 const STANDARD_WIDTH: f64 = 4096.0;
 const CASE_APPROACH: f64 = 3_500.0;
+const GROUND_MARK: u32 = u32::MAX;
+const GROUND_MARK_STYLE: StrokeStyle = StrokeStyle {
+	core: [0xff, 0xfa, 0xf0, 0xff],
+	casing: [0x1b, 0x16, 0x22, 0xe6],
+	width: 1.9,
+	casing_width: 1.4,
+};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r##"
 export function layoutSceneLabels() {
@@ -152,6 +160,15 @@ struct Session {
 	frame_size: Cell<[f64; 2]>,
 	approach: Cell<Option<(Viewpoint, f64)>>,
 	readout: RefCell<Option<(GroundReadout, Option<ImagerySource>)>>,
+	ground_mark: Cell<GroundMark>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum GroundMark {
+	#[default]
+	None,
+	Footprint([f64; 4], f64),
+	Missing(i32, i32, f64),
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +226,16 @@ impl Renderer {
 		});
 	}
 
+	pub(super) fn set_ground_shadows(self, visible: bool) {
+		self.with(|session| {
+			session.host.set_ground_lighting(if visible {
+				GroundLighting::ComputedShadows
+			} else {
+				GroundLighting::Photograph
+			});
+		});
+	}
+
 	fn cancel_approach(self) {
 		self.with(|session| session.approach.set(None));
 	}
@@ -256,9 +283,19 @@ impl Renderer {
 				.as_ref()
 				.is_some_and(|(previous, source)| *previous == ground && *source == satellite)
 			{
+				globe.imagery.with_untracked(|label| {
+					if let Some(label) = label {
+						session.annotate_ground(&ground, label, camera.altitude);
+					}
+				});
 				return;
 			}
-			let label = format_imagery(&ground, satellite.as_ref());
+			let label = format_imagery(
+				&ground,
+				satellite.as_ref(),
+				session.host.ground_focus_position(),
+			);
+			session.annotate_ground(&ground, &label, camera.altitude);
 			*cache = Some((ground, satellite));
 			if globe
 				.imagery
@@ -406,6 +443,94 @@ impl Renderer {
 		self.with(|session| {
 			session.host.remove_anchor(id);
 		});
+	}
+}
+
+impl Session {
+	fn annotate_ground(&self, ground: &GroundReadout, label: &super::ImageryLabel, altitude: f64) {
+		let mark = if label
+			.photograph
+			.as_ref()
+			.is_some_and(|photo| photo.mixed.is_some())
+			&& let Some(photo) = &ground.photograph
+		{
+			GroundMark::Footprint(
+				photo.footprint().bounds,
+				(altitude / 2_000.0).round() * 2_000.0,
+			)
+		} else if label.missing {
+			let centre = self.host.ground_focus_position();
+			GroundMark::Missing(
+				(centre.latitude * 10_000.0).round() as i32,
+				(centre.longitude * 10_000.0).round() as i32,
+				(altitude * 0.18 / 10.0).round() * 10.0,
+			)
+		} else {
+			GroundMark::None
+		};
+		if self.ground_mark.replace(mark) == mark {
+			return;
+		}
+		match mark {
+			GroundMark::None => {
+				self.host.remove_overlay(GROUND_MARK);
+			}
+			GroundMark::Missing(lat, lon, radius) => {
+				self.host.set_ring(
+					GROUND_MARK,
+					Ring {
+						centre: plumb_globe::Position::new(
+							f64::from(lat) * 0.0001,
+							f64::from(lon) * 0.0001,
+							0.0,
+						),
+						radius: radius.max(5.0),
+						style: GROUND_MARK_STYLE,
+						dash: Some(dash(radius.max(5.0) * 0.08)),
+					},
+				)
+			}
+			GroundMark::Footprint([west, south, east, north], altitude) => {
+				let corners = [
+					(south, west),
+					(north, west),
+					(north, east),
+					(south, east),
+					(south, west),
+				];
+				let points: Vec<_> = corners
+					.windows(2)
+					.flat_map(|edge| {
+						(0..8).map(move |segment| {
+							let t = f64::from(segment) / 8.0;
+							PathPoint {
+								position: plumb_globe::Position::new(
+									edge[0].0 + (edge[1].0 - edge[0].0) * t,
+									edge[0].1 + (edge[1].1 - edge[0].1) * t,
+									3.0,
+								),
+								time: None,
+							}
+						})
+					})
+					.chain(std::iter::once(PathPoint {
+						position: plumb_globe::Position::new(south, west, 3.0),
+						time: None,
+					}))
+					.collect();
+				self.host.set_path(
+					GROUND_MARK,
+					Path {
+						points: &points,
+						style: GROUND_MARK_STYLE,
+						dash: Some(dash(altitude.max(1_000.0) * 0.012)),
+						reveal: 1.0,
+						head: None,
+						altitude_exaggeration: 1.0,
+					},
+				);
+			}
+		}
 	}
 }
 
@@ -640,6 +765,7 @@ async fn start(globe: GlobeHandle) {
 	};
 	let host = Rc::new(host);
 	host.enable_atlas(ATLAS_BASE);
+	host.use_ground_capture_timeline();
 	host.limit_zoom_to_resolution(std::f64::consts::TAU * EQUATORIAL_RADIUS / INSTANT_WIDTH);
 	let taps = match TapListener::new(canvas, &host, globe) {
 		Ok(listener) => listener,
@@ -660,6 +786,7 @@ async fn start(globe: GlobeHandle) {
 			frame_size: Cell::default(),
 			approach: Cell::default(),
 			readout: RefCell::default(),
+			ground_mark: Cell::default(),
 		})
 	});
 	globe.availability.set(Availability::Ready);

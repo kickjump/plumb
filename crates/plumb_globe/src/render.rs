@@ -116,6 +116,7 @@ pub struct Globe {
 	ground: Option<GroundPhoto>,
 	bundled_metres: Option<f64>,
 	ground_lighting: GroundLighting,
+	paper_ground: bool,
 	date: Option<time::Date>,
 	unix_seconds: f64,
 	places: Option<Place>,
@@ -206,6 +207,7 @@ impl Globe {
 			ground: None,
 			bundled_metres: None,
 			ground_lighting: GroundLighting::Photograph,
+			paper_ground: false,
 			date: imagery::utc_date(unix_seconds),
 			unix_seconds,
 			places: None,
@@ -459,6 +461,12 @@ impl Globe {
 	}
 
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn use_paper_ground(&mut self) {
+		self.paper_ground = true;
+		self.camera.invalidate();
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	pub(crate) fn set_bundled_metres(&mut self, metres: f64) {
 		self.bundled_metres = metres.is_finite().then_some(metres.max(1.0));
 		self.update_ground_zoom_limit();
@@ -600,7 +608,7 @@ impl Globe {
 	pub(crate) fn update_imagery(&mut self, fade_in: bool) -> ImageryRequests {
 		let photo = self.context_photo();
 		let date = photo
-			.filter(|capture| capture.capture_through.is_none())
+			.filter(|capture| !self.paper_ground && capture.capture_through.is_none())
 			.and_then(|capture| imagery::utc_date(capture.captured as f64))
 			.or(self.date);
 		// The local context uses daylight imagery even when the modeled scene is dark.
@@ -873,7 +881,11 @@ impl Globe {
 				.as_ref()
 				.filter(|_| self.place_style != crate::PlaceStyle::Sketch)
 				.map_or([[0.0; 4], [0.0; 4], [0.0, -1.0, 0.0, 0.0]], |ground| {
-					ground.uniform(self.camera.position().altitude, self.ground_lighting)
+					ground.uniform(
+						self.camera.position().altitude,
+						self.ground_lighting,
+						self.paper_ground,
+					)
 				}),
 		}
 	}

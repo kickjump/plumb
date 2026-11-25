@@ -29,6 +29,7 @@ const DISCOVERY_BYTES: usize = 84_000;
 #[derive(Default)]
 pub(crate) struct GroundDownloads {
 	pub(crate) prefer_mosaic: bool,
+	pub(crate) timeline: bool,
 	catalogue: Option<Catalogue>,
 	running: Option<AbortController>,
 	wanted: Option<String>,
@@ -40,6 +41,17 @@ struct Catalogue {
 	centre: Position,
 	seconds: i64,
 	photos: Vec<GroundCapture>,
+}
+
+/// One available ground acquisition on the capture timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundCaptureMark {
+	/// Acquisition time, or the start of its published date or range.
+	pub captured: i64,
+	/// Inclusive end of a published acquisition range, if known.
+	pub capture_through: Option<i64>,
+	/// Metres per pixel of the detailed cut-out.
+	pub metres_per_pixel: f32,
 }
 
 impl Drop for GroundDownloads {
@@ -65,6 +77,10 @@ pub struct GroundReadout {
 	pub failed: bool,
 	/// The visible point has a completed ground catalogue request.
 	pub searched: bool,
+	/// Available photos covering the view focus, when the timeline is enabled.
+	pub captures: Vec<GroundCaptureMark>,
+	/// Satellite or bundled imagery visible beyond the photograph's footprint.
+	pub surrounding_imagery: Option<crate::ImagerySource>,
 	/// A strictly earlier acquisition is available.
 	pub previous: bool,
 	/// A strictly later acquisition is available.
@@ -101,6 +117,17 @@ impl GroundDownloads {
 	}
 
 	fn target(&self, centre: Position, seconds: i64) -> Option<&GroundCapture> {
+		if self.timeline {
+			let photos = &self.catalogue.as_ref()?.photos;
+			if let Some(pinned) = self.pinned
+				&& let Some(photo) = self
+					.photos_at(centre)
+					.find(|photo| photo.captured == pinned)
+			{
+				return Some(photo);
+			}
+			return crate::closest_ground_capture(photos, centre, seconds);
+		}
 		preferred_ground_capture(
 			&self.catalogue.as_ref()?.photos,
 			centre,
@@ -112,22 +139,25 @@ impl GroundDownloads {
 	fn neighbour(&self, centre: Position, current: i64, later: bool) -> Option<i64> {
 		let mosaic = self.target(centre, current)?.capture_through.is_some();
 		let times = self
-			.catalogue
-			.as_ref()?
-			.photos
-			.iter()
-			.filter(|photo| {
-				photo.capture_through.is_some() == mosaic
-					&& photo
-						.footprint()
-						.contains(centre.latitude, wrap(centre.longitude))
-			})
+			.photos_at(centre)
+			.filter(|photo| self.timeline || photo.capture_through.is_some() == mosaic)
 			.map(|photo| photo.captured);
 		if later {
 			times.filter(|&time| time > current).min()
 		} else {
 			times.filter(|&time| time < current).max()
 		}
+	}
+
+	fn photos_at(&self, centre: Position) -> impl Iterator<Item = &GroundCapture> {
+		self.catalogue
+			.iter()
+			.flat_map(|catalogue| &catalogue.photos)
+			.filter(move |photo| {
+				photo
+					.footprint()
+					.contains(centre.latitude, wrap(centre.longitude))
+			})
 	}
 
 	pub(crate) fn step(&mut self, centre: Position, base: i64, later: bool) -> bool {
@@ -176,6 +206,20 @@ impl GroundDownloads {
 			searched: self.catalogue.is_some()
 				&& !self.failed
 				&& (self.running.is_none() || self.wanted.is_some()),
+			captures: if self.timeline {
+				self.photos_at(centre)
+					.map(|photo| {
+						GroundCaptureMark {
+							captured: photo.captured,
+							capture_through: photo.capture_through,
+							metres_per_pixel: photo.detail.metres_per_pixel,
+						}
+					})
+					.collect()
+			} else {
+				Vec::new()
+			},
+			surrounding_imagery: None,
 			previous: self.neighbour(centre, current, false).is_some(),
 			next: self.neighbour(centre, current, true).is_some(),
 		}
@@ -200,6 +244,7 @@ pub(crate) fn pump(state: &Rc<RefCell<State>>) {
 	if altitude >= MAX_GROUND_ALTITUDE || centre.latitude.abs() > 85.0 {
 		let mut cleared = GroundDownloads::default();
 		cleared.prefer_mosaic = inner.ground_downloads.prefer_mosaic;
+		cleared.timeline = inner.ground_downloads.timeline;
 		inner.ground_downloads = cleared;
 		inner.globe.clear_ground_photo();
 		return;

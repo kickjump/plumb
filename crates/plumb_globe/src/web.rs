@@ -36,6 +36,7 @@ use crate::TextureSet;
 use crate::Viewpoint;
 use crate::render::image_texture;
 use crate::web_anchors::Anchors;
+pub use crate::web_ground::GroundCaptureMark;
 use crate::web_ground::GroundDownloads;
 pub use crate::web_ground::GroundReadout;
 use crate::web_imagery::Downloads;
@@ -249,16 +250,51 @@ impl WebGlobe {
 		self.inner.borrow().globe.camera().position()
 	}
 
+	/// Enables the capture timeline, the investigation-day background and paper shadow hatch.
+	pub fn use_ground_capture_timeline(&self) {
+		let mut state = self.inner.borrow_mut();
+		state.ground_downloads.timeline = true;
+		state.globe.use_paper_ground();
+		state.request_frame();
+	}
+
+	/// Returns the surface point at the centre of the uncovered viewport.
+	pub fn ground_focus_position(&self) -> Position {
+		crate::web_ground::centre(&self.inner.borrow())
+	}
+
 	/// Reports the dated photograph visible at the centre and available capture steps.
 	pub fn ground_readout(&self) -> GroundReadout {
 		let state = self.inner.borrow();
-		state.ground_downloads.readout(
+		let mut readout = state.ground_downloads.readout(
 			crate::web_ground::centre(&state),
 			state.globe.selected_seconds(),
 			state.globe.camera().position().altitude,
 			state.globe.context_photo(),
 			state.globe.ground_lighting(),
-		)
+		);
+		if state.ground_downloads.timeline
+			&& readout.displayed_metres.is_some()
+			&& let Some(photo) = &readout.photograph
+		{
+			let camera = state.globe.camera();
+			let (start, end) = camera.view_bounds();
+			readout.surrounding_imagery = [
+				start,
+				DVec2::new(end.x, start.y),
+				DVec2::new(start.x, end.y),
+				end,
+			]
+			.into_iter()
+			.filter_map(|pixel| camera.unproject(pixel))
+			.find(|point| {
+				!photo
+					.footprint()
+					.contains(point.latitude, crate::ground::wrap(point.longitude))
+			})
+			.map(|point| state.globe.imagery_at(point));
+		}
+		readout
 	}
 
 	/// Moves to the previous or next photograph while preserving the investigation minute.
