@@ -237,7 +237,10 @@ mod tests {
 		)
 		.unwrap();
 		tester
-			.tap(&Finder::label("A sound at the harbour"))
+			.tap(&Finder::aria_role(
+				leptoskit::native::Role::Button,
+				"A sound at the harbour",
+			))
 			.unwrap();
 		assert_eq!(
 			navigation.current(),

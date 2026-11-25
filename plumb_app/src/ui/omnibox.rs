@@ -1,4 +1,4 @@
-//! The omnibox: one floating 56 px box that is the way in and the way back.
+//! The omnibox: one floating 52 px box that is the way in and the way back.
 //!
 //! It has four states. **Input** asks: a bob as the logo, a text field, and the avatar, which a
 //! go arrow replaces once there is text. **In a case** shows what you asked (not the case's
@@ -312,10 +312,11 @@ mod tests {
 	fn the_input_state_shows_the_logo_the_field_and_the_avatar() {
 		let (tester, _) = mounted(input("", false), 390.0);
 		let omnibox = tester.find(&Finder::test_id("omnibox")).expect("omnibox");
-		assert!(omnibox.frame.height >= 56.0, "{:?}", omnibox.frame);
+		assert!(omnibox.frame.height >= 52.0, "{:?}", omnibox.frame);
 		let field = tester
 			.find(&Finder::test_id("omnibox-field"))
 			.expect("field");
+		assert!(field.frame.height >= 44.0, "{:?}", field.frame);
 		assert_eq!(
 			field.props.placeholder.as_deref(),
 			Some(PLACEHOLDER_NARROW),

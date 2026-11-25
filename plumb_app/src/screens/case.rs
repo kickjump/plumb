@@ -561,7 +561,8 @@ mod tests {
 			.unwrap();
 		assert!(tester.find(&heading("What the evidence separates")).is_ok());
 		tester.tap(&Finder::test_id("pill-unknowns")).unwrap();
-		assert!(tester.find(&heading("Synchronized recording")).is_ok());
+		assert!(tester.find(&heading("Which vessel signalled?")).is_ok());
+		assert!(tester.get_by_text("Synchronized recording").is_ok());
 	}
 
 	#[test]
@@ -585,9 +586,10 @@ mod tests {
 				})
 			},
 			1440.0,
-			900.0,
+			1800.0,
 		)
 		.unwrap();
+		// The headless tester clips offscreen widgets and does not emulate a native scroll view.
 		let sentence = Finder::test_id("readout-headline");
 		assert!(
 			tester.semantics().contains("Holds"),

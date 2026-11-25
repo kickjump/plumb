@@ -5,9 +5,7 @@
 //! of a wide screen, from 760 px up. [`floating`] renders both and lets the width pick, so a
 //! screen never asks which one it is in.
 //!
-//! Both are `surface` boxes with a full 1 px `rim` border, never `line`, which vanishes on
-//! imagery, and with all four corners rounded to 24, because native has no per-corner radius.
-//! Elevation is the border: no shadows.
+//! Both use a paper surface and a seeded Skribble outline with a lifted corner.
 //!
 //! # Detents
 //!
@@ -147,7 +145,7 @@ fn inner(head: Option<Element>, body: Element, head_top: &str) -> Vec<Element> {
 	parts
 }
 
-/// The box: `surface`, a 1 px `rim` border, radius 24.
+/// The paper box and its drawn outline.
 fn card(extra: &str) -> Element {
 	View()
 		.class(classes(&[
@@ -443,8 +441,8 @@ mod tests {
 		assert!((panel.frame.x - 24.0).abs() < 0.5 && (panel.frame.y - 24.0).abs() < 0.5);
 		assert!((panel.frame.width - 450.0).abs() < 0.5, "{:?}", panel.frame);
 		assert!(
-			(panel.frame.height - 868.0).abs() < 0.5,
-			"16 px from top and bottom"
+			(panel.frame.height - 852.0).abs() < 0.5,
+			"24 px from top and bottom"
 		);
 		let omnibox = tester
 			.find(&Finder::test_id("omnibox-stand-in"))
@@ -507,16 +505,17 @@ mod tests {
 	}
 
 	#[test]
-	fn the_border_is_rim_not_line() {
+	fn the_sheet_outline_covers_the_paper() {
 		let _owner = crate::ui::testing::owner();
 		let detent = RwSignal::new(Detent::Half);
 		let tester = WidgetTester::new(screen(move || sheet(detent, content())), 390.0, 844.0)
 			.expect("the sheet lays out");
 		let sheet = tester.find(&Finder::test_id("sheet")).expect("sheet");
-		assert_eq!(sheet.props.border_color, Color::hex(color::RIM.paper));
-		assert_eq!(sheet.props.border_width, Some(1.0));
+		let outline = tester
+			.find(&Finder::test_id("plumb-ink-layer"))
+			.expect("the sheet has a Skribble outline");
+		assert_eq!(outline.frame, sheet.frame);
 		assert_eq!(sheet.props.background, Color::hex(color::SURFACE.paper));
-		assert_eq!(sheet.props.corner_radius, Some(24.0));
 	}
 
 	#[test]
