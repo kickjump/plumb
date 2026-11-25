@@ -1132,7 +1132,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		} else if verdict == Verdict::Breaks {
 			" The vehicle cannot lift itself off the pad.".to_owned()
 		} else {
-			" This simple steering plan cannot say what a better-flown vehicle could do, so the check cannot tell.".to_owned()
+			format!(
+				" This simple steering plan cannot say what a better-flown vehicle could do: with every stage at its vacuum efficiency the stack could give up to {}, more than the {} a flight with no losses would need, so the check cannot tell.",
+				Unit::KilometrePerSecond.show(most_dv),
+				Unit::KilometrePerSecond.show(floor)
+			)
 		};
 		match outcome {
 			Outcome::Reached => {

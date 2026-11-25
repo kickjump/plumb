@@ -50,17 +50,23 @@ fn near(what: &str, model: f64, published: f64, tolerance: f64) {
 
 #[test]
 fn every_case_comes_out_as_expected() {
-	for c in cases() {
-		let done = c.check().unwrap_or_else(|e| panic!("{}: {e}", c.id));
-		assert!(
-			done.passed,
-			"{} should be {} but is {}: {}",
-			c.id,
-			c.expect.label(),
-			done.finding.verdict.label(),
-			done.finding.summary
-		);
-	}
+	// Every case is checked before the test fails, so one run lists every case that moved.
+	let wrong: Vec<String> = cases()
+		.iter()
+		.filter_map(|c| {
+			let done = c.check().unwrap_or_else(|e| panic!("{}: {e}", c.id));
+			(!done.passed).then(|| {
+				format!(
+					"{} should be {} but is {}: {}",
+					c.id,
+					c.expect.label(),
+					done.finding.verdict.label(),
+					done.finding.summary
+				)
+			})
+		})
+		.collect();
+	assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
 #[test]
