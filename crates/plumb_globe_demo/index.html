@@ -32,6 +32,36 @@
     }
 
     h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: .08em; }
+    .sample { margin: .2rem 0 0; color: #b9c8ce; font-size: .8rem; }
+    .anchor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      visibility: hidden;
+      pointer-events: none;
+      padding: .23rem .5rem;
+      border: 1px solid #9aaeb1;
+      border-radius: 6px;
+      background: #142329;
+      color: #e5f4ef;
+      white-space: nowrap;
+      font-size: .75rem;
+      font-weight: 600;
+    }
+
+    .actions { display: flex; justify-content: center; gap: .5rem; margin-bottom: .5rem; }
+    button {
+      border: 1px solid #4a6268;
+      border-radius: .35rem;
+      background: #18292e;
+      color: #e5f4ef;
+      padding: .35rem .7rem;
+      cursor: pointer;
+      font: inherit;
+      font-size: .8rem;
+    }
+    button:hover { background: #253d41; }
+    button:focus-visible { outline: 2px solid #a4d4fc; outline-offset: 3px; }
     header output { text-align: right; }
     .instrument, .credits { color: #afb7bf; font: .75rem/1.5 ui-monospace, monospace; }
     .controls {
@@ -80,11 +110,21 @@
 <body>
   <canvas id="earth" aria-label="Interactive view of Earth"></canvas>
   <header>
-    <h1>Plumb globe</h1>
+    <div>
+      <h1>Plumb globe</h1>
+      <p class="sample">Illustrative ascent · 1.4× altitude</p>
+    </div>
     <output id="timing" class="instrument" title="Animation interval and CPU submission time"></output>
   </header>
+  <div id="label-starbase" class="anchor">Starbase</div>
+  <div id="label-downrange" class="anchor">Downrange</div>
+  <div id="label-reference" class="anchor">Gulf reference</div>
   <p id="status" role="status">Loading Earth…</p>
   <footer>
+    <div class="actions">
+      <button id="frame" type="button" disabled>Frame launch sites</button>
+      <button id="replay" type="button" disabled>Replay ascent</button>
+    </div>
     <section class="controls" aria-label="Globe controls">
       <div class="time-control">
         <label for="time">Sun position</label>

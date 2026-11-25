@@ -8,14 +8,17 @@ use crate::atmosphere::optical_columns;
 use crate::camera::Frame;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::SCALE;
+use crate::overlay_render::OverlayRenderer;
+use crate::stars::Stars;
+use crate::stars::earth_rotation;
 use crate::sun_direction;
 
 /// Runtime quality setting. Both settings use the same Earth and Sun geometry.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Quality {
-	/// Four view-path samples and an inexpensive water highlight.
+	/// Optical column lookup with one lighting sample per segment away from sunrise and sunset.
 	Low,
-	/// Fourteen view-path samples and a microfacet model for sunglint.
+	/// Fourteen view-path samples for direct and multiple atmospheric scattering.
 	#[default]
 	High,
 }
@@ -81,7 +84,7 @@ impl TextureSet {
 	}
 }
 
-/// Earth renderer on a host-owned device. Each draw submits one triangle to the queue.
+/// Earth and overlay renderer on a host-owned device.
 pub struct Globe {
 	device: wgpu::Device,
 	queue: wgpu::Queue,
@@ -91,10 +94,13 @@ pub struct Globe {
 	earth_sampler: wgpu::Sampler,
 	column_sampler: wgpu::Sampler,
 	columns: wgpu::TextureView,
-	camera: Camera,
+	pub(crate) camera: Camera,
+	pub(crate) overlays: OverlayRenderer,
 	quality: Quality,
 	sun: glam::DVec3,
-	output_srgb: bool,
+	format: wgpu::TextureFormat,
+	stars: Option<Stars>,
+	sky_rotation: glam::DQuat,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -160,9 +166,12 @@ impl Globe {
 			column_sampler,
 			columns,
 			camera,
+			overlays: OverlayRenderer::new(device, format),
 			quality: Quality::default(),
 			sun: sun_direction(unix_seconds),
-			output_srgb: format.is_srgb(),
+			format,
+			stars: None,
+			sky_rotation: earth_rotation(unix_seconds),
 		}
 	}
 
@@ -185,12 +194,29 @@ impl Globe {
 	pub fn set_time(&mut self, unix_seconds: f64) {
 		if unix_seconds.is_finite() {
 			let sun = sun_direction(unix_seconds);
+			let rotation = earth_rotation(unix_seconds);
 
-			if self.sun != sun {
+			if self.sun != sun || self.sky_rotation != rotation {
 				self.sun = sun;
+				self.sky_rotation = rotation;
 				self.camera.invalidate();
 			}
 		}
+	}
+
+	/// Loads the J2000 bright stars written by `cargo xtask assets` and requests a frame.
+	///
+	/// Each six-byte record stores little-endian RA and declination as fractions
+	/// of [0°, 360°] and [−90°, 90°], then magnitude (−2 to 8) and B−V (−0.5 to 2.5)
+	/// as one-byte fractions. The payload has no header.
+	///
+	/// # Errors
+	///
+	/// Returns an error for incomplete records, an empty payload or over 60,000 bytes.
+	pub fn set_star_catalogue(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+		self.stars = Some(Stars::new(&self.device, self.format, bytes)?);
+		self.camera.invalidate();
+		Ok(())
 	}
 
 	/// Changes the shader quality without rebuilding the pipeline.
@@ -221,18 +247,32 @@ impl Globe {
 
 	/// Draws a complete frame into the supplied view.
 	pub fn draw(&mut self, target: &wgpu::TextureView) -> wgpu::SubmissionIndex {
+		let camera_frame = self.camera.frame();
+		let stars = self.stars.as_ref().filter(|stars| {
+			stars.prepare(
+				&self.queue,
+				&camera_frame,
+				self.camera.viewport(),
+				self.sun,
+				self.sky_rotation,
+				self.format.is_srgb(),
+			)
+		});
 		let Frame {
 			eye,
 			right,
 			up,
 			forward,
 			tangent,
-		} = self.camera.frame();
+			offset,
+			..
+		} = camera_frame;
+		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
 		let frame = Uniform {
 			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
 			sun: self
 				.sun
-				.extend(f64::from(self.output_srgb))
+				.extend(f64::from(self.format.is_srgb()))
 				.as_vec4()
 				.to_array(),
 			forward: forward
@@ -251,6 +291,8 @@ impl Globe {
 		};
 		self.queue
 			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
+		self.overlays
+			.prepare(&self.device, &self.queue, camera_frame);
 		let mut encoder = self
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -274,6 +316,11 @@ impl Globe {
 			pass.set_pipeline(&self.pipeline);
 			pass.set_bind_group(0, &self.bindings, &[]);
 			pass.draw(0..3, 0..1);
+			if let Some(stars) = stars {
+				stars.draw(&mut pass);
+			}
+
+			self.overlays.draw(&mut pass);
 		}
 
 		let submitted = self.queue.submit([encoder.finish()]);
