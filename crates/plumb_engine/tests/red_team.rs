@@ -84,6 +84,19 @@ fn energy_bound(perigee: f64, apogee: f64, latitude: f64) -> f64 {
 	(MU_EARTH * (2.0 / R_EARTH - 1.0 / a)).sqrt() - OMEGA_EARTH * R_EARTH * latitude.cos()
 }
 
+/// The speed change of the two-burn route the instrument models, worked out here independently of
+/// it: climb into a 200 km circular parking orbit (or straight into the target if its lowest point
+/// is lower), burn to the target's highest point, and burn there to lift the lowest point.
+fn two_burn(perigee: f64, apogee: f64, latitude: f64, losses: f64) -> f64 {
+	let (r_p, r_a) = (R_EARTH + perigee, R_EARTH + apogee);
+	let r0 = r_p.min(R_EARTH + 200e3);
+	let (a_t, a) = (f64::midpoint(r0, r_a), f64::midpoint(r_p, r_a));
+	let v = |r: f64, a: f64| (MU_EARTH * (2.0 / r - 1.0 / a)).sqrt();
+	let v_c = (MU_EARTH / r0).sqrt();
+	let bonus = OMEGA_EARTH * R_EARTH * latitude.cos();
+	v_c - bonus + losses + (v(r0, a_t) - v_c) + (v(r_a, a) - v(r_a, a_t))
+}
+
 /// The review's vehicle: one stage of 1 000 kg dry and 1 000 kg of propellant at 400 s, launched
 /// from the equator into an orbit with no tilt.
 fn small_single_stage() -> Inputs {
@@ -120,11 +133,24 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 		1e-9,
 		"the rocket equation for a mass ratio of 2",
 	);
+	// The review's own figure for an ideal flight (a low orbit, then a transfer, with no losses)
+	// is "about 11.5 km/s"; the requirement is that estimate, above the 10.55 km/s energy floor.
 	close(
 		fact(&f, "required_delta_v"),
-		10_552.79,
-		0.01,
+		two_burn(100.0e6, 100.0e6, 0.0, 0.0),
+		1e-6,
 		"the requirement",
+	);
+	assert!(
+		(11_400.0..11_600.0).contains(&fact(&f, "required_delta_v")),
+		"{}",
+		fact(&f, "required_delta_v")
+	);
+	assert!(fact(&f, "required_delta_v") > fact(&f, "energy_floor"));
+	assert!(
+		f.fact("required_delta_v").unwrap().high.unwrap()
+			> f.fact("required_delta_v").unwrap().low.unwrap(),
+		"the requirement is an estimate with a stated range"
 	);
 	close(
 		fact(&f, "energy_floor"),
@@ -138,10 +164,10 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 		0.0,
 		"no payload at all gets there",
 	);
-	assert!(f.summary.contains("no losses"), "{}", f.summary);
+	assert!(f.summary.contains("losses"), "{}", f.summary);
 
-	// The rule: whatever losses are entered, the requirement is the larger of the loss budget and
-	// the energy bound, so it is never below the bound. (This rocket's 2.7 km/s reaches none of
+	// The rule: whatever losses are entered, the requirement is the larger of the two-burn estimate
+	// and the energy bound, so it is never below the bound. (This rocket's 2.7 km/s reaches none of
 	// these orbits, with or without losses.)
 	for (perigee, apogee) in [
 		(200e3, 200e3),
@@ -150,8 +176,6 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 		(500e3, 50.0e6),
 		(100e6, 100e6),
 	] {
-		let a = R_EARTH + f64::midpoint(perigee, apogee);
-		let orbit_speed = (MU_EARTH * (2.0 / (R_EARTH + perigee) - 1.0 / a)).sqrt();
 		for (gravity, drag, steering) in [
 			(0.0, 0.0, 0.0),
 			(1_000.0, 150.0, 100.0),
@@ -167,13 +191,14 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 					.with("steering_loss", steering),
 			)
 			.unwrap();
-			let budget = orbit_speed + gravity + drag + steering - OMEGA_EARTH * R_EARTH;
+			let budget = two_burn(perigee, apogee, 0.0, gravity + drag + steering);
 			close(
 				fact(&f, "required_delta_v"),
 				budget.max(energy_bound(perigee, apogee, 0.0)),
 				1e-6,
-				"the larger of the loss budget and the bound",
+				"the larger of the two-burn estimate and the bound",
 			);
+			assert!(fact(&f, "required_delta_v") >= energy_bound(perigee, apogee, 0.0) - 1e-6);
 			assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
 		}
 	}
@@ -189,7 +214,9 @@ fn the_loss_budget_still_governs_a_low_orbit_and_the_launch_site_counts() {
 	)
 	.unwrap();
 	let orbit_speed = (MU_EARTH / (R_EARTH + 200e3)).sqrt();
-	let bonus = OMEGA_EARTH * R_EARTH * rad(28.5).cos();
+	// The preset's pad is Cape Canaveral SLC-40, 28.562 degrees north.
+	let latitude = rad(28.562);
+	let bonus = OMEGA_EARTH * R_EARTH * latitude.cos();
 	close(
 		fact(&f, "required_delta_v"),
 		orbit_speed + 1_650.0 - bonus,
@@ -198,9 +225,9 @@ fn the_loss_budget_still_governs_a_low_orbit_and_the_launch_site_counts() {
 	);
 	close(
 		fact(&f, "energy_floor"),
-		energy_bound(200e3, 200e3, rad(28.5)),
+		energy_bound(200e3, 200e3, latitude),
 		1e-9,
-		"the bound from a site at 28.5° of latitude",
+		"the bound from a site at 28.562° of latitude",
 	);
 	assert_eq!(f.verdict, Verdict::Strained, "{}", f.summary);
 	assert!(f.summary.contains("of losses"), "{}", f.summary);
@@ -217,9 +244,10 @@ fn the_loss_budget_still_governs_a_low_orbit_and_the_launch_site_counts() {
 	.unwrap();
 	close(
 		fact(&f, "required_delta_v"),
-		energy_bound(100.0e6, 100.0e6, rad(28.5)),
+		two_burn(100.0e6, 100.0e6, rad(28.5), 1_650.0) + OMEGA_EARTH * R_EARTH * rad(28.5).cos()
+			- OMEGA_EARTH * R_EARTH * rad(51.6).cos(),
 		1e-6,
-		"the bound with the site's own speed taken off",
+		"the two-burn estimate with the site's own speed taken off",
 	);
 }
 
@@ -381,9 +409,10 @@ fn straight_run(metres: f64, seconds: f64, mode: u8) -> Finding {
 
 #[test]
 fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
-	// The review's two: El Guerrouj's 1 500 m in 3:26.00 and Kiptum's marathon in 2:00:35
-	// (World Athletics). Both used to break against ceilings of 7.28 and 5.83 m/s.
-	for (metres, seconds) in [(1_500.0, 206.0), (42_195.0, 7_235.0)] {
+	// The review's two: El Guerrouj's 1 500 m in 3:26.00 and a marathon at the record (2:00:35 when
+	// reviewed, 1:59:30 since Sawe's run in London in April 2026; World Athletics). Both used to
+	// break against ceilings of 7.28 and 5.83 m/s.
+	for (metres, seconds) in [(1_500.0, 206.0), (42_195.0, 7_170.0)] {
 		let f = straight_run(metres, seconds, 2);
 		assert_eq!(f.verdict, Verdict::Strained, "{}", f.summary);
 		close(
@@ -393,6 +422,9 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 			"the ceiling is the record's own speed, plus the allowance for records falling",
 		);
 	}
+	// The record this replaced is 65 seconds slower, so it is still consistent (and still strained).
+	let old = straight_run(42_195.0, 7_235.0, 2);
+	assert!(old.verdict.is_consistent(), "{}", old.summary);
 
 	// The rule, for every row of the tables that comes from a record: the ceiling is that
 	// record's distance over its own time at full precision, and the record is consistent with it.
@@ -407,13 +439,21 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 				(206.0, 1_500.0),
 				(755.36, 5_000.0),
 				(1571.0, 10_000.0),
-				(7_235.0, 42_195.0),
-				(22_154.0, 100_000.0),
-				(86_400.0, 303_506.0),
+				(7_170.0, 42_195.0),
+				(21_935.0, 100_000.0),
+				(86_400.0, 319_614.0),
 			],
 		),
-		(0, &[(4_596.0, 20_000.0), (12_753.0, 50_000.0)]),
-		(2, &[(56.3, 1_000.0), (239.0, 4_000.0), (3_600.0, 56_800.0)]),
+		(0, &[(4_570.0, 20_000.0), (12_753.0, 50_000.0)]),
+		(
+			2,
+			&[
+				(8.857, 200.0),
+				(55.433, 1_000.0),
+				(238.85, 4_000.0),
+				(3_600.0, 56_792.0),
+			],
+		),
 	];
 	for (table, rows) in tables {
 		let mode = &MODES[table];
@@ -1126,6 +1166,7 @@ fn a_number_that_is_not_finite_is_refused_before_it_can_be_used() {
 			inputs: Inputs::new().with("distance", bad),
 			vary: None,
 			ranges: BTreeMap::new(),
+			together: Vec::new(),
 			samples: 10,
 			seed: 1,
 			upstream: None,
@@ -1149,7 +1190,6 @@ fn a_number_that_is_not_finite_is_refused_before_it_can_be_used() {
 }
 
 #[test]
-#[ignore = "pending: needs a finiteness check on `reported` in break_point (src/analysis.rs), a file this change was told not to edit"]
 fn a_break_point_refuses_a_reported_value_that_is_not_finite() {
 	// The review's case: reported = NaN is accepted and written to JSON as null, which does not
 	// read back.

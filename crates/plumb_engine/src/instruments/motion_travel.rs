@@ -81,13 +81,13 @@ pub const MODES: [Mode; 7] = [
 		ground: true,
 		ceiling: &[
 			(300.0, 4.9),
-			record(4596.0, 20_000.0),
+			record(4570.0, 20_000.0),
 			record(12_753.0, 50_000.0),
 			(43_200.0, 2.8),
 			(172_800.0, 1.8),
 		],
-		source: "Race-walking world bests (20 km in 1:16:36, 50 km in 3:32:33); the other values are the engine's estimate",
-		url: "https://en.wikipedia.org/wiki/Racewalking",
+		source: "Race-walking world records (20 km in 1:16:10, Toshikazu Yamanishi, Kobe, 16 February 2025, ratified by World Athletics: https://worldathletics.org/news/press-releases/ratified-world-records-chebet-duplantis-ingebrigtsen-yamanishi ; 50 km in 3:32:33, Yohann Diniz, Zürich, 15 August 2014); the other values are the engine's estimate",
+		url: "https://en.wikipedia.org/wiki/List_of_world_records_in_athletics",
 	},
 	Mode {
 		code: 2,
@@ -101,11 +101,11 @@ pub const MODES: [Mode; 7] = [
 			record(206.0, 1500.0),
 			record(755.36, 5_000.0),
 			record(1571.0, 10_000.0),
-			record(7235.0, 42_195.0),
-			record(22_154.0, 100_000.0),
-			record(86_400.0, 303_506.0),
+			record(7170.0, 42_195.0),
+			record(21_935.0, 100_000.0),
+			record(86_400.0, 319_614.0),
 		],
-		source: "Athletics world records: 100 m 9.58 s, 400 m 43.03 s, 1500 m 3:26.00, 5000 m 12:35.36, 10 000 m 26:11.00, marathon 2:00:35, 100 km 6:09:14, 24 hours 303.5 km",
+		source: "Athletics world records as listed on Wikipedia in November 2026: 100 m 9.58 s, 200 m 19.19 s, 400 m 43.03 s, 800 m 1:40.91, 1500 m 3:26.00, 5000 m 12:35.36, 10 000 m 26:11.00, marathon 1:59:30 (Sabastian Sawe, London, 26 April 2026, ratified by World Athletics: https://worldathletics.org/news/press-releases/ratified-world-records-sawe-ehammer-charlton-mcrae-yan-duplantis-assefa), 100 km 6:05:35 (Aleksandr Sorokin, Vilnius, 14 May 2023), 24 hours 319.614 km (Aleksandr Sorokin, Verona, September 2022, an IAU record). Records fall: the table is only as new as that check",
 		url: "https://en.wikipedia.org/wiki/List_of_world_records_in_athletics",
 	},
 	Mode {
@@ -113,15 +113,14 @@ pub const MODES: [Mode; 7] = [
 		name: "a cyclist",
 		ground: true,
 		ceiling: &[
-			// An estimate, kept as first written: 200 m in the 9.4 s of this row would be 21.28 m/s.
-			(9.4, 21.4),
-			record(56.3, 1000.0),
-			record(239.0, 4000.0),
-			record(3_600.0, 56_800.0),
+			record(8.857, 200.0),
+			record(55.433, 1000.0),
+			record(238.85, 4000.0),
+			record(3_600.0, 56_792.0),
 			(86_400.0, 10.5),
 		],
-		source: "Track cycling records: 200 m flying start, 1 km, 4 km pursuit, hour record 56.8 km; 24-hour value is the engine's estimate",
-		url: "https://en.wikipedia.org/wiki/Cycling_records",
+		source: "UCI track cycling world records as listed on Wikipedia in November 2026: flying 200 m 8.857 s (Matthew Richardson, Konya, 15 August 2025), standing 1 km 55.433 s (Jeffrey Hoogland, Aguascalientes, 31 October 2023), 4 km individual pursuit 3:58.850 (Jonathan Milan, Shanghai, 16 October 2026), hour record 56.792 km (Filippo Ganna, Grenchen, 8 October 2022); the 24-hour value is the engine's estimate. Not re-read on the UCI's own pages",
+		url: "https://en.wikipedia.org/wiki/List_of_world_records_in_track_cycling",
 	},
 	Mode {
 		code: 4,
@@ -217,7 +216,6 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let straight = distance(la1, lo1, la2, lo2);
 	let sp = spec();
 	let mut b = FindingBuilder::new(InstrumentId::MotionTravel, &sp.claim);
-	b.assumptions.extend(r.rounding_assumptions());
 	b.fact(Fact::new(
 		"straight_distance",
 		"Straight-line distance",

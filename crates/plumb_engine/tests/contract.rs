@@ -221,6 +221,7 @@ fn everything_the_engine_writes_is_plain_and_avoids_loaded_words() {
 		inputs: Inputs::new(),
 		vary: None,
 		ranges: std::collections::BTreeMap::default(),
+		together: Vec::new(),
 		samples: 50,
 		seed: 1,
 		upstream: None,

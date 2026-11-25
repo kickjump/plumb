@@ -6,7 +6,7 @@
 //!
 //! A preset speaks the same keys as the instruments (`stage1_dry_mass`, `payload_mass`, …),
 //! so [`VehiclePreset::inputs`] plugs straight into [`crate::evaluate`] and
-//! [`VehiclePreset::ranges`] plugs straight into [`crate::RobustnessRequest::ranges`].
+//! [`VehiclePreset::ranges_for`] plugs straight into [`crate::RobustnessRequest::ranges`].
 
 use std::collections::BTreeMap;
 
@@ -96,6 +96,7 @@ impl VehiclePreset {
 		for input in &mut spec.inputs {
 			if let Some(v) = self.values.iter().find(|v| v.key == input.key) {
 				input.plausible = v.span;
+				input.refresh_display_range();
 				input.sources.clone_from(&v.sources);
 			}
 		}
@@ -143,6 +144,75 @@ pub fn sites() -> Vec<Site> {
 	]
 }
 
+/// A launch site and the usual launch direction, as three values with no spread (a place and a
+/// direction are choices, not measurements, so they are never sampled by default).
+struct LaunchSite {
+	name: &'static str,
+	latitude_deg: f64,
+	longitude_deg: f64,
+	site_sources: Vec<Source>,
+	azimuth_deg: f64,
+	azimuth_sources: Vec<Source>,
+	azimuth_note: &'static str,
+}
+
+impl VehiclePreset {
+	/// Add a target orbit tilt that a launch from this preset's own site can reach.
+	#[must_use]
+	fn with_target_tilt(mut self, degrees: f64, source: Source, note: &str) -> Self {
+		self.values.retain(|v| v.key != "target_inclination");
+		self.values.push(PresetValue {
+			key: "target_inclination".to_owned(),
+			span: Span::exact(rad(degrees)),
+			sources: vec![source],
+			note: note.to_owned(),
+		});
+		self
+	}
+
+	/// Add the launch site and the usual launch direction, `launch_latitude`, `launch_longitude`
+	/// and `launch_azimuth`, so that a flight from this preset starts where the vehicle really
+	/// starts and not at the instrument's default pad in Florida.
+	#[must_use]
+	fn with_launch_site(mut self, site: &LaunchSite) -> Self {
+		for (key, value, sources, note) in [
+			(
+				"launch_latitude",
+				rad(site.latitude_deg),
+				site.site_sources.clone(),
+				format!(
+					"{}: latitude {} degrees (north is positive); good to about a kilometre, as on the cited page.",
+					site.name, site.latitude_deg
+				),
+			),
+			(
+				"launch_longitude",
+				rad(site.longitude_deg),
+				site.site_sources.clone(),
+				format!(
+					"{}: longitude {} degrees (east is positive, west negative).",
+					site.name, site.longitude_deg
+				),
+			),
+			(
+				"launch_azimuth",
+				rad(site.azimuth_deg),
+				site.azimuth_sources.clone(),
+				site.azimuth_note.to_owned(),
+			),
+		] {
+			self.values.retain(|v| v.key != key);
+			self.values.push(PresetValue {
+				key: key.to_owned(),
+				span: Span::exact(value),
+				sources,
+				note,
+			});
+		}
+		self
+	}
+}
+
 fn v(key: &str, span: (f64, f64, f64), sources: Vec<Source>, note: &str) -> PresetValue {
 	PresetValue {
 		key: key.to_owned(),
@@ -186,8 +256,8 @@ pub fn falcon_9_block_5() -> VehiclePreset {
 	};
 	let guide = || {
 		Source::new(
-			"SpaceX Falcon User's Guide",
-			"https://www.spacex.com/media/falcon-users-guide-2021-09.pdf",
+			"SpaceX Falcon User's Guide (May 2025 edition; the earlier 2021 edition's link could not be checked)",
+			"https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf",
 		)
 	};
 	VehiclePreset {
@@ -203,7 +273,7 @@ pub fn falcon_9_block_5() -> VehiclePreset {
 			v("stage1_isp_vac", (305.0, 311.0, 313.0), vec![merlin()], "As above, in vacuum."),
 			v("stage2_dry_mass", (3_800.0, 4_000.0, 4_500.0), vec![f9()], "Wikipedia gives 4.0 t; an estimate."),
 			v("stage2_prop_mass", (105_000.0, 107_500.0, 111_000.0), vec![f9()], "Tank capacities on Wikipedia: 75.2 t oxygen plus 32.3 t kerosene."),
-			v("stage2_thrust_vac", (900_000.0, 934_000.0, 981_000.0), vec![f9(), merlin()], "One Merlin Vacuum engine; 934 kN (Wikipedia) to 981 kN (SpaceX user's guide, later figure)."),
+			v("stage2_thrust_vac", (900_000.0, 934_000.0, 981_000.0), vec![f9(), merlin(), guide(), Source::new("SpaceX, Falcon 9: second stage thrust 981 kN", "https://www.spacex.com/vehicles/falcon-9/")], "One Merlin Vacuum engine; 934 kN (Wikipedia) to 981 kN (SpaceX's Falcon 9 page, which the review of this engine read; the user's guide was not re-read)."),
 			v("stage2_isp_sl", (345.0, 348.0, 350.0), vec![merlin()], "Not used: the second stage fires in near-vacuum."),
 			v("stage2_isp_vac", (345.0, 348.0, 350.0), vec![merlin()], "Merlin Vacuum specific impulse."),
 			v("vertical_rise_time", (6.0, 9.0, 12.0), vec![Source::note("Tuned by this engine so that the simulated flight reaches orbit; not a published figure")], "Seconds of straight-up climb in the steering plan. A steering choice, not a vehicle property."),
@@ -215,6 +285,20 @@ pub fn falcon_9_block_5() -> VehiclePreset {
 			v("engine_min_throttle", (0.40, 0.57, 0.60), vec![f9()], "Wikipedia gives a throttle range of 845 to 482 kN (57%); SpaceX has said 40%."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Cape Canaveral Space Launch Complex 40, Florida",
+		latitude_deg: 28.562,
+		longitude_deg: -80.577,
+		site_sources: vec![wiki("Cape_Canaveral_Space_Launch_Complex_40")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![wiki("Launch_azimuth")],
+		azimuth_note: "Due east (90 degrees from north) gives the most help from the Earth's spin and is the direction a published low-orbit payload is quoted for. Starlink flights to a 53 degree orbit head north-east instead, about 45 degrees (sin(azimuth) = cos(inclination) / cos(latitude)), and southern shells head south-east; the range allows a corridor, so this is a usual direction, not the only one.",
+	})
+	.with_target_tilt(
+		28.562,
+		wiki("Launch_azimuth"),
+		"The lowest tilt a launch from this pad can reach, which is what a due-east launch gives; an orbit cannot be tilted less than the latitude of the pad. Published payloads are quoted without a tilt, so this is the least costly choice.",
+	)
 }
 
 /// A Falcon 9 first stage returning to its launch site, as `booster.return` needs it.
@@ -266,6 +350,20 @@ pub fn falcon_9_rtls() -> VehiclePreset {
 			v("staging_downrange", (30_000.0, 45_000.0, 60_000.0), vec![Source::note("Forum estimate of 20 to 30 miles (Tesla Motors Club thread on CRS-10), unchecked")], "Distance from the pad at separation."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Cape Canaveral Space Launch Complex 40, Florida",
+		latitude_deg: 28.562,
+		longitude_deg: -80.577,
+		site_sources: vec![wiki("Cape_Canaveral_Space_Launch_Complex_40")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![wiki("Launch_azimuth")],
+		azimuth_note: "Due east (90 degrees from north) gives the most help from the Earth's spin and is the direction a published low-orbit payload is quoted for. Starlink flights to a 53 degree orbit head north-east instead, about 45 degrees (sin(azimuth) = cos(inclination) / cos(latitude)), and southern shells head south-east; the range allows a corridor, so this is a usual direction, not the only one.",
+	})
+	.with_target_tilt(
+		28.562,
+		wiki("Launch_azimuth"),
+		"The lowest tilt a launch from this pad can reach; the return itself does not depend on it. It is here so that every instrument accepts this preset.",
+	)
 }
 
 /// Saturn V as flown for Apollo 11 to 17.
@@ -412,6 +510,29 @@ pub fn saturn_v() -> VehiclePreset {
 			),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Kennedy Space Center Launch Complex 39A, Florida",
+		latitude_deg: 28.608,
+		longitude_deg: -80.604,
+		site_sources: vec![wiki("Kennedy_Space_Center_Launch_Complex_39A")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![
+			Source::new(
+				"NASA, Saturn V Launch Vehicle Flight Evaluation Report AS-506, Apollo 11 (launch from 39A along 90 degrees, then a roll to a flight azimuth of 72 to 108 degrees)",
+				"https://archive.org/stream/nasa_techdoc_19900066485/19900066485_djvu.txt",
+			),
+			Source::new(
+				"NASA SP-4029, Apollo 11 summary (rolled to a flight azimuth of 72.058 degrees)",
+				"https://www.nasa.gov/wp-content/uploads/static/history/SP-4029/Apollo_11a_Summary.htm",
+			),
+		],
+		azimuth_note: "The vehicle left the pad along 90 degrees and rolled onto a flight azimuth between 72 and 108 degrees, chosen by the time of day (Apollo 11 flew 72.058 degrees). 90 degrees, the middle of that range, is used here as the usual direction.",
+	})
+	.with_target_tilt(
+		28.608,
+		wiki("Launch_azimuth"),
+		"The lowest tilt a launch from this pad can reach, matching the due-east launch direction used here. Apollo 11's parking orbit was tilted 32.521 degrees (NASA, SP-4029) because the flight azimuth was 72 degrees.",
+	)
 }
 
 /// Starship with Super Heavy, Block 3 ("V3"), the version flown from May 2026.
@@ -427,6 +548,12 @@ pub fn starship_v3() -> VehiclePreset {
 		)
 	};
 	let est = |what: &str| Source::note(&format!("Estimate by this engine's authors: {what}"));
+	let spacex_ship = || {
+		Source::new(
+			"SpaceX, Starship: ship thrust 1 614 tf (about 15.83 MN) (read from a search summary; the page did not load)",
+			"https://www.spacex.com/vehicles/starship",
+		)
+	};
 	VehiclePreset {
 		id: "starship_v3".to_owned(),
 		name: "Starship with Super Heavy".to_owned(),
@@ -440,7 +567,7 @@ pub fn starship_v3() -> VehiclePreset {
 			v("stage1_isp_vac", (345.0, 350.0, 355.0), vec![raptor()], "Wikipedia: 350 s for V3."),
 			v("stage2_dry_mass", (85_000.0, 100_000.0, 150_000.0), vec![ss(), est("Block 2 was about 85 t; V3 is not published")], "Not published for V3."),
 			v("stage2_prop_mass", (1_500_000.0, 1_600_000.0, 1_700_000.0), vec![ss()], "1 500 t (Block 2) to 1 600 t (SpaceX figure relayed by press). The high end is a small allowance."),
-			v("stage2_thrust_vac", (15_400_000.0, 21_000_000.0, 26_500_000.0), vec![raptor(), ss(), est("the likely value is the midpoint of two sourced figures that disagree")], "Sources disagree: 15.4 MN is a sum of per-engine figures; 26.5 MN is an April 2024 announcement. Treat the likely value as a midpoint, not a measurement."),
+			v("stage2_thrust_vac", (15_400_000.0, 15_830_000.0, 17_000_000.0), vec![spacex_ship(), ss(), raptor()], "SpaceX's Starship page gives 1 614 tf, about 15.83 MN, for the six-engine ship, and Wikipedia's ship page gives 15 828 kN. (The old likely value of 21 MN, a midpoint with a 2024 announcement of 26.5 MN, was a third higher than the published figure and was removed.) Neither source says whether that is vacuum or sea-level thrust and vacuum thrust is higher, so the range runs up to 17 MN; its low end is the sum of per-engine figures. SpaceX's own page did not load when this was checked: the figure was read from a search summary of it and from Wikipedia, so treat it as unverified at the source."),
 			v("stage2_isp_sl", (327.0, 330.0, 335.0), vec![raptor()], "Not used: the ship ignites in near-vacuum."),
 			v("stage2_isp_vac", (350.0, 365.0, 380.0), vec![raptor(), est("average of three sea-level Raptors (about 350 s) and three vacuum Raptors (about 380 s, recalled from public data, not re-checked)")], "Average for six engines."),
 			v("vertical_rise_time", (4.0, 8.0, 12.0), vec![Source::note("Tuned by this engine so that the simulated flight reaches orbit; not a published figure")], "Seconds of straight-up climb in the steering plan."),
@@ -451,7 +578,7 @@ pub fn starship_v3() -> VehiclePreset {
 			v("propellant_at_staging", (300_000.0, 600_000.0, 900_000.0), vec![est("not published. At full thrust 33 engines burn about 26 t/s, so a 139 s burn would use more than the 3 650 t loaded; throttling must have left several hundred tonnes. The boostback (about 36 s by roughly 13 engines) needs about 350 t and the landing burn about 100 t")], "Propellant left in the booster when the ship separates. A weak estimate."),
 			v("engine_thrust_sl", (2_452_000.0, 2_600_000.0, 2_746_000.0), vec![raptor(), nse()], "One Raptor 3 at sea level; the two published figures disagree."),
 			v("engine_min_throttle", (0.30, 0.40, 0.50), vec![est("lowest throttle setting is not published")], "Lowest thrust as a fraction of full thrust."),
-			v("boostback_engines", (13.0, 13.0, 20.0), vec![f15(), est("13 engines is consistent with a 36 s burn; flights report 20 to 32 relighting")], "Engines lit for the boostback burn."),
+			v("boostback_engines", (13.0, 13.0, 32.0), vec![f15(), est("13 is the number the engine's 36 s burn is consistent with; Flight 15 relit 32 of 33, so the range now reaches 32")], "Engines lit for the boostback burn. Wikipedia's Flight 15 timeline: \"32 of 33 engines re-lit\" in the boostback; the likely value stays at 13, the figure a 36 s burn fits, and a burn on many more engines would be shorter and harder, so the high end is a bound on what flew, not a typical value."),
 			v("landing_engines_max", (13.0, 13.0, 13.0), vec![f15()], "Flight 15: 13 engines lit for the landing burn."),
 			v("landing_thrust_to_weight", (1.6, 2.4, 4.0), vec![Source::note("Not published for Block 3. Taken from the fit to the earlier boosters (see super_heavy_block_1_2); an assumption that Block 3 lands as gently")], "The landing burn's thrust over the booster's weight."),
 			v("descent_drag_area_factor", (2.0, 3.3, 5.0), vec![Source::note("Not published for Block 3. Taken from the fit to the earlier boosters (see super_heavy_block_1_2); an assumption that Block 3 falls the same way")], "How much more air the booster meets in the coast, falling tilted rather than end-on."),
@@ -461,6 +588,21 @@ pub fn starship_v3() -> VehiclePreset {
 			v("catch_altitude", (60.0, 100.0, 140.0), vec![wiki("Starbase"), est("catch height is not published; the tower is about 146 m")], "Height above ground at which the arms catch the booster."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Starbase, Boca Chica, Texas",
+		latitude_deg: 25.997,
+		longitude_deg: -97.157,
+		site_sources: vec![wiki("Starbase")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![
+			Source::new(
+				"FAA notice, Federal Register, 14 October 2026: Starship-Super Heavy launch azimuths \"would range from 40 degrees to 115 degrees\"",
+				"https://www.govinfo.gov/content/pkg/FR-2026-10-14/html/2026-20963.htm",
+			),
+			wiki("Starship_flight_15"),
+		],
+		azimuth_note: "Flights head close to due east: Wikipedia's flight pages give orbital inclinations of about 26 to 27 degrees, near Starbase's own latitude (26.0 degrees), which means a direction near 90 degrees. The FAA authorises 40 to 115 degrees; 90 degrees is used as the usual direction.",
+	})
 }
 
 /// Super Heavy as flown on Starship flights 5, 7 and 8 (the boosters that were caught in 2024 and 2025).
@@ -511,6 +653,21 @@ pub fn super_heavy_block_1_2() -> VehiclePreset {
 			v("position_error", (0.10, 0.25, 1.0), vec![f7_post(), est("SpaceX said the landing burn lit within 40 m of the preflight target; the final miss at the arms is not published")], "Typical (one-sigma) miss of the guidance system at the catch, in metres."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Starbase, Boca Chica, Texas",
+		latitude_deg: 25.997,
+		longitude_deg: -97.157,
+		site_sources: vec![wiki("Starbase")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![
+			Source::new(
+				"FAA notice, Federal Register, 14 October 2026: Starship-Super Heavy launch azimuths \"would range from 40 degrees to 115 degrees\"",
+				"https://www.govinfo.gov/content/pkg/FR-2026-10-14/html/2026-20963.htm",
+			),
+			wiki("Starship_flight_15"),
+		],
+		azimuth_note: "Flights head close to due east: Wikipedia's flight pages give orbital inclinations of about 26 to 27 degrees, near Starbase's own latitude (26.0 degrees), which means a direction near 90 degrees. The FAA authorises 40 to 115 degrees; 90 degrees is used as the usual direction.",
+	})
 }
 
 /// How the strap-on boosters of a vehicle are folded into the serial stages the instruments
@@ -608,6 +765,15 @@ pub fn ariane_5_eca() -> VehiclePreset {
 			v("target_apogee_altitude", (35_786_000.0, 35_786_000.0, 35_786_000.0), vec![wiki("Geostationary_orbit")], "A transfer orbit reaches the height of the geostationary orbit, 35 786 km."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "ELA-3, Guiana Space Centre, Kourou",
+		latitude_deg: 5.239,
+		longitude_deg: -52.768,
+		site_sources: vec![wiki("Guiana_Space_Centre")],
+		azimuth_deg: 87.1,
+		azimuth_sources: vec![wiki("Launch_azimuth")],
+		azimuth_note: "Worked out, not published: sin(azimuth) = cos(inclination) / cos(latitude) for the preset's estimated 6 degree transfer orbit from 5.239 degrees north, which is 87.1 degrees, just north of due east.",
+	})
 }
 
 /// The Space Shuttle: two solid boosters, the external tank feeding three main engines, and the orbiter as payload.
@@ -645,4 +811,13 @@ pub fn space_shuttle() -> VehiclePreset {
 			v("target_apogee_altitude", (204_000.0, 204_000.0, 204_000.0), vec![shuttle()], "A circular orbit at 204 km."),
 		],
 	}
+	.with_launch_site(&LaunchSite {
+		name: "Kennedy Space Center Launch Complex 39A, Florida",
+		latitude_deg: 28.608,
+		longitude_deg: -80.604,
+		site_sources: vec![wiki("Kennedy_Space_Center_Launch_Complex_39A")],
+		azimuth_deg: 90.0,
+		azimuth_sources: vec![wiki("Launch_azimuth")],
+		azimuth_note: "Due east, because the preset's target orbit is tilted by exactly the latitude of the pad (sin(azimuth) = cos(inclination) / cos(latitude) = 1). Flights to the 51.6 degree station orbit headed about 45 degrees (north-east).",
+	})
 }

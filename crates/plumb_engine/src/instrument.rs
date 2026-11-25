@@ -179,6 +179,20 @@ pub fn catalogue() -> Vec<InstrumentSpec> {
 	InstrumentId::ALL.into_iter().map(describe).collect()
 }
 
+/// Every value of the input `key` at which the verdict of instrument `id` can change, when
+/// that can be solved exactly from the other values in `values` (a full set, as in
+/// [`Finding::inputs`]). `None` means the instrument has no exact solution for this input and
+/// [`crate::break_point`] must scan for it instead.
+///
+/// Only the instruments whose verdict is one simple comparison have one: today `sound.arrival`,
+/// for its distance and delay.
+pub fn exact_change_points(id: InstrumentId, key: &str, values: &Inputs) -> Option<Vec<f64>> {
+	match id {
+		InstrumentId::SoundArrival => sound_arrival::change_points(key, &values.0),
+		_ => None,
+	}
+}
+
 /// Run one instrument. Inputs left out take the reported value if the instrument has one,
 /// otherwise the most likely value. Values outside the hard range are refused.
 ///

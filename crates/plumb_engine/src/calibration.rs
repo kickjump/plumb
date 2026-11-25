@@ -598,14 +598,14 @@ fn observation_cases() -> Vec<Case> {
 		case(
 			"motion-marathon",
 			MotionTravel,
-			"Kelvin Kiptum runs the Chicago marathon in 2:00:35",
+			"Sabastian Sawe runs the London marathon in 1:59:30",
 			Expectation::Consistent,
-			marathon(7_235.0),
-			wiki(
-				"Wikipedia, Kelvin Kiptum: marathon world record 2:00:35 on 8 October 2023",
-				"Kelvin_Kiptum",
+			marathon(7_170.0),
+			Source::new(
+				"World Athletics, ratified world records (July 2026): men's marathon 1:59:30, Sabastian Sawe, London, 26 April 2026",
+				"https://worldathletics.org/news/press-releases/ratified-world-records-sawe-ehammer-charlton-mcrae-yan-duplantis-assefa",
 			),
-			"The course is taken as a straight 42.195 km; the record may have been lowered since.",
+			"The course is taken as a straight 42.195 km; the record may have been lowered since. The table's ceiling for a runner over this time is this record plus 1%, so the case comes out Strained, which counts as consistent. The record this replaced, Kelvin Kiptum's 2:00:35 (Chicago, 8 October 2023), is slower and so holds with room to spare.",
 		),
 		case(
 			"motion-marathon-too-fast",

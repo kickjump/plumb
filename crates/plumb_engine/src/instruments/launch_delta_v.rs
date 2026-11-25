@@ -8,8 +8,17 @@
 //!   `v = √(μ(2/r − 1/a))`.
 //! * Launch azimuth from `sin β = cos i / cos φ` (Sellers, *Understanding Space*, ch. 6), giving
 //!   an eastward bonus from the Earth's spin of `ω·R·cos φ·sin β`.
-//! * Required velocity change = speed at orbit − rotation bonus + gravity, drag and steering losses.
-//! * Energy sets a floor under that requirement. For a craft in flight,
+//! * **The transfer.** A high orbit is not reached by one burn from the ground. The requirement is
+//!   modelled as a climb into a low parking orbit, then a two-burn Hohmann-style transfer: a burn at
+//!   the parking orbit's height to rise to the target's highest point, and a burn there to raise the
+//!   lowest point to the target's (for a circular target, to circularise). See [`transfer_burns`].
+//!   When the target's lowest point is no higher than the parking orbit, the climb goes straight into
+//!   the target orbit and there is no transfer.
+//! * Required velocity change = parking-orbit speed − rotation bonus + gravity, drag and steering
+//!   losses (the losses are those of the climb into the parking orbit) + the two transfer burns. It
+//!   is an estimate with a range: the low end takes the lowest plausible losses and instantaneous
+//!   burns, the high end the highest losses and [`FINITE_BURN_ALLOWANCE`] more on the transfer.
+//! * Energy sets a floor under that requirement, kept as a guard. For a craft in flight,
 //!   `w = √(v² + 2μ(1/R − 1/r))` is the speed it would have at the ground with the same energy. It
 //!   is never less than `v`, and it grows at most as fast as the engines accelerate the craft, so
 //!   the total speed change is at least `w` at the end minus `w` at the start:
@@ -44,12 +53,25 @@ use crate::math::MU_EARTH;
 use crate::math::OMEGA_EARTH;
 use crate::math::PI;
 use crate::math::R_EARTH;
+use crate::math::circular_speed;
 use crate::math::cos;
 use crate::math::rad;
 use crate::math::sqrt;
 use crate::math::vis_viva;
 use crate::unit::Unit;
 use crate::unit::pct;
+
+/// Height of the low parking orbit the transfer starts from, m. Apollo 11's was 185 by 183 km (NASA,
+/// SP-4029); Falcon 9 and Shuttle flights reach 200 km or so. The requirement changes little with the
+/// choice: a test in this crate checks that moving it between 185 and 300 km changes the total for a
+/// 100 000 km orbit by under 2%.
+pub const PARKING_ALTITUDE: f64 = 200_000.0;
+
+/// Extra speed change, as a fraction of the two transfer burns, for the fact that the burns take
+/// minutes and not an instant (the engine pushes along a curving path, wasting some of its push
+/// against gravity). This is the engine's own modelling estimate, not a published figure: finite-burn
+/// losses of a few percent are usual for chemical upper stages, so the range is deliberately wide.
+pub const FINITE_BURN_ALLOWANCE: f64 = 0.05;
 
 const SUTTON: &str =
 	"https://www.wiley.com/en-us/Rocket+Propulsion+Elements%2C+9th+Edition-p-9781118753651";
@@ -110,12 +132,13 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Upper stages are assumed to fire in near-vacuum; stages are assumed to separate cleanly with nothing left over; the payload fairing is counted as part of the payload.".to_owned(),
 			"The target orbit is reached at its lowest point; changing the plane of an orbit is not modelled.".to_owned(),
 			"Earth is a sphere with a steady spin, and launch is straight to the east-north-east azimuth that gives the chosen tilt.".to_owned(),
-			"For an orbit far above the Earth the speed requirement is only the least that energy allows, which no real flight achieves: the loss figures that suit a low orbit do not describe the climb to a high one, so a pass there is not a promise the rocket gets up.".to_owned(),
+			"A high orbit is reached by an idealised two-burn transfer from a 200 km parking orbit. The burns are treated as instantaneous apart from a stated allowance, the losses entered are those of the climb into the parking orbit, and real missions may fly other routes (a lunar flyby, a spiral of many small burns), so the requirement is an estimate with a range, not a promise the rocket gets there.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("Δv = Isp · g0 · ln(m0 / mf)", "Speed a stage adds (the rocket equation)", Source::new("Sutton & Biblarz, Rocket Propulsion Elements, 9th ed., ch. 4", SUTTON)),
 			Formula::new("v = √(μ(2/r − 1/a))", "Speed at the low point of the target orbit", wikipedia("Vis-viva_equation")),
 			Formula::new("sin β = cos i / cos φ;  bonus = ω·R·cos φ·sin β", "Launch direction and the push borrowed from the Earth's spin", wikipedia("Launch_azimuth")),
+			Formula::new("Δv₁ = v(r₀, a_t) − √(μ/r₀);  Δv₂ = v(r_a, a) − v(r_a, a_t)", "The two transfer burns: low parking orbit to the target's highest point, then raise the lowest point (v is the vis-viva speed)", wikipedia("Hohmann_transfer_orbit")),
 			Formula::new("Δv ≥ √(μ(2/R − 1/a)) − ω·R·cos φ", "Least speed change energy allows, from the ground to an orbit", Source::new("Worked out in this engine from conservation of energy, using the vis-viva speed at ground level", "https://en.wikipedia.org/wiki/Vis-viva_equation")),
 		],
 	}
@@ -138,6 +161,33 @@ pub fn rotation_bonus(lat: f64, incl: f64) -> Result<f64> {
 		)));
 	}
 	Ok(OMEGA_EARTH * R_EARTH * cos(lat) * c)
+}
+
+/// The burns that carry a craft from a low circular parking orbit to a target orbit with lowest
+/// and highest radii `r_p` and `r_a` (from the Earth's centre, m): `(r0, burn 1, burn 2)`.
+///
+/// `r0` is the parking orbit's radius, [`PARKING_ALTITUDE`] above the sea, or `r_p` if the target's
+/// lowest point is lower than that (then the climb goes straight into the target and both burns are
+/// zero apart from the one the climb already includes). Burn 1, at `r0`, takes the craft from circular
+/// speed onto a transfer ellipse with its low point at `r0` and its high point at `r_a`; burn 2, at
+/// `r_a`, takes it from that ellipse's speed to the target orbit's speed there. Both are
+/// differences of vis-viva speeds (Vallado, *Fundamentals of Astrodynamics and Applications*, §6.1),
+/// in m/s.
+pub fn transfer_burns(r_p: f64, r_a: f64) -> (f64, f64, f64) {
+	let r0 = r_p.min(R_EARTH + PARKING_ALTITUDE);
+	let (burn1, burn2) = transfer_burns_from(r0, r_p, r_a);
+	(r0, burn1, burn2)
+}
+
+/// The two transfer burns (see [`transfer_burns`]) from a circular parking orbit of radius `r0`,
+/// m/s: `(burn 1, burn 2)`. Public so that how much the answer depends on the parking orbit's
+/// height can be checked.
+pub fn transfer_burns_from(r0: f64, r_p: f64, r_a: f64) -> (f64, f64) {
+	let a_transfer = 0.5 * (r0 + r_a);
+	let a_target = 0.5 * (r_p + r_a);
+	let burn1 = vis_viva(r0, a_transfer) - circular_speed(r0);
+	let burn2 = vis_viva(r_a, a_target) - vis_viva(r_a, a_transfer);
+	(burn1, burn2)
 }
 
 /// The least speed change that any rocket needs to carry something from the ground to an orbit of
@@ -200,7 +250,9 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let bonus = rotation_bonus(lat, incl)?;
 	let (g, d, s) = (r.v("gravity_loss"), r.v("drag_loss"), r.v("steering_loss"));
 	let losses = g + d + s;
-	let mission = v_orbit + losses - bonus;
+	let (r0, burn1, burn2) = transfer_burns(r_p, r_a);
+	let transfer = burn1 + burn2;
+	let mission = circular_speed(r0) + transfer + losses - bonus;
 	// However small the losses entered, the requirement never drops below what energy alone demands.
 	let floor = energy_floor(a, lat);
 	let required = mission.max(floor);
@@ -239,10 +291,23 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			Unit::KilometrePerSecond,
 		)
 		.between(
-			(v_orbit + loss_low - bonus).max(floor),
-			(v_orbit + loss_high - bonus).max(floor),
+			(circular_speed(r0) + transfer + loss_low - bonus).max(floor),
+			(circular_speed(r0) + transfer * (1.0 + FINITE_BURN_ALLOWANCE) + loss_high - bonus)
+				.max(floor),
 		),
 	);
+	b.fact(Fact::new(
+		"transfer_delta_v",
+		"Speed change of the two burns that carry the craft from a low parking orbit up to the target orbit",
+		transfer,
+		Unit::MetrePerSecond,
+	));
+	b.fact(Fact::new(
+		"parking_orbit_altitude",
+		"Height of the low parking orbit the transfer starts from",
+		r0 - R_EARTH,
+		Unit::Kilometre,
+	));
 	b.fact(Fact::new(
 		"energy_floor",
 		"Least speed change any rocket needs for this orbit, with no losses at all",
@@ -303,6 +368,17 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		None,
 		"Gravity, drag and steering losses are the values you gave; real flights vary.",
 	);
+	if transfer > 0.0 {
+		b.assume(
+			None,
+			&format!(
+				"The craft first climbs into a low orbit {} up, then burns twice (once to rise to the target's highest point, once there to lift the lowest point to the target's), {} of speed change in all. The burns are treated as instantaneous, with an allowance of {} on them in the upper end of the range for their real length.",
+				Unit::Kilometre.show(r0 - R_EARTH),
+				Unit::MetrePerSecond.show(transfer),
+				pct(FINITE_BURN_ALLOWANCE)
+			),
+		);
+	}
 	b.assume(Some("target_inclination"), "The launch heads in the direction that puts the rocket straight into the target tilt, borrowing as much of the Earth's spin as that direction allows.");
 	if floor_governs {
 		b.assume(
@@ -341,6 +417,13 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		// The share of the rocket's whole reach that the requirement takes.
 		0.15 * required,
 	);
+	if transfer > 0.0 {
+		b.difficulty(
+			"Climbing to a high orbit",
+			"A high orbit takes two more burns after the climb to low orbit: one to coast up to the target height and one there to stop the craft falling back. The higher the orbit, the more of the rocket's speed these take.",
+			transfer,
+		);
+	}
 	if floor_governs {
 		b.difficulty(
 			"Climbing out of Earth's gravity well",

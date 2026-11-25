@@ -147,6 +147,7 @@ fn main() {
 		inputs: Inputs::new(),
 		vary: None,
 		ranges: ship.ranges_for(InstrumentId::BoosterReturn),
+		together: Vec::new(),
 		samples: 400,
 		seed: 2026,
 		upstream: Some(UpstreamRequest {

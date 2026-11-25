@@ -243,7 +243,6 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 		InstrumentId::OrbitState,
 		"The craft is in a real orbit: the lowest point of its path stays above the thin upper air, so it keeps going round.",
 	);
-	b.assumptions.extend(inp.rounding_assumptions());
 	if !bound {
 		b.margin(Margin::new(
 			"Speed against escape speed",
