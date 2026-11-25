@@ -217,9 +217,9 @@ pub fn MomentStamp(
 	detent: Detent,
 ) -> Element {
 	let position = if wide_panel {
-		"min-[760px]:left-[662px]"
+		"min-[760px]:left-[668px]"
 	} else {
-		"min-[760px]:left-[472px]"
+		"min-[760px]:left-[498px]"
 	};
 	let phone = if detent == Detent::Full {
 		"hidden min-[760px]:flex"

@@ -13,8 +13,10 @@ use leptos::prelude::StoredValue;
 use leptos::prelude::UpdateValue;
 use leptos::prelude::WithValue;
 use leptos::prelude::on_cleanup;
+use plumb_globe::Camera;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
+use plumb_globe::EQUATORIAL_RADIUS;
 use plumb_globe::Path;
 use plumb_globe::PathPoint;
 use plumb_globe::Ring;
@@ -30,6 +32,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::HtmlCanvasElement;
 use web_sys::HtmlElement;
 use web_sys::PointerEvent;
+use web_sys::WheelEvent;
 
 use super::Anchor;
 use super::Availability;
@@ -55,6 +58,8 @@ const STANDARD: TextureUrls<'_> = TextureUrls {
 };
 
 const STARS: &str = "/assets/generated/globe/stars.bin";
+const INSTANT_WIDTH: f64 = 768.0;
+const STANDARD_WIDTH: f64 = 4096.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
@@ -67,6 +72,7 @@ struct Session {
 	presented: RefCell<Option<Scene>>,
 	queued: RefCell<Option<Scene>>,
 	frame_size: Cell<[f64; 2]>,
+	texture_width: Cell<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -283,6 +289,61 @@ fn prefers_reduced_motion(window: &web_sys::Window) -> bool {
 		.is_some_and(|query| query.matches())
 }
 
+fn scene_viewpoint(
+	scene: &Scene,
+	[width, height]: [f64; 2],
+	padding: Insets,
+	texture_width: f64,
+) -> Viewpoint {
+	let centre = scene
+		.positions
+		.first()
+		.copied()
+		.unwrap_or(Position::new(26.0, -90.0, 0.0));
+	let mut view = Viewpoint::nadir(centre.into());
+	let focal_length = height / (2.0 * (view.field_of_view.to_radians() / 2.0).tan());
+	// Allow one standard texel per CSS pixel at nadir. The instant tier is an
+	// overview and may reach four CSS pixels per texel if the upgrade fails.
+	let pixels_per_texel = if texture_width == INSTANT_WIDTH {
+		4.0
+	} else {
+		1.0
+	};
+	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / texture_width;
+	let minimum = focal_length * texel_metres / pixels_per_texel;
+	let free_width = width - padding.left - padding.right;
+	let free_height = height - padding.top - padding.bottom;
+	let narrow = width < f64::from(crate::ui::sheet::PANEL_FROM);
+	let radius = 0.5
+		* if narrow {
+			free_width.max(free_height)
+		} else {
+			free_width.min(free_height)
+		};
+	let compose = (EQUATORIAL_RADIUS * focal_length / radius.max(1.0)).hypot(EQUATORIAL_RADIUS)
+		- EQUATORIAL_RADIUS;
+	let positions: Vec<_> = scene.positions.iter().copied().map(Into::into).collect();
+	let mut camera = Camera::new(view, width.max(1.0) as u32, height.max(1.0) as u32);
+	camera.set_insets(globe_insets(padding));
+	let fit = if camera.frame_positions(&positions, 0.0) {
+		view.position = camera.position();
+		view.position.altitude
+	} else {
+		0.0
+	};
+	view.position.altitude = fit.max(compose).max(minimum);
+	view
+}
+
+fn globe_insets(padding: Insets) -> plumb_globe::Insets {
+	plumb_globe::Insets {
+		left: padding.left,
+		top: padding.top,
+		right: padding.right,
+		bottom: padding.bottom,
+	}
+}
+
 fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 	let mut last = session.presented.borrow_mut();
 	let old = last.as_ref();
@@ -349,33 +410,11 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 		if scene.world && narrow {
 			padding.top = 84.0;
 		}
-		let centre = scene
-			.positions
-			.first()
-			.copied()
-			.unwrap_or(Position::new(26.0, -90.0, 0.0));
-		let nearby = scene.positions.iter().all(|position| {
-			(position.latitude - centre.latitude).abs() < 18.0
-				&& (position.longitude - centre.longitude).abs() < 18.0
-		});
-		if scene.world && nearby {
-			session.host.set_insets(plumb_globe::Insets {
-				left: padding.left,
-				top: padding.top,
-				right: padding.right,
-				bottom: padding.bottom,
-			});
-			globe.fly_to(
-				Position::new(
-					centre.latitude,
-					centre.longitude,
-					if narrow { 24_000_000.0 } else { 13_000_000.0 },
-				),
-				seconds,
-			);
-		} else {
-			globe.frame(&scene.positions, padding, seconds);
-		}
+		session.host.set_insets(globe_insets(padding));
+		session.host.fly_to(
+			scene_viewpoint(&scene, size, padding, session.texture_width.get()),
+			seconds,
+		);
 	}
 
 	*last = Some(scene);
@@ -466,11 +505,23 @@ async fn start(globe: GlobeHandle) {
 			presented: RefCell::default(),
 			queued: RefCell::default(),
 			frame_size: Cell::default(),
+			texture_width: Cell::new(INSTANT_WIDTH),
 		})
 	});
 	globe.availability.set(Availability::Ready);
 
 	let (textures, stars) = futures::join!(host.load_textures(STANDARD), host.load_stars(STARS));
+
+	if textures.is_ok() {
+		renderer.with(|session| {
+			session.texture_width.set(STANDARD_WIDTH);
+			let scene = session.presented.borrow().clone();
+			if let Some(scene) = scene {
+				session.frame_size.set([0.0; 2]);
+				draw_scene(globe, session, scene);
+			}
+		});
+	}
 
 	for error in [textures, stars].into_iter().filter_map(Result::err) {
 		web_sys::console::warn_1(&error);
@@ -495,7 +546,7 @@ async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Ava
 	let host = WebGlobe::attach(
 		canvas.clone(),
 		INSTANT,
-		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 8_800_000.0)),
+		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 24_000_000.0)),
 		js_sys::Date::now() / 1000.0,
 		move |_| renderer.advance_reveals(clock.now()),
 	)
@@ -521,6 +572,7 @@ type PointerListener = Closure<dyn FnMut(PointerEvent)>;
 struct TapListener {
 	canvas: HtmlCanvasElement,
 	listener: PointerListener,
+	wheel: Closure<dyn FnMut(WheelEvent)>,
 }
 
 impl TapListener {
@@ -535,6 +587,15 @@ impl TapListener {
 		let target = canvas.clone();
 		let host = Rc::downgrade(host);
 		let listener: PointerListener = Closure::new(move |event: PointerEvent| {
+			// The globe host has no minimum-altitude setting. Keep pans and prevent
+			// a second touch from starting an unbounded pinch on the base imagery.
+			if event.type_() == "pointerdown"
+				&& !event.is_primary()
+				&& event.pointer_type() == "touch"
+			{
+				event.stop_immediate_propagation();
+				return;
+			}
 			let pixel = [f64::from(event.client_x()), f64::from(event.client_y())];
 
 			if event.type_() == "pointerdown" {
@@ -568,14 +629,34 @@ impl TapListener {
 				globe.tap.set(Some(Tap { pixel, overlay }));
 			}
 		});
-		let subscription = Self { canvas, listener };
+		let wheel = Closure::new(|event: WheelEvent| {
+			if event.delta_y() < 0.0 {
+				event.prevent_default();
+				event.stop_immediate_propagation();
+			}
+		});
+		let subscription = Self {
+			canvas,
+			listener,
+			wheel,
+		};
 
 		for event in Self::EVENTS {
-			subscription.canvas.add_event_listener_with_callback(
-				event,
-				subscription.listener.as_ref().unchecked_ref(),
-			)?;
+			subscription
+				.canvas
+				.add_event_listener_with_callback_and_bool(
+					event,
+					subscription.listener.as_ref().unchecked_ref(),
+					true,
+				)?;
 		}
+		subscription
+			.canvas
+			.add_event_listener_with_callback_and_bool(
+				"wheel",
+				subscription.wheel.as_ref().unchecked_ref(),
+				true,
+			)?;
 
 		Ok(subscription)
 	}
@@ -584,10 +665,17 @@ impl TapListener {
 impl Drop for TapListener {
 	fn drop(&mut self) {
 		for event in Self::EVENTS {
-			let _ = self
-				.canvas
-				.remove_event_listener_with_callback(event, self.listener.as_ref().unchecked_ref());
+			let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+				event,
+				self.listener.as_ref().unchecked_ref(),
+				true,
+			);
 		}
+		let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+			"wheel",
+			self.wheel.as_ref().unchecked_ref(),
+			true,
+		);
 	}
 }
 
