@@ -1,23 +1,22 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "UNLICENSED"
 repository = "https://github.com/ifiokjr/plumb"
+publish = false
 
 [workspace.dependencies]
-# Bundled tzdb: verdicts format local times identically on every machine and in WASM.
-jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
-thiserror = "2.0"
 schemars = "1.2"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
