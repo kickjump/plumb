@@ -40,6 +40,8 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 }
 
 #plumb-map-leaders {
+	background-image: var(--plumb-leader-ink);
+	background-repeat: no-repeat;
 	pointer-events: none;
 	z-index: 1;
 }

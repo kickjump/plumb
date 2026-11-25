@@ -63,10 +63,11 @@ const STANDARD_WIDTH: u32 = 4096;
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r##"
 export function layoutSceneLabels() {
-	const layer = document.getElementById("plumb-map-leaders");
+	const frame = document.getElementById("plumb-investigation");
+	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
 	if (!layer) return;
-	const viewport = layer.parentElement.getBoundingClientRect();
-	const occupied = [...document.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
+	const viewport = frame.getBoundingClientRect();
+	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
 		.map(node => node.getBoundingClientRect())
 		.filter(rect => rect.width && rect.height)
 		.map(rect => ({
@@ -76,7 +77,7 @@ export function layoutSceneLabels() {
 			h: rect.height
 		}));
 	const pins = [];
-	for (const node of layer.parentElement.querySelectorAll('[data-testid="map-pin"]')) {
+	for (const node of frame.querySelectorAll('[data-testid="map-pin"]')) {
 		if (node.style.visibility !== "visible") continue;
 		// The globe host keeps this inline transform at the geographic anchor.
 		const anchor = /^translate3d\(([-\d.]+)px,\s*([-\d.]+)px,/.exec(node.style.transform);
@@ -108,13 +109,17 @@ export function layoutSceneLabels() {
 		const endY = box.y < y ? box.y+h-3 : box.y+3;
 		leaders += `M${x} ${y}Q${x} ${(y+endY)/2} ${endX} ${endY}M${x-4} ${y}h8M${x} ${y-4}v8`;
 	}
-	// All leaders share a layer below the opaque paper, including those from other labels.
-	if (layer.dataset.leaders !== leaders) {
-		layer.dataset.leaders = leaders;
-		layer.innerHTML = leaders ? `<svg width="100%" height="100%" fill="none" stroke-linecap="round">
+	// The renderer can reuse this element on another route. Leave its children to LeptosKit.
+	const drawingKey = `${viewport.width}x${viewport.height}:${leaders}`;
+	if (layer.dataset.leaders !== drawingKey || !layer.style.getPropertyValue("--plumb-leader-ink")) {
+		layer.dataset.leaders = drawingKey;
+		const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport.width}" height="${viewport.height}" fill="none" stroke-linecap="round">
 			<path d="${leaders}" stroke="#1b1622" stroke-width="4.2"/>
 			<path d="${leaders}" stroke="#fffaf0" stroke-width="1.2"/>
-		</svg>` : "";
+		</svg>`;
+		layer.style.setProperty("--plumb-leader-ink", leaders
+			? `url("data:image/svg+xml,${encodeURIComponent(drawing)}")`
+			: "none");
 	}
 }
 "##)]
