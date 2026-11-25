@@ -24,6 +24,7 @@ pub mod readout;
 pub mod sheet;
 pub mod theme;
 pub mod verdict;
+pub(crate) mod walkthrough;
 
 #[cfg(test)]
 mod tests {

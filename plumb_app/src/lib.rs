@@ -56,7 +56,10 @@ pub fn App() -> impl leptos::prelude::IntoView {
 		move || {
 			matches!(
 				navigation.current(),
-				routes::Route::Home | routes::Route::CaseRoute(_) | routes::Route::ClaimRoute(_)
+				routes::Route::Home
+					| routes::Route::CaseRoute(_)
+					| routes::Route::ClaimRoute(_)
+					| routes::Route::WalkthroughRoute(_)
 			)
 		}
 	});

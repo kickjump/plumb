@@ -39,6 +39,7 @@ pub(super) fn scene(
 		wide_panel,
 		detent,
 		world,
+		shot: None,
 	}
 }
 

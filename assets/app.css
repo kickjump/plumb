@@ -95,3 +95,14 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 		transition-duration: 0s !important;
 	}
 }
+
+#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"]) {
+	z-index: 3;
+}
+
+@media (max-width: 759px) {
+	[data-testid="walkthrough-stops"] [data-testid="walkthrough-stop-list"] {
+		max-height: 44px;
+		overflow-x: auto;
+	}
+}

@@ -19,10 +19,13 @@ pub mod not_found;
 pub mod security;
 #[path = "routes/sign-in.rs"]
 pub mod sign_in;
+#[path = "routes/walkthrough.rs"]
+pub mod walkthrough;
 pub use index::Home;
 pub use case::CaseRoute;
 pub use claim::ClaimRoute;
 pub use kit::Kit;
+pub use walkthrough::WalkthroughRoute;
 /// Every route in the app, one variant per route file. Parse a URL with
 /// `Route::parse`, and write one with `href`, through
 /// `leptoskit_router::Routable`.
@@ -42,6 +45,8 @@ pub enum Route {
     Security,
     /// `/sign-in`
     SignIn,
+    /// `/walkthrough`
+    WalkthroughRoute(WalkthroughRoute),
     /// `/*path?`
     NotFound(::leptoskit_router::NotFound),
 }
@@ -65,9 +70,14 @@ impl ::core::convert::From<Kit> for Route {
         Self::Kit
     }
 }
+impl ::core::convert::From<WalkthroughRoute> for Route {
+    fn from(route: WalkthroughRoute) -> Self {
+        Self::WalkthroughRoute(route)
+    }
+}
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 8] = [
+const PATTERNS: [::leptoskit_router::Pattern; 9] = [
     ::leptoskit_router::Pattern::new(&[]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("case")]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("claim")]),
@@ -75,6 +85,9 @@ const PATTERNS: [::leptoskit_router::Pattern; 8] = [
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("kit")]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("security")]),
     ::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")]),
+    ::leptoskit_router::Pattern::new(
+        &[::leptoskit_router::Segment::Static("walkthrough")],
+    ),
     ::leptoskit_router::Pattern::new(
         &[::leptoskit_router::Segment::OptionalRest("path")],
     ),
@@ -85,7 +98,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 8] = [
 const ROUTES: [(
     ::leptoskit_router::__private::Shape,
     ::leptoskit_router::__private::ReadRoute<Route>,
-); 8] = [
+); 9] = [
     (
         ::leptoskit_router::__private::Shape::new(&[], &[]),
         |_, _| ::core::option::Option::Some(Route::Home),
@@ -142,6 +155,17 @@ const ROUTES: [(
     ),
     (
         ::leptoskit_router::__private::Shape::new(
+            &[::leptoskit_router::Segment::Static("walkthrough")],
+            &[],
+        ),
+        |captures, url| {
+            ::leptoskit_router::__private::decode(captures, url)
+                .ok()
+                .map(Route::WalkthroughRoute)
+        },
+    ),
+    (
+        ::leptoskit_router::__private::Shape::new(
             &[::leptoskit_router::Segment::OptionalRest("path")],
             &[],
         ),
@@ -170,7 +194,8 @@ impl ::leptoskit_router::Routable for Route {
             Self::Kit => PATTERNS[4].static_href(),
             Self::Security => PATTERNS[5].static_href(),
             Self::SignIn => PATTERNS[6].static_href(),
-            Self::NotFound(route) => PATTERNS[7].href(route),
+            Self::WalkthroughRoute(route) => PATTERNS[7].href(route),
+            Self::NotFound(route) => PATTERNS[8].href(route),
         }
     }
 }
@@ -189,6 +214,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
         [::leptoskit_router::Segment::Static("security")]).axum_path(),
         ::leptoskit_router::Pattern::new(&
         [::leptoskit_router::Segment::Static("sign-in")]).axum_path(),
+        ::leptoskit_router::Pattern::new(&
+        [::leptoskit_router::Segment::Static("walkthrough")]).axum_path(),
         ::leptoskit_router::Pattern::new(&
         [::leptoskit_router::Segment::OptionalRest("path")]).axum_path()
     ]
@@ -262,6 +289,16 @@ impl ::leptoskit_router::Render for Route {
             Self::SignIn => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
                     sign_in::Page(),
+                );
+                ::leptoskit_router::__private::IntoView::into_view(
+                    layout::Layout(
+                        ::leptoskit_router::__private::Fragment::new().with(view),
+                    ),
+                )
+            }
+            Self::WalkthroughRoute(route) => {
+                let view = ::leptoskit_router::__private::IntoView::into_view(
+                    walkthrough::Page(route, navigation),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::Layout(

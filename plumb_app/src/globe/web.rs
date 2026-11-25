@@ -67,7 +67,7 @@ export function layoutSceneLabels() {
 	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
 	if (!layer) return;
 	const viewport = frame.getBoundingClientRect();
-	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
+	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"], [data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"]')]
 		.map(node => node.getBoundingClientRect())
 		.filter(rect => rect.width && rect.height)
 		.map(rect => ({
@@ -214,14 +214,16 @@ impl Renderer {
 							points: &points,
 							style: stroke(*tone, if *tone == Tone::Reported { 1.8 } else { 4.0 }),
 							dash: match tone {
-								Tone::PushedHolds | Tone::PushedStrained | Tone::PushedBreaks => {
-									Some(path_dash(points.as_slice()))
-								}
+								Tone::PushedHolds
+								| Tone::PushedStrained
+								| Tone::PushedBreaks
+								| Tone::WalkthroughEstimate => Some(path_dash(points.as_slice())),
 								Tone::Unknown | Tone::Context => Some(dash(120_000.0)),
 								_ => None,
 							},
 							reveal: 1.0,
-							head: (*tone != Tone::Reported).then_some(stroke(*tone, 7.0)),
+							head: (!matches!(tone, Tone::Reported | Tone::WalkthroughEstimate))
+								.then_some(stroke(*tone, 7.0)),
 							altitude_exaggeration: *altitude_scale,
 						},
 					);
@@ -378,6 +380,18 @@ fn scene_viewpoint(
 	};
 	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / f64::from(texture_width);
 	let minimum = focal_length * texel_metres / pixels_per_texel;
+	if let Some(shot) = scene.shot {
+		let mut view = Viewpoint::nadir(shot.position.into());
+		view.position.altitude = shot.position.altitude.max(minimum);
+		view.heading = shot.heading;
+		// When imagery forces a higher shot, retain the approximate ground aim
+		// rather than tilting the raised camera out towards space.
+		view.tilt = (shot.tilt.to_radians().tan() * shot.position.altitude
+			/ view.position.altitude)
+			.atan()
+			.to_degrees();
+		return view;
+	}
 	let free_width = width - padding.left - padding.right;
 	let free_height = height - padding.top - padding.bottom;
 	let narrow = width < f64::from(crate::ui::sheet::PANEL_FROM);
@@ -466,14 +480,28 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 				|| (scene.world && old.positions != scene.positions)
 		});
 	if reframe {
-		let seconds = if window.as_ref().is_some_and(prefers_reduced_motion) {
-			0.0
-		} else {
-			0.5
-		};
+		let seconds = super::move_seconds(
+			scene.shot.is_some(),
+			window.as_ref().is_some_and(prefers_reduced_motion),
+		);
 		let mut padding =
 			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
 		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
+		if scene.shot.is_some() {
+			padding = if narrow {
+				Insets {
+					top: 88.0,
+					bottom: size[1] * 0.48,
+					..Insets::default()
+				}
+			} else {
+				Insets {
+					left: 306.0,
+					bottom: size[1] * 0.16,
+					..Insets::default()
+				}
+			};
+		}
 		if scene.world && narrow {
 			padding.top = 84.0;
 		}
@@ -500,7 +528,7 @@ fn stroke(tone: Tone, width: f32) -> StrokeStyle {
 		Tone::Breaks | Tone::PushedBreaks => [0xf0, 0x85, 0x66, 0xff],
 		Tone::Unknown => [0xd2, 0xce, 0xc3, 0xff],
 		Tone::Reported => [0xff, 0xfa, 0xf0, 0xff],
-		Tone::Context => [0xc9, 0xcd, 0xd0, 0xff],
+		Tone::Context | Tone::WalkthroughEstimate => [0xc9, 0xcd, 0xd0, 0xff],
 	};
 	StrokeStyle {
 		core,
