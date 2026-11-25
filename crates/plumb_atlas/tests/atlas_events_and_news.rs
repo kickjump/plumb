@@ -290,6 +290,93 @@ fn make_news_item(url: &str, title: &str, publisher: &str, seen_iso: &str) -> Ne
 	}
 }
 
+#[tokio::test]
+async fn public_context_router_has_no_collection_or_write_operations() {
+	let temp = tempfile::tempdir().unwrap();
+	let db = test_db().await;
+	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
+
+	for operation in [
+		"news_for_query",
+		"store_news_batch",
+		"check_news_pull_through",
+		"enqueue_news_ingest",
+		"enqueue_events_ingest",
+	] {
+		let (status, _) = rpc_post(service_addr, operation, json!({})).await;
+		assert_eq!(status, 404, "{operation}");
+	}
+
+	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
+}
+
+#[test]
+fn distinct_long_query_keys_can_store_the_same_url() {
+	use plumb_atlas::context_ingest::news_item_key;
+
+	let prefix = "abcdefghij".repeat(10);
+	let key = |suffix| {
+		news_item_key(
+			SOURCE_GDELT_DOC,
+			&format!("{prefix} {suffix}"),
+			"https://example.test/article",
+		)
+	};
+	assert_ne!(key("first"), key("second"));
+}
+
+#[test]
+fn reprints_do_not_group_unrelated_generic_titles_or_conflicting_outcomes() {
+	let an_item = |url, title, day| make_news_item(url, title, "example.test", day);
+	let early = "2026-11-13T00:00:00Z";
+	let late = "2026-11-17T00:00:00Z";
+	let older = an_item("https://a.test", "Rocket launch delayed", early);
+	let newer = an_item("https://b.test", "Rocket launch delayed", late);
+	assert_eq!(are_near_copies(&older, &newer), None);
+
+	let launch = an_item(
+		"https://a.test",
+		"Starship orbital flight test near Boca Chica Texas launches",
+		early,
+	);
+	let explosion = an_item(
+		"https://b.test",
+		"Starship orbital flight test near Boca Chica Texas explodes",
+		early,
+	);
+	assert_eq!(are_near_copies(&launch, &explosion), None);
+	assert_eq!(are_near_copies(&explosion, &launch), None);
+}
+
+#[test]
+fn eonet_dateline_polygon_stays_at_the_dateline() {
+	let body = json!({"events": [{
+		"id": "polygon", "title": "Dateline hazard",
+		"geometry": [{
+			"date": "2023-10-07T00:00:00Z", "type": "Polygon",
+			"coordinates": [[[179, 0], [-179, 0], [-179, 2], [179, 2], [179, 0]]]
+		}]
+	}]});
+	let date = ts("2023-10-07T00:00:00Z");
+	let parsed =
+		plumb_atlas::eonet::parse_eonet_json(body.to_string().as_bytes(), date, date).unwrap();
+	let point = parsed[0].location.as_ref().unwrap();
+	assert!(point.0.x().abs() > 178.0, "{point:?}");
+}
+
+#[test]
+fn a_successful_http_error_envelope_is_not_an_empty_collection() {
+	let body = br#"{"error":{"code":"maxlag","info":"try again later"}}"#;
+	assert!(plumb_atlas::gdelt::parse_gdelt_artlist_json(body).is_err());
+	assert!(plumb_atlas::usgs::parse_usgs_geojson(body).is_err());
+	let date = ts("2023-10-07T00:00:00Z");
+	assert!(plumb_atlas::eonet::parse_eonet_json(body, date, date).is_err());
+	assert!(
+		plumb_atlas::wikipedia::parse_wikitext_batch_response(body, &[date.date_naive()]).is_err()
+	);
+	assert!(plumb_atlas::wikipedia::parse_coordinates_batch_response(body).is_err());
+}
+
 #[test]
 fn near_copy_grouping_merges_reprints_and_keeps_distinct_claims_separate() {
 	let items = vec![
