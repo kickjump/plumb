@@ -1,13 +1,51 @@
 # Plumb design direction
 
-Two prototypes, both single files with no network requests, open in any browser:
+Two prototypes, both single files with no network requests and no photographs inside them, open in any browser:
 
 - [`prototype/index.html`](prototype/index.html) is the **structure and the flows**: all 40 screens and states, in an earlier flat "paper and ink" look. The bar at the top jumps between them, switches between 390×844 and 1440×900, and toggles night, reduced motion and the sun. `[` and `]` step through the screens.
-- [`prototype/hand-drawn.html`](prototype/hand-drawn.html) is **the look**: the key screens (first run, home, case, try to break it, after a push, chart, place, key, other explanations, the system-font fallback, dark paper) drawn by hand. The bar at the top jumps between them; add `&dark` to the address for dark paper. Its globe backdrops are real renders of Plumb's photoreal globe, embedded as JPEG data.
+- [`prototype/hand-drawn.html`](prototype/hand-drawn.html) is **the look**: the key screens (first run, home, case, try to break it, after a push, chart, place, key, other explanations, the system-font fallback, dark paper) drawn by hand. The bar at the top jumps between them; add `&dark` to the address for dark paper. Its globe backdrops are renders of Plumb's photoreal globe that are **not stored in git**: see [The prototype's globe backdrops](#the-prototypes-globe-backdrops). Without them it draws a plain stand-in Earth, so every screen still works.
 
 **Structure and flows come from `index.html`. The look comes from `hand-drawn.html`. Where they differ, the hand-drawn file wins**, and this document describes the hand-drawn look. A screen that exists only in `index.html` is built with that screen's structure and this document's visual system.
 
 Every number in both is **illustrative sample data**. `index.html` uses **Larkmoor**, a fictional festival in a fictional valley; `hand-drawn.html` uses the **Kestrel 4 launch from Saltmarsh Point**, a fictional rocket launch. Their people, places, sources and records do not exist.
+
+## Where the prototype is wrong
+
+`prototype/hand-drawn.html` is the look, but it is a prototype, and it is wrong in six places. **These rules override the prototype, and any passage of this document that describes it differently, wherever they differ.** Copy the rules, not the mistakes. Each item says whether the prototype has been corrected.
+
+1. **One bob.** The large plumb bob on the claim screen is the same bob that hangs from the rod on the case screen, drawn bigger: a peg, a string, a weight. No hatched swing wedge, and no second arc that reads as a stray string. The weight always hangs in line with its own string. Its lean is a measure, not a pose: zero when none of the limit is used, at the limit tick when all of it is used, and past the tick (up to a fixed maximum) when the claim breaks, in proportion to how far past it is. "Can't tell" is the same bob drawn in a dashed line, hanging plumb. One short sentence under it says in words what the lean is showing, on every screen size. *Not corrected in the prototype: it still draws the swing wedge and the arc beyond the tick, and a breaking claim hangs at one fixed lean instead of in proportion to how far past the limit it is.*
+2. **Verdicts come from the engine.** Where each verdict starts and ends on a dial is whatever the physics engine computes for that claim, including its own uncertainty. The design never draws zone boundaries of its own. The sample numbers in the prototype break this: they call a result 1 second late "Breaks" while stating that the calculation is only good to plus or minus 3 seconds. A result inside the stated uncertainty is never "Breaks" and never "Holds". *Not corrected in the prototype: its zones are hard-coded sample numbers.*
+3. **A preset lands where it says.** A preset that promises the break point puts the dial exactly on the computed threshold and shows that number. The prototype's "First break 790 kN" beside a stated threshold of 795 kN is the mistake to avoid. *Corrected in the prototype: "First break" now lands on 795 kN.*
+4. **Verdict colours mean verdicts.** The three verdict inks are used for verdicts and nothing else. The sun symbol on the place screen is drawn in plain ink. *Corrected in the prototype: both sun symbols (the sunrise mark on the time strip and the sun above the minute on show) are plain ink.*
+5. **A marker swipe is a marker pass.** The colour behind a verdict word has uneven, tapered ends and slightly streaked ink, as one pass of a wide marker; never two flat offset rectangles. *Not corrected in the prototype: its swipes are still offset rectangles.*
+6. **No hole above a fold.** A sheet never leaves blank paper above a "more below" cue when the next block would fit; and a chart's gridlines sit exactly on its labelled ticks. *Half corrected in the prototype: the chart's gridlines now sit on the labelled ticks (100 and 140 km; 140, 160 and 180 s); a sheet can still leave a gap above its cue.*
+
+## The prototype's globe backdrops
+
+Photographs and renders never go into git, and `hand-drawn.html` contains no image at all. It draws three globe backdrops, and each one is a file it loads from `prototype/backdrops/` (a git-ignored folder you create) when that file exists:
+
+| File | Size | Used by |
+| --- | --- | --- |
+| `disc.jpg` | 1200×900 | the whole-Earth view behind home, case, place, key and the rest; every mark is placed in this picture's own pixels |
+| `limb.jpg` | 1200×900 | the dawn limb behind the claim screens |
+| `night.jpg` | 360×240 | the night tile in the key |
+
+**Using them.** Open `prototype/hand-drawn.html#home&photos`. The `&photos` flag is what makes the page look for the three files: a browser logs every missing file as a failed load, and a page cannot look for a file quietly, so by default the page makes no request at all. A file that is missing, or is not the size above, is replaced by a stand-in drawn in code. The stand-in is deliberately plain: a flat-shaded sphere with a graticule and an atmosphere rim for the disc and night views, and a horizon band with a low sun for the limb, each captioned "drawn in code: no photograph". Every mark, label, card and control sits in the same place on it, so a screen can be reviewed without the photographs.
+
+**Where the approved ones are.** The renders the look was approved with came from an earlier build of Plumb's renderer, and **the current renderer cannot reproduce them**: it draws the oceans darker, and its sun and night lights differ (the numbers are below). So the three approved files are attached to a comment on https://github.com/ifiokjr/plumb/pull/27. Download them into `design/prototype/backdrops/` as `disc.jpg`, `limb.jpg` and `night.jpg`.
+
+**Making near equivalents with the project's renderer.** From the repository root, after `cargo xtask assets`, on a machine with a native GPU adapter:
+
+```sh
+mkdir -p design/prototype/backdrops && cd design/prototype/backdrops
+snap() { cargo run --release -p plumb_globe --example snapshot -- "$@"; }
+snap disc.png  20.5 -84 18850 2025-06-12T17:30:00Z 1200 900 high
+snap limb.png  28   -81 60    2025-06-12T09:55:00Z 1200 900 high 58.5 82
+snap night.png 36   -82 120   2025-06-12T03:00:00Z 360  240 high 0 0
+for n in disc limb night; do magick $n.png -quality 90 $n.jpg && rm $n.png; done
+```
+
+The arguments are latitude, longitude, altitude in km, UTC time, width, height, quality, then heading and tilt in degrees. The `disc` command was fitted to the approved picture: the disc has the same outline to the pixel and the coastlines agree to about 2 px, so every mark stays on its place. The commands were run and compared with the approved files (3 px blur, normalised RMS difference, 0 is identical): disc 0.039, limb 0.050, night 0.14. The disc differs mainly in its oceans, which the current renderer draws darker (rendered by the build just before the imagery calibration in #15, the same command comes to 0.009, as close as the fit gets). The limb's sun is a small white dot where the approved one is a large orange ellipse, and the night lights are a different patch of Earth. So `limb.jpg` and `night.jpg` made this way are the same kind of picture, not the same picture, and only the attached files look exactly like the approved captures.
 
 ## The idea
 
