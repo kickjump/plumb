@@ -42,6 +42,14 @@ pub enum CliError {
 	/// An HTTP or RPC request to the configured Plumb server failed.
 	#[error("server request failed: {0}")]
 	Server(String),
+
+	/// A client cancelled a pending operation.
+	#[error("request cancelled")]
+	Cancelled,
+
+	/// An isolated engine job could not return a result.
+	#[error("{0}")]
+	EngineJob(&'static str),
 }
 
 /// Result alias for CLI and MCP operations.

@@ -13,6 +13,7 @@ use plumb_cli::ops::CaseSkeletonOutput;
 use plumb_cli::ops::CreateCaseSkeletonInput;
 use plumb_cli::ops::DescribeInstrumentOutput;
 use plumb_cli::ops::EvaluateCaseOutput;
+use plumb_cli::ops::EvaluateOutput;
 use plumb_cli::ops::InstrumentListOutput;
 use plumb_cli::ops::RobustnessOutput;
 use plumb_cli::ops::ValidateCaseOutput;
@@ -84,105 +85,119 @@ fn instruments_list_and_describe_discover_dynamically() {
 
 #[test]
 fn check_evaluate_break_point_and_robustness_carry_honest_outputs() {
-	let eval = bin()
-		.args([
-			"check",
-			"evaluate",
-			"sound.arrival",
-			"-i",
-			"distance=3000",
-			"-i",
-			"delay=8.7",
-			"-i",
-			"air_temperature=288.15",
-			"--json",
-		])
-		.output()
-		.unwrap();
-	assert!(
-		eval.status.success(),
-		"{}",
-		String::from_utf8_lossy(&eval.stderr)
-	);
-	let finding: Finding = serde_json::from_slice(&eval.stdout).unwrap();
-	assert_eq!(finding.verdict, Verdict::Holds);
-	assert_ne!(finding.assumptions.len(), 0);
-	assert_ne!(finding.limits.len(), 0);
-
-	let eval_text = bin()
-		.args([
-			"check",
-			"evaluate",
-			"sound.arrival",
-			"-i",
-			"distance=3000",
-			"-i",
-			"delay=8.7",
-		])
-		.output()
-		.unwrap();
-	assert!(eval_text.status.success());
-	let text = String::from_utf8(eval_text.stdout).unwrap();
-	assert!(text.contains("Assumptions:"));
-	assert!(text.contains("Model limits:"));
-
-	let bp = bin()
-		.args([
-			"check",
+	let args = [
+		vec!["evaluate"],
+		vec![
 			"break-point",
-			"sound.arrival",
 			"--key",
 			"delay",
-			"-i",
-			"distance=3000",
-			"-i",
-			"delay=8.7",
-			"--json",
-		])
-		.output()
-		.unwrap();
-	assert!(
-		bp.status.success(),
-		"{}",
-		String::from_utf8_lossy(&bp.stderr)
-	);
-	let bp_out: BreakPointOutput = serde_json::from_slice(&bp.stdout).unwrap();
-	assert_eq!(bp_out.break_point.key, "delay");
-	assert!(bp_out.break_point.nearest.is_some());
-	assert_ne!(bp_out.assumptions.len(), 0);
-	assert_ne!(bp_out.limits.len(), 0);
-
-	let rob = bin()
-		.args([
-			"check",
+			"--plausible",
+			"8,8.7,9",
+			"--goal",
+			"any_change",
+		],
+		vec![
 			"robustness",
-			"sound.arrival",
-			"-i",
-			"distance=3000",
-			"-i",
-			"delay=8.7",
 			"--samples",
 			"50",
-			"--seed",
-			"7",
+			"--range",
+			"air_temperature=270,288.15,300",
+		],
+	];
+	let inputs = serde_json::json!({
+		"distance": 3000, "delay": 8.7, "air_temperature": 288.15, "wind_along_path": 0,
+		"delay_timing_tolerance": 0.1, "speed_uncertainty": 0.03, "bearing_to_source": 0,
+		"observer_latitude": 0, "observer_longitude": 0,
+	})
+	.to_string();
+	for args in args {
+		let mut check = bin();
+		check
+			.arg("check")
+			.args(&args)
+			.args(["sound.arrival", "--inputs-json", &inputs]);
+		let text = check.output().unwrap();
+		assert!(
+			text.status.success(),
+			"{}",
+			String::from_utf8_lossy(&text.stderr)
+		);
+		let text = String::from_utf8(text.stdout).unwrap();
+		assert!(text.contains("distance = 3000"));
+		assert!(text.contains("Assumptions:"));
+		assert!(text.contains("Model limits:"));
+
+		let json = check.arg("--json").output().unwrap();
+		assert!(json.status.success());
+		let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+		assert_eq!(value["inputs"]["distance"], 3000.0);
+		assert_eq!(value["defaulted"], serde_json::json!([]));
+		assert_eq!(value["example"], false);
+		assert!(!value["assumptions"].as_array().unwrap().is_empty());
+
+		match args[0] {
+			"evaluate" => {
+				let output: EvaluateOutput = serde_json::from_value(value).unwrap();
+				assert_eq!(output.finding.verdict, Verdict::Holds);
+			}
+			"break-point" => {
+				let output: BreakPointOutput = serde_json::from_value(value).unwrap();
+				assert!(output.break_point.nearest.is_some());
+			}
+			"robustness" => {
+				let output: RobustnessOutput = serde_json::from_value(value).unwrap();
+				assert_eq!(output.robustness.samples, 50);
+				assert!(
+					output
+						.robustness
+						.meaning
+						.contains("not the probability that the event happened")
+				);
+				assert!(text.contains("270 .. 288.15 .. 300"));
+			}
+			_ => unreachable!(),
+		}
+	}
+}
+
+#[test]
+fn check_commands_require_inputs_and_label_requested_examples() {
+	for args in [
+		vec!["evaluate"],
+		vec!["break-point", "--key", "delay"],
+		vec!["robustness", "--samples", "1"],
+	] {
+		let mut check = bin();
+		check.arg("check").args(args).arg("sound.arrival");
+		let missing = check.output().unwrap();
+		assert_eq!(missing.status.code(), Some(1));
+		assert!(missing.stdout.is_empty());
+		assert!(String::from_utf8_lossy(&missing.stderr).contains("distance"));
+		let example = check.arg("--example").output().unwrap();
+		assert!(
+			example.status.success(),
+			"{}",
+			String::from_utf8_lossy(&example.stderr)
+		);
+		assert!(String::from_utf8_lossy(&example.stdout).starts_with("Instrument example only."));
+	}
+
+	let mistyped = bin()
+		.args([
+			"check",
+			"evaluate",
+			"sound.arrival",
+			"-i",
+			"distnace=3000",
 			"--json",
 		])
 		.output()
 		.unwrap();
-	assert!(
-		rob.status.success(),
-		"{}",
-		String::from_utf8_lossy(&rob.stderr)
-	);
-	let rob_out: RobustnessOutput = serde_json::from_slice(&rob.stdout).unwrap();
-	assert_eq!(rob_out.robustness.samples, 50);
-	assert!(
-		rob_out
-			.robustness
-			.meaning
-			.contains("not the probability that the event happened")
-	);
-	assert_ne!(rob_out.limits.len(), 0);
+	assert_eq!(mistyped.status.code(), Some(1));
+	assert!(mistyped.stderr.is_empty());
+	let error: serde_json::Value = serde_json::from_slice(&mistyped.stdout).unwrap();
+	assert_eq!(error["error"]["field"], "inputs.distnace");
+	assert!(error.get("verdict").is_none());
 }
 
 #[test]
@@ -253,6 +268,12 @@ fn cases_commands_work_against_harbour_sound_fixture_and_invalid_files() {
 		bundled_out.cases.len(),
 		plumb_shared::case::bundled_cases().unwrap().len()
 	);
+	assert!(
+		bundled_out
+			.cases
+			.iter()
+			.any(|case| case.slug == "starship-flight-15")
+	);
 
 	// Schema matches the committed snapshot in plumb_shared.
 	let schema_cmd = bin().args(["cases", "schema", "--json"]).output().unwrap();
@@ -291,6 +312,31 @@ fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	let skel_out: CaseSkeletonOutput = serde_json::from_slice(&created.stdout).unwrap();
 	assert!(skel_out.draft);
 	assert_eq!(skel_out.document.slug, "draft-harbour");
+	let claim = &skel_out.document.claims[0];
+	let ClaimCheck::Physics(physics) = &claim.check else {
+		panic!("expected a physics claim");
+	};
+	assert_eq!(claim.source_ids, ["source-1"]);
+	assert_eq!(
+		physics.assumptions["distance"].source_ids,
+		["engine-example"]
+	);
+	assert!(physics.assumptions["distance"].reported.is_none());
+	assert!(
+		skel_out
+			.document
+			.sources
+			.iter()
+			.any(|source| source.id == "engine-example" && source.url.is_none())
+	);
+
+	let overwrite = bin()
+		.args(["cases", "new", "--output", tmp_skeleton.to_str().unwrap()])
+		.output()
+		.unwrap();
+	assert_eq!(overwrite.status.code(), Some(1));
+	let saved = std::fs::read_to_string(&tmp_skeleton).unwrap();
+	assert!(saved.contains("draft-harbour"));
 
 	let validated = bin()
 		.args(["cases", "validate", tmp_skeleton.to_str().unwrap()])
@@ -323,6 +369,50 @@ fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 		.unwrap_or_else(|error| panic!("skeleton failed for {}: {error}", spec.id));
 		built.document.validate().unwrap();
 	}
+}
+
+#[test]
+fn local_file_inputs_are_regular_and_bounded() {
+	let directory = bin()
+		.args(["cases", "validate", ".", "--json"])
+		.output()
+		.unwrap();
+	assert_eq!(directory.status.code(), Some(1));
+	assert!(String::from_utf8_lossy(&directory.stdout).contains("expected a regular file"));
+
+	let large = std::env::temp_dir().join(format!("plumb-cli-large-{}.json", std::process::id()));
+	std::fs::File::create(&large)
+		.unwrap()
+		.set_len(256 * 1024 + 1)
+		.unwrap();
+	let result = bin()
+		.args(["cases", "evaluate"])
+		.arg(&large)
+		.output()
+		.unwrap();
+	std::fs::remove_file(&large).unwrap();
+	assert_eq!(result.status.code(), Some(1));
+	assert!(String::from_utf8_lossy(&result.stderr).contains("exceeds 256 KiB"));
+}
+
+#[test]
+fn offline_commands_ignore_invalid_server_configuration_and_hide_values_in_help() {
+	let output = bin()
+		.args(["instruments", "list"])
+		.env("PLUMB_SERVER_URL", "localhost:3000")
+		.output()
+		.unwrap();
+	assert!(output.status.success());
+	let help = bin()
+		.arg("--help")
+		.env(
+			"PLUMB_SERVER_URL",
+			"https://example.test/?secret=do-not-display",
+		)
+		.output()
+		.unwrap();
+	assert!(help.status.success());
+	assert!(!String::from_utf8_lossy(&help.stdout).contains("do-not-display"));
 }
 
 #[test]

@@ -22,12 +22,16 @@ rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error = "0.1"
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "sync", "time"] }
 url.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
-rmcp = { version = "3.11", features = ["client", "transport-child-process"] }
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 
 [lints]
 workspace = true

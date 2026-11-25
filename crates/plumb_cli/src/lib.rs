@@ -8,3 +8,4 @@ pub mod ops;
 pub mod prompt;
 pub mod server;
 pub mod voice;
+mod worker;

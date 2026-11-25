@@ -3,10 +3,10 @@
 //! Built on the official Rust MCP SDK (`rmcp`), exposing the exact same operations
 //! as the `plumb` CLI so any action taken by an agent can be reproduced by hand.
 
-use plumb_engine::Finding;
+use std::sync::Arc;
+
 use plumb_engine::catalogue;
 use plumb_engine::describe;
-use plumb_shared::case::bundled_cases;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
@@ -14,15 +14,18 @@ use rmcp::ErrorData as McpError;
 use rmcp::RoleServer;
 use rmcp::ServerHandler;
 use rmcp::ServiceExt;
+use rmcp::handler::server::common::FromContextPart;
+use rmcp::handler::server::common::schema_for_input;
 use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::handler::server::wrapper::Parameters;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::CallToolResult;
 use rmcp::model::ContentBlock;
 use rmcp::model::GetPromptRequestParams;
 use rmcp::model::GetPromptResponse;
 use rmcp::model::GetPromptResult;
 use rmcp::model::Implementation;
+use rmcp::model::JsonObject;
 use rmcp::model::ListPromptsResult;
 use rmcp::model::ListResourceTemplatesResult;
 use rmcp::model::ListResourcesResult;
@@ -44,6 +47,7 @@ use rmcp::tool;
 use rmcp::tool_handler;
 use rmcp::tool_router;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::error::CliError;
 use crate::error::Result as CliResult;
@@ -54,14 +58,15 @@ use crate::ops::BreakPointOutput;
 use crate::ops::BundledCasesOutput;
 use crate::ops::CaseSchemaOutput;
 use crate::ops::CaseSkeletonOutput;
-use crate::ops::CaseSourceInput;
 use crate::ops::CreateCaseSkeletonInput;
 use crate::ops::DescribeInstrumentInput;
 use crate::ops::DescribeInstrumentOutput;
 use crate::ops::EmptyInput;
 use crate::ops::EvaluateCaseOutput;
 use crate::ops::EvaluateInput;
+use crate::ops::EvaluateOutput;
 use crate::ops::GetServerCaseInput;
+use crate::ops::InlineCaseInput;
 use crate::ops::InstrumentListOutput;
 use crate::ops::ListPublicCasesInput;
 use crate::ops::RobustnessInput;
@@ -74,6 +79,8 @@ use crate::prompt::INVESTIGATE_PROMPT_NAME;
 use crate::prompt::render_investigate_prompt;
 use crate::server::ServerClient;
 use crate::server::ServerConfig;
+use crate::worker::EngineJob;
+use crate::worker::EngineWorkers;
 
 /// MCP resource URI for the full physics instrument catalogue.
 pub const RESOURCE_INSTRUMENTS_URI: &str = "plumb://instruments";
@@ -92,6 +99,7 @@ pub const SERVER_INSTRUCTIONS: &str = "Plumb checks reported claims against phys
 pub struct PlumbMcpServer {
 	tool_router: ToolRouter<Self>,
 	server_client: Option<ServerClient>,
+	workers: Arc<EngineWorkers>,
 }
 
 impl PlumbMcpServer {
@@ -113,6 +121,7 @@ impl PlumbMcpServer {
 		Ok(Self {
 			tool_router,
 			server_client,
+			workers: Arc::new(EngineWorkers::new()),
 		})
 	}
 
@@ -148,7 +157,7 @@ impl PlumbMcpServer {
 				.with_mime_type("application/json"),
 		];
 
-		for case in bundled_cases()? {
+		for case in ops::bundled_documents()? {
 			let uri = format!("plumb://cases/{}", case.slug);
 			resources.push(
 				Resource::new(uri, case.slug)
@@ -159,6 +168,17 @@ impl PlumbMcpServer {
 		}
 
 		Ok(resources)
+	}
+
+	async fn engine_tool(
+		&self,
+		job: EngineJob,
+		context: &RequestContext<RoleServer>,
+	) -> CallToolResult {
+		match self.workers.run(job, context).await {
+			Ok(result) => result,
+			Err(error) => tool_error(&error),
+		}
 	}
 
 	/// Returns the resource URI templates advertised by this server.
@@ -197,6 +217,37 @@ impl PlumbMcpServer {
 	}
 }
 
+struct StrictParameters<T>(T);
+
+impl<S, T: DeserializeOwned> FromContextPart<ToolCallContext<'_, S>> for StrictParameters<T> {
+	fn from_context_part(context: &mut ToolCallContext<'_, S>) -> Result<Self, McpError> {
+		let arguments = serde_json::Value::Object(context.arguments.take().unwrap_or_default());
+		serde_path_to_error::deserialize(arguments)
+			.map(Self)
+			.map_err(|error| {
+				let path = error.path().to_string();
+				let path = if path == "." { "arguments" } else { &path };
+				// rmcp turns parameter deserialization errors with this prefix into tool results.
+				McpError::invalid_params(
+					format!(
+						"failed to deserialize parameters: {path}: {}",
+						error.inner()
+					),
+					None,
+				)
+			})
+	}
+}
+
+fn input_schema<T: schemars::JsonSchema + 'static>() -> Arc<JsonObject> {
+	schema_for_input::<T>().unwrap_or_else(|error| {
+		panic!(
+			"invalid tool input schema for {}: {error}",
+			std::any::type_name::<T>()
+		)
+	})
+}
+
 #[tool_router(router = offline_tool_router)]
 impl PlumbMcpServer {
 	#[tool(
@@ -204,10 +255,11 @@ impl PlumbMcpServer {
 		title = "List physics instruments",
 		description = "List every physics instrument in the current Plumb engine catalogue with its question, claim, input count, and model limits. Use this first to choose an instrument for a physical claim.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<EmptyInput>(),
 		output_schema = schema_for_output::<InstrumentListOutput>()
 	)]
 	fn list_instruments(
-		Parameters(_): Parameters<EmptyInput>,
+		StrictParameters(_): StrictParameters<EmptyInput>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		let output = ops::list_instruments();
 		structured_text_result(&output, format::instrument_list(&output))
@@ -216,12 +268,13 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "describe_instrument",
 		title = "Describe a physics instrument",
-		description = "Inspect one physics instrument in detail: its question, SI inputs with units, hard physical bounds, plausible ranges, formulas, and model limits. Optionally apply a documented vehicle preset.",
+		description = "Inspect one physics instrument in detail: its question, SI inputs with units, hard physical bounds, plausible ranges, formulas, and model limits. A vehicle preset shows a documented set of values to copy into a check.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<DescribeInstrumentInput>(),
 		output_schema = schema_for_output::<DescribeInstrumentOutput>()
 	)]
 	fn describe_instrument(
-		Parameters(input): Parameters<DescribeInstrumentInput>,
+		StrictParameters(input): StrictParameters<DescribeInstrumentInput>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		match ops::describe_instrument(&input) {
 			Ok(output) => structured_text_result(&output, format::instrument_detail(&output)),
@@ -232,81 +285,85 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "evaluate_instrument",
 		title = "Evaluate a physics instrument",
-		description = "Run a physics instrument with SI inputs and return a Finding with a verdict (Holds, Strained, Breaks, or Can't tell), margins, computed facts, assumptions, and model limits. Use this to test whether reported numbers are consistent with physics under stated assumptions.",
+		description = "Check a physics claim with explicitly supplied SI inputs. Set example to demonstrate the instrument with its own values. Returns the verdict, inputs, assumptions, and model limits. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
-		output_schema = schema_for_output::<Finding>()
+		input_schema = input_schema::<EvaluateInput>(),
+		output_schema = schema_for_output::<EvaluateOutput>()
 	)]
-	fn evaluate_instrument(
-		Parameters(input): Parameters<EvaluateInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::evaluate_instrument(&input) {
-			Ok(output) => structured_text_result(&output, format::finding(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn evaluate_instrument(
+		&self,
+		StrictParameters(input): StrictParameters<EvaluateInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::Evaluate(input), &context).await
 	}
 
 	#[tool(
 		name = "find_break_point",
 		title = "Find an input break point",
-		description = "Vary one input of a physics instrument across its hard physical range to find the nearest value that changes the verdict, measuring distance from the reported value and plausible range. Returns baseline assumptions and model limits.",
+		description = "Find the nearest setting that changes the verdict. Supply the baseline SI inputs and a plausible range for the input being varied, or request an example. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<BreakPointInput>(),
 		output_schema = schema_for_output::<BreakPointOutput>()
 	)]
-	fn find_break_point(
-		Parameters(input): Parameters<BreakPointInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::find_break_point(&input) {
-			Ok(output) => structured_text_result(&output, format::break_point(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn find_break_point(
+		&self,
+		StrictParameters(input): StrictParameters<BreakPointInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::BreakPoint(input), &context)
+			.await
 	}
 
 	#[tool(
 		name = "estimate_robustness",
 		title = "Estimate robustness across plausible ranges",
-		description = "Sample open inputs of a physics instrument across their plausible ranges with a deterministic seed and count verdicts. Reports how much room the physics leaves, never the chance an event happened, alongside model limits.",
+		description = "Sample caller-supplied SI ranges with a deterministic seed. Supply fixed values for the remaining inputs or request an example. Flight simulations can take a fraction of a second per sample. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<RobustnessInput>(),
 		output_schema = schema_for_output::<RobustnessOutput>()
 	)]
-	fn estimate_robustness(
-		Parameters(input): Parameters<RobustnessInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::estimate_robustness(&input) {
-			Ok(output) => structured_text_result(&output, format::robustness(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn estimate_robustness(
+		&self,
+		StrictParameters(input): StrictParameters<RobustnessInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::Robustness(input), &context)
+			.await
 	}
 
 	#[tool(
 		name = "validate_case",
 		title = "Validate a case document",
-		description = "Validate a Plumb case document from a file path or inline JSON string against the case format, source cross-references, and physics input bounds. Names the exact failing field when validation fails.",
+		description = "Validate inline case JSON (up to 256 KiB) against the case format, source references, and physics input bounds. Names the failing field. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<ValidateCaseOutput>()
 	)]
-	fn validate_case(
-		Parameters(input): Parameters<CaseSourceInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::validate_case(&input) {
-			Ok(output) => structured_text_result(&output, format::validate_case(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn validate_case(
+		&self,
+		StrictParameters(input): StrictParameters<InlineCaseInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::ValidateCase(input), &context)
+			.await
 	}
 
 	#[tool(
 		name = "evaluate_case",
 		title = "Evaluate all physics claims in a case",
-		description = "Validate a Plumb case document from a file path or inline JSON string, run every physics claim through the current engine, and return a verdict table with full findings, assumptions, and model limits.",
+		description = "Evaluate every physics claim in inline case JSON (up to 256 KiB), returning the verdicts, inputs, assumptions, and limits. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<EvaluateCaseOutput>()
 	)]
-	fn evaluate_case(
-		Parameters(input): Parameters<CaseSourceInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::evaluate_case(&input) {
-			Ok(output) => structured_text_result(&output, format::evaluate_case(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn evaluate_case(
+		&self,
+		StrictParameters(input): StrictParameters<InlineCaseInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::EvaluateCase(input), &context)
+			.await
 	}
 
 	#[tool(
@@ -314,10 +371,11 @@ impl PlumbMcpServer {
 		title = "List bundled offline cases",
 		description = "List offline case documents shipped with this Plumb build together with their MCP resource URIs.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<EmptyInput>(),
 		output_schema = schema_for_output::<BundledCasesOutput>()
 	)]
 	fn list_bundled_cases(
-		Parameters(_): Parameters<EmptyInput>,
+		StrictParameters(_): StrictParameters<EmptyInput>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		match ops::list_bundled_cases() {
 			Ok(output) => structured_text_result(&output, format::bundled_cases(&output)),
@@ -330,10 +388,11 @@ impl PlumbMcpServer {
 		title = "Get the case document JSON Schema",
 		description = "Return the JSON Schema for the current Plumb case document format version. Use this before drafting or editing a case JSON document.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
+		input_schema = input_schema::<EmptyInput>(),
 		output_schema = schema_for_output::<CaseSchemaOutput>()
 	)]
 	fn get_case_schema(
-		Parameters(_): Parameters<EmptyInput>,
+		StrictParameters(_): StrictParameters<EmptyInput>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		let output = ops::get_case_schema();
 		structured_text_result(&output, format::case_schema(&output))
@@ -344,15 +403,16 @@ impl PlumbMcpServer {
 		title = "Create a draft case skeleton",
 		description = "Generate a valid draft Plumb case document skeleton with placeholder sources, claims, competing explanations, and unknowns. Optionally pre-populate a physics claim from an instrument's baseline SI inputs.",
 		annotations(read_only_hint = true, idempotent_hint = false, open_world_hint = false),
+		input_schema = input_schema::<CreateCaseSkeletonInput>(),
 		output_schema = schema_for_output::<CaseSkeletonOutput>()
 	)]
-	fn create_case_skeleton(
-		Parameters(input): Parameters<CreateCaseSkeletonInput>,
-	) -> std::result::Result<CallToolResult, McpError> {
-		match ops::create_case_skeleton(&input) {
-			Ok(output) => structured_text_result(&output, format::case_skeleton(&output)),
-			Err(error) => Ok(tool_error(&error)),
-		}
+	async fn create_case_skeleton(
+		&self,
+		StrictParameters(input): StrictParameters<CreateCaseSkeletonInput>,
+		context: RequestContext<RoleServer>,
+	) -> CallToolResult {
+		self.engine_tool(EngineJob::CreateSkeleton(input), &context)
+			.await
 	}
 }
 
@@ -363,16 +423,23 @@ impl PlumbMcpServer {
 		title = "List public cases from the Plumb server",
 		description = "List public cases published on the user-configured Plumb server, returning paginated summaries and verdict counts.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = true),
+		input_schema = input_schema::<ListPublicCasesInput>(),
 		output_schema = schema_for_output::<Page<CaseSummary>>()
 	)]
 	async fn server_list_public_cases(
 		&self,
-		Parameters(input): Parameters<ListPublicCasesInput>,
+		StrictParameters(input): StrictParameters<ListPublicCasesInput>,
+		context: RequestContext<RoleServer>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		let Some(client) = &self.server_client else {
 			return Ok(tool_error(&CliError::ServerNotConfigured));
 		};
-		match ops::list_public_cases(client, &input).await {
+		let result = tokio::select! {
+			biased;
+			() = context.ct.cancelled() => Err(CliError::Cancelled),
+			result = ops::list_public_cases(client, &input) => result,
+		};
+		match result {
 			Ok(page) => structured_text_result(&page, format::server_case_list(&page)),
 			Err(error) => Ok(tool_error(&error)),
 		}
@@ -383,16 +450,23 @@ impl PlumbMcpServer {
 		title = "Get a case from the Plumb server",
 		description = "Fetch one case document and its server-computed physics findings by slug from the user-configured Plumb server.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = true),
+		input_schema = input_schema::<GetServerCaseInput>(),
 		output_schema = schema_for_output::<CaseDetail>()
 	)]
 	async fn server_get_case(
 		&self,
-		Parameters(input): Parameters<GetServerCaseInput>,
+		StrictParameters(input): StrictParameters<GetServerCaseInput>,
+		context: RequestContext<RoleServer>,
 	) -> std::result::Result<CallToolResult, McpError> {
 		let Some(client) = &self.server_client else {
 			return Ok(tool_error(&CliError::ServerNotConfigured));
 		};
-		match ops::get_server_case(client, &input).await {
+		let result = tokio::select! {
+			biased;
+			() = context.ct.cancelled() => Err(CliError::Cancelled),
+			result = ops::get_server_case(client, &input) => result,
+		};
+		match result {
 			Ok(detail) => structured_text_result(&detail, format::server_case_detail(&detail)),
 			Err(error) => Ok(tool_error(&error)),
 		}
@@ -501,7 +575,7 @@ fn resolve_resource(uri: &str) -> std::result::Result<ReadResourceResponse, McpE
 			serde_json::to_string_pretty(&output).map_err(|error| internal_json_error(&error))?;
 		("application/json", text)
 	} else if let Some(slug) = uri.strip_prefix("plumb://cases/") {
-		let cases = bundled_cases().map_err(|error| {
+		let cases = ops::bundled_documents().map_err(|error| {
 			McpError::internal_error(format!("failed to load bundled cases: {error}"), None)
 		})?;
 		let case = cases
@@ -574,7 +648,7 @@ pub async fn serve_stdio(server_config: Option<ServerConfig>) -> CliResult<()> {
 	Ok(())
 }
 
-fn structured_text_result<T: Serialize>(
+pub(crate) fn structured_text_result<T: Serialize>(
 	value: &T,
 	text: String,
 ) -> std::result::Result<CallToolResult, McpError> {
@@ -584,7 +658,7 @@ fn structured_text_result<T: Serialize>(
 	Ok(result)
 }
 
-fn tool_error(error: &CliError) -> CallToolResult {
+pub(crate) fn tool_error(error: &CliError) -> CallToolResult {
 	CallToolResult::error(vec![ContentBlock::text(error.to_string())])
 }
 

@@ -9,9 +9,9 @@ use plumb_cli::mcp::RESOURCE_CASE_SCHEMA_URI;
 use plumb_cli::mcp::RESOURCE_INSTRUMENTS_URI;
 use plumb_cli::prompt::INVESTIGATE_ARG_SUBJECT;
 use plumb_cli::prompt::INVESTIGATE_PROMPT_NAME;
-use plumb_engine::Finding;
 use plumb_engine::Verdict;
 use plumb_engine::catalogue;
+use plumb_engine::describe;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
@@ -58,16 +58,17 @@ fn spawn_plumb_mcp(server_url: Option<&str>, token: Option<&str>) -> TokioComman
 }
 
 async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()>) {
+	let inputs = describe(plumb_engine::InstrumentId::SoundArrival)
+		.inputs
+		.into_iter()
+		.map(|input| (input.key.clone(), json!(input.default_value())))
+		.collect::<rmcp::model::JsonObject>();
 	let eval_res = client
 		.call_tool(
 			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
 				{
 					"instrument": "sound.arrival",
-					"inputs": {
-						"distance": 3000.0,
-						"delay": 8.7,
-						"air_temperature": 288.15
-					}
+				"inputs": inputs,
 				}
 			))),
 		)
@@ -79,22 +80,19 @@ async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()
 		.structured_content
 		.clone()
 		.expect("structuredContent on evaluate_instrument");
-	let finding: Finding = serde_json::from_value(structured.clone()).unwrap();
-	assert_eq!(finding.verdict, Verdict::Holds);
-	assert_ne!(finding.assumptions.len(), 0);
-	assert_ne!(finding.limits.len(), 0);
+	let finding: plumb_cli::ops::EvaluateOutput =
+		serde_json::from_value(structured.clone()).unwrap();
+	assert_eq!(finding.finding.verdict, Verdict::Holds);
+	assert!(!finding.example);
+	assert!(finding.finding.defaulted.is_empty());
 
 	let cli_out = StdCommand::new(env!("CARGO_BIN_EXE_plumb"))
 		.args([
 			"check",
 			"evaluate",
 			"sound.arrival",
-			"-i",
-			"distance=3000",
-			"-i",
-			"delay=8.7",
-			"-i",
-			"air_temperature=288.15",
+			"--inputs-json",
+			&serde_json::to_string(&inputs).unwrap(),
 			"--json",
 		])
 		.output()
@@ -103,11 +101,11 @@ async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()
 	let cli_json: serde_json::Value = serde_json::from_slice(&cli_out.stdout).unwrap();
 	assert_eq!(structured, cli_json);
 
-	let fixture_str = fixture_path().to_str().unwrap().to_owned();
+	let fixture = std::fs::read_to_string(fixture_path()).unwrap();
 	let valid_res = client
 		.call_tool(
 			CallToolRequestParams::new("validate_case")
-				.with_arguments(json_object(&json!({ "path": fixture_str }))),
+				.with_arguments(json_object(&json!({ "json": fixture }))),
 		)
 		.await
 		.unwrap();
@@ -137,7 +135,8 @@ async fn assert_eval_and_validation_tools(client: &RunningService<RoleClient, ()
 			CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(&json!(
 				{
 					"instrument": "sound.arrival",
-					"inputs": { "distance": 3000.0, "delay": 8.7 },
+					"inputs": inputs,
+					"ranges": { "air_temperature": { "low": 280, "likely": 285, "high": 290 } },
 					"samples": 40,
 					"seed": 11
 				}
@@ -161,6 +160,7 @@ async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClie
 			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(&json!(
 				{
 					"instrument": "sound.arrival",
+				"example": true,
 					"inputs": { "distance": -10.0 }
 				}
 			))),
@@ -189,6 +189,81 @@ async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClie
 		.await
 		.unwrap();
 	assert_eq!(missing_source.is_error, Some(true));
+	for (tool, args, expected) in [
+		(
+			"evaluate_instrument",
+			json!({ "instrument": "sound.arrival", "input": {} }),
+			"unknown field `input`",
+		),
+		(
+			"evaluate_instrument",
+			json!({ "instrument": "sound.arrival" }),
+			"missing SI inputs",
+		),
+		(
+			"find_break_point",
+			json!({ "instrument": "sound.arrival", "key": "delay", "plausible": { "low": "low", "likely": 8.7, "high": 9.0 } }),
+			"plausible.low",
+		),
+		(
+			"estimate_robustness",
+			json!({ "instrument": "sound.arrival", "samples": 2001, "example": true }),
+			"samples: expected 1 to 2000",
+		),
+		(
+			"estimate_robustness",
+			json!({ "instrument": "sound.arrival", "upstream": { "instrument": "sound.arrival", "input": {} } }),
+			"unknown field `input`",
+		),
+		(
+			"create_case_skeleton",
+			json!({ "title": "Two lines\nof title" }),
+			"title: expected a single line",
+		),
+		(
+			"validate_case",
+			json!({ "path": fixture_path() }),
+			"unknown field `path`",
+		),
+		(
+			"evaluate_case",
+			json!({ "path": fixture_path() }),
+			"unknown field `path`",
+		),
+		(
+			"validate_case",
+			json!({ "json": " ".repeat(256 * 1024 + 1) }),
+			"json: case JSON exceeds 256 KiB",
+		),
+	] {
+		let result = client
+			.call_tool(CallToolRequestParams::new(tool).with_arguments(json_object(&args)))
+			.await
+			.unwrap();
+		assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
+		assert!(result.structured_content.is_none());
+		assert!(
+			result.content[0].as_text().unwrap().text.contains(expected),
+			"{tool}: {result:?}"
+		);
+	}
+
+	let example = client
+		.call_tool(
+			CallToolRequestParams::new("evaluate_instrument").with_arguments(json_object(
+				&json!({"instrument": "sound.arrival", "example": true}),
+			)),
+		)
+		.await
+		.unwrap();
+	assert_eq!(example.is_error, Some(false));
+	assert!(
+		example.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.starts_with("Instrument example only.")
+	);
 
 	let resources = client.list_resources(None).await.unwrap();
 	let uris: Vec<&str> = resources.resources.iter().map(|r| r.uri.as_str()).collect();
@@ -242,6 +317,20 @@ async fn assert_bad_inputs_resources_and_prompt(client: &RunningService<RoleClie
 	};
 	assert!(prompt_text.text.contains("8.7 seconds"));
 	assert!(prompt_text.text.contains("validate_case"));
+	for rule in [
+		"Quote a source only from the page itself",
+		"[Read directly]",
+		"NOT OPENED",
+		"SECOND-HAND",
+		"X reports that Y said",
+		"as your reasoning",
+		"Keep motive and who benefited out of the matrix",
+		"what would change your mind",
+		"two claim shapes",
+		"as evidence questions",
+	] {
+		assert!(prompt_text.text.contains(rule), "{rule}");
+	}
 
 	let bad_prompt = client
 		.get_prompt(GetPromptRequestParams::new(INVESTIGATE_PROMPT_NAME))
@@ -284,6 +373,18 @@ async fn mcp_protocol_offline_tools_resources_prompt_and_bad_inputs() {
 	}
 	assert!(!tool_names.contains(&"server_list_public_cases"));
 	assert!(!tool_names.contains(&"server_get_case"));
+	let tool = |name| tools.tools.iter().find(|tool| tool.name == name).unwrap();
+	assert_eq!(
+		tool("validate_case").input_schema["required"],
+		json!(["json"])
+	);
+	assert_eq!(
+		tool("evaluate_instrument").input_schema["additionalProperties"],
+		false
+	);
+	let samples = &tool("estimate_robustness").input_schema["properties"]["samples"];
+	assert_eq!(samples["minimum"], 1);
+	assert_eq!(samples["maximum"], 2000);
 
 	assert_eval_and_validation_tools(&client).await;
 	assert_bad_inputs_resources_and_prompt(&client).await;

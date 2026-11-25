@@ -5,14 +5,17 @@ use std::fmt::Write as _;
 use plumb_engine::Finding;
 use plumb_engine::InputRole;
 use plumb_engine::InputSpec;
+use plumb_engine::Inputs;
 use plumb_engine::analysis::Crossing;
 use plumb_engine::analysis::Direction;
 use plumb_engine::unit::pct;
 use plumb_engine::unit::sig4;
+use plumb_shared::case::ClaimCheck;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
 
+use crate::ops::Baseline;
 use crate::ops::BreakPointOutput;
 use crate::ops::BundledCasesOutput;
 use crate::ops::CaseSchemaOutput;
@@ -20,6 +23,7 @@ use crate::ops::CaseSkeletonOutput;
 use crate::ops::ClaimKind;
 use crate::ops::DescribeInstrumentOutput;
 use crate::ops::EvaluateCaseOutput;
+use crate::ops::EvaluateOutput;
 use crate::ops::InstrumentListOutput;
 use crate::ops::RobustnessOutput;
 use crate::ops::ValidateCaseOutput;
@@ -101,8 +105,13 @@ pub fn instrument_detail(output: &DescribeInstrumentOutput) -> String {
 }
 
 /// Formats a physics engine [`Finding`], always showing assumptions and model limits.
-pub fn finding(finding: &Finding) -> String {
-	let mut out = String::new();
+pub fn instrument_finding(output: &EvaluateOutput) -> String {
+	let mut out = example_header(output.example);
+	write_finding(&mut out, &output.finding);
+	out.trim_end().to_owned()
+}
+
+fn write_finding(out: &mut String, finding: &Finding) {
 	let _ = writeln!(out, "{} -> {}", finding.instrument, finding.verdict.label());
 	let _ = writeln!(out, "Claim: {}", finding.claim);
 	let _ = writeln!(out, "Summary: {}", finding.summary);
@@ -147,17 +156,9 @@ pub fn finding(finding: &Finding) -> String {
 		}
 	}
 
-	if !finding.defaulted.is_empty() {
-		let _ = writeln!(
-			out,
-			"\nDefaulted inputs (omitted): {}",
-			finding.defaulted.join(", ")
-		);
-	}
-
-	write_assumptions(&mut out, &finding.assumptions);
-	write_limits(&mut out, &finding.limits);
-	out.trim_end().to_owned()
+	write_inputs(out, &finding.inputs, &finding.defaulted);
+	write_assumptions(out, &finding.assumptions);
+	write_limits(out, &finding.limits);
 }
 
 /// Formats a break-point search result alongside baseline assumptions and limits.
@@ -168,7 +169,7 @@ pub fn break_point(output: &BreakPointOutput) -> String {
 	let show =
 		|value: f64| -> String { input_spec.map_or_else(|| sig4(value), |item| item.show(value)) };
 
-	let mut out = String::new();
+	let mut out = example_header(output.example);
 	let _ = writeln!(out, "{} :: {} ({})", bp.instrument, bp.key, bp.label);
 	let _ = writeln!(
 		out,
@@ -189,15 +190,14 @@ pub fn break_point(output: &BreakPointOutput) -> String {
 		write_crossing(&mut out, above, input_spec);
 	}
 
-	write_assumptions(&mut out, &output.assumptions);
-	write_limits(&mut out, &output.limits);
+	write_baseline(&mut out, &output.baseline);
 	out.trim_end().to_owned()
 }
 
 /// Formats a robustness sampling result, always including the non-probability statement and limits.
 pub fn robustness(output: &RobustnessOutput) -> String {
 	let r = &output.robustness;
-	let mut out = String::new();
+	let mut out = example_header(output.example);
 	let _ = writeln!(
 		out,
 		"{} robustness ({} samples, seed {})",
@@ -228,7 +228,11 @@ pub fn robustness(output: &RobustnessOutput) -> String {
 	if !r.varied.is_empty() {
 		let _ = writeln!(out, "\nVaried inputs:");
 		for item in &r.varied {
-			let _ = write!(out, "  - {} ({})", item.key, item.label);
+			let _ = write!(
+				out,
+				"  - {} ({}): {} .. {} .. {}",
+				item.key, item.label, item.range.low, item.range.likely, item.range.high
+			);
 			if let Some(p) = item.percentile_when_breaking {
 				let _ = write!(out, " [mean break percentile: {}]", pct(p));
 			}
@@ -238,7 +242,11 @@ pub fn robustness(output: &RobustnessOutput) -> String {
 	if !r.held_fixed.is_empty() {
 		let _ = writeln!(out, "\nHeld fixed: {}", r.held_fixed.join(", "));
 	}
-	write_limits(&mut out, &output.limits);
+	write_baseline(&mut out, &output.baseline);
+	if let Some(upstream) = &output.upstream {
+		let _ = writeln!(out, "\nUpstream instrument: {}", upstream.instrument);
+		write_baseline(&mut out, &upstream.baseline);
+	}
 	out.trim_end().to_owned()
 }
 
@@ -262,10 +270,10 @@ pub fn validate_case(output: &ValidateCaseOutput) -> String {
 /// Formats case evaluation output as a verdict table plus assumptions and limits per physics claim.
 pub fn evaluate_case(output: &EvaluateCaseOutput) -> String {
 	let mut out = String::new();
-	let _ = writeln!(out, "{} — {}", output.slug, output.title);
 	if output.illustrative {
 		let _ = writeln!(out, "Note: illustrative sample values.");
 	}
+	let _ = writeln!(out, "{} — {}", output.slug, output.title);
 	let _ = writeln!(out, "{}\n", output.summary);
 
 	let id_width = output
@@ -326,6 +334,7 @@ pub fn evaluate_case(output: &EvaluateCaseOutput) -> String {
 				finding.instrument,
 				finding.verdict.label()
 			);
+			write_inputs(&mut out, &finding.inputs, &finding.defaulted);
 			write_assumptions(&mut out, &finding.assumptions);
 			write_limits(&mut out, &finding.limits);
 		}
@@ -366,7 +375,8 @@ pub fn case_schema(output: &CaseSchemaOutput) -> String {
 
 /// Formats a newly created skeleton case document as pretty JSON.
 pub fn case_skeleton(output: &CaseSkeletonOutput) -> String {
-	serde_json::to_string_pretty(&output.document).unwrap_or_else(|_| "{}".to_owned())
+	let json = serde_json::to_string_pretty(&output.document).unwrap_or_else(|_| "{}".to_owned());
+	format!("{}\n\n{json}", output.note)
 }
 
 /// Formats a page of public cases returned by a Plumb server.
@@ -392,9 +402,14 @@ pub fn server_case_list(page: &Page<CaseSummary>) -> String {
 			item.verdicts.breaks,
 			item.verdicts.cant_tell,
 		);
+		let illustrative = if item.illustrative {
+			" (illustrative)"
+		} else {
+			""
+		};
 		let _ = writeln!(
 			out,
-			"{:<slug_width$}  {:<18}  {}",
+			"{:<slug_width$}  {:<18}  {}{illustrative}",
 			item.slug, counts, item.title
 		);
 	}
@@ -407,6 +422,9 @@ pub fn server_case_list(page: &Page<CaseSummary>) -> String {
 /// Formats one case fetched from a Plumb server.
 pub fn server_case_detail(detail: &CaseDetail) -> String {
 	let mut out = String::new();
+	if detail.document.illustrative {
+		let _ = writeln!(out, "Note: illustrative sample values.");
+	}
 	let _ = writeln!(out, "{} — {}", detail.document.slug, detail.document.title);
 	let _ = writeln!(
 		out,
@@ -424,16 +442,51 @@ pub fn server_case_detail(detail: &CaseDetail) -> String {
 				finding.instrument,
 				finding.summary
 			);
+			write_inputs(&mut out, &finding.inputs, &finding.defaulted);
+			write_assumptions(&mut out, &finding.assumptions);
 			write_limits(&mut out, &finding.limits);
 		} else {
+			let reason = match claim.check {
+				ClaimCheck::Physics(_) => "physics result unavailable",
+				ClaimCheck::Evidence(_) => "evidence",
+			};
 			let _ = writeln!(
 				out,
-				"- [{}] Can't tell (evidence) — {}",
+				"- [{}] Can't tell ({reason}) — {}",
 				claim.id, claim.statement
 			);
 		}
 	}
 	out.trim_end().to_owned()
+}
+
+fn example_header(example: bool) -> String {
+	if example {
+		"Instrument example only. It does not assess a reported claim.\n".to_owned()
+	} else {
+		String::new()
+	}
+}
+
+fn write_baseline(out: &mut String, baseline: &Baseline) {
+	write_inputs(out, &baseline.inputs, &baseline.defaulted);
+	if let Some(error) = &baseline.baseline_error {
+		let _ = writeln!(out, "\nStarting combination unavailable: {error}");
+	}
+	write_assumptions(out, &baseline.assumptions);
+	write_limits(out, &baseline.limits);
+}
+
+fn write_inputs(out: &mut String, inputs: &Inputs, defaulted: &[String]) {
+	let _ = writeln!(out, "\nInputs used (SI):");
+	for (key, value) in &inputs.0 {
+		let origin = if defaulted.contains(key) {
+			" (example value)"
+		} else {
+			""
+		};
+		let _ = writeln!(out, "  - {key} = {value}{origin}");
+	}
 }
 
 fn write_crossing(out: &mut String, crossing: &Crossing, spec: Option<&InputSpec>) {

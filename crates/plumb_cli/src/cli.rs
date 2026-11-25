@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use clap::Args;
@@ -11,8 +12,6 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use plumb_engine::BreakGoal;
 use plumb_engine::Inputs;
-use plumb_engine::Span;
-use plumb_engine::analysis::UpstreamRequest;
 use serde::Serialize;
 
 use crate::error::CliError;
@@ -21,13 +20,14 @@ use crate::format;
 use crate::mcp;
 use crate::ops;
 use crate::ops::BreakPointInput;
-use crate::ops::CaseSourceInput;
 use crate::ops::CreateCaseSkeletonInput;
 use crate::ops::DescribeInstrumentInput;
 use crate::ops::EvaluateInput;
 use crate::ops::GetServerCaseInput;
 use crate::ops::ListPublicCasesInput;
+use crate::ops::RangeInput;
 use crate::ops::RobustnessInput;
+use crate::ops::UpstreamInput;
 use crate::server::SERVER_URL_ENV;
 use crate::server::ServerClient;
 use crate::server::ServerConfig;
@@ -46,7 +46,7 @@ pub struct Cli {
 
 	/// Optional Plumb server base URL (also read from `PLUMB_SERVER_URL`).
 	/// A bearer token is read only from `PLUMB_SERVER_TOKEN`, never from a CLI flag.
-	#[arg(long, global = true, env = SERVER_URL_ENV, value_name = "URL")]
+	#[arg(long, global = true, env = SERVER_URL_ENV, hide_env_values = true, value_name = "URL")]
 	pub server: Option<String>,
 
 	/// Command to execute.
@@ -85,6 +85,9 @@ pub enum Command {
 	},
 	/// Run the Plumb MCP server over standard input and output.
 	Mcp,
+	/// Internal subprocess for a single cancellable MCP engine call.
+	#[command(hide = true)]
+	EngineWorker,
 }
 
 /// Subcommands under `plumb instruments`.
@@ -96,7 +99,7 @@ pub enum InstrumentsCommand {
 	Describe {
 		/// Dotted instrument ID from `plumb instruments list`.
 		instrument: String,
-		/// Optional vehicle preset ID to substitute documented ranges and sources.
+		/// Optional vehicle preset ID for inspecting documented ranges and sources.
 		#[arg(long)]
 		vehicle: Option<String>,
 	},
@@ -124,6 +127,9 @@ pub struct EvaluateArgs {
 	/// JSON object of SI inputs, or `@path/to/file.json` to read from a file.
 	#[arg(long = "inputs-json", value_name = "JSON_OR_@FILE")]
 	pub inputs_json: Option<String>,
+	/// Allow the instrument's example values for omitted inputs.
+	#[arg(long)]
+	pub example: bool,
 }
 
 /// CLI goal choices for `plumb check break-point`.
@@ -136,6 +142,7 @@ pub enum CliBreakGoal {
 	/// Nearest value where the verdict becomes Holds.
 	Holds,
 	/// Nearest value where the verdict differs from the starting verdict.
+	#[value(name = "any_change", alias = "any-change")]
 	AnyChange,
 }
 
@@ -167,10 +174,13 @@ pub struct BreakPointArgs {
 	/// JSON object of baseline SI inputs, or `@path/to/file.json`.
 	#[arg(long = "inputs-json", value_name = "JSON_OR_@FILE")]
 	pub inputs_json: Option<String>,
+	/// Allow the instrument's example inputs and plausible range.
+	#[arg(long)]
+	pub example: bool,
 	/// Optional reported SI value to measure change against.
 	#[arg(long)]
 	pub reported: Option<f64>,
-	/// Optional plausible range `low,likely,high` in SI units.
+	/// Plausible range `low,likely,high` in SI units. Required unless using --example.
 	#[arg(long, value_name = "LOW,LIKELY,HIGH")]
 	pub plausible: Option<String>,
 }
@@ -186,14 +196,17 @@ pub struct RobustnessArgs {
 	/// JSON object of fixed SI inputs, or `@path/to/file.json`.
 	#[arg(long = "inputs-json", value_name = "JSON_OR_@FILE")]
 	pub inputs_json: Option<String>,
+	/// Allow the instrument's example inputs and sample ranges.
+	#[arg(long)]
+	pub example: bool,
 	/// Specific input keys to sample (repeatable or comma-separated).
 	#[arg(long, value_delimiter = ',')]
 	pub vary: Option<Vec<String>>,
 	/// Replacement plausible range formatted as `key=low,likely,high`. Repeat as needed.
 	#[arg(long = "range", value_name = "KEY=LOW,LIKELY,HIGH")]
 	pub range: Vec<String>,
-	/// Number of samples to draw (1 to 100000).
-	#[arg(long, default_value_t = 1000)]
+	/// Number of samples to draw (1 to 2000). Flight simulations can take a fraction of a second per sample.
+	#[arg(long, default_value_t = ops::DEFAULT_SAMPLES)]
 	pub samples: u32,
 	/// Deterministic PRNG seed.
 	#[arg(long, default_value_t = 0)]
@@ -255,7 +268,7 @@ pub struct NewCaseArgs {
 	/// Main place longitude in decimal degrees (-180 to 180).
 	#[arg(long)]
 	pub lon: Option<f64>,
-	/// Write the skeleton `CaseDocument` JSON directly to this file.
+	/// Write the skeleton `CaseDocument` JSON to a new file.
 	#[arg(short = 'o', long)]
 	pub output: Option<String>,
 }
@@ -282,10 +295,22 @@ pub enum ServerCommand {
 /// Parses arguments from `std::env::args_os` and runs the CLI.
 pub async fn run() -> ExitCode {
 	let cli = Cli::parse();
+	let json_errors = cli.json && !matches!(cli.command, Command::Mcp | Command::EngineWorker);
 	match execute(cli).await {
 		Ok(code) => code,
 		Err(error) => {
-			eprintln!("error: {error}");
+			if json_errors {
+				let (field, message) = match error {
+					CliError::Validation(error) => (Some(error.field), error.message),
+					error => (None, error.to_string()),
+				};
+				println!(
+					"{}",
+					serde_json::json!({ "error": { "field": field, "message": message } })
+				);
+			} else {
+				eprintln!("error: {error}");
+			}
 			ExitCode::FAILURE
 		}
 	}
@@ -299,17 +324,20 @@ pub async fn run() -> ExitCode {
 /// validation errors during evaluation, or server RPC errors.
 pub async fn execute(cli: Cli) -> Result<ExitCode> {
 	let json_mode = cli.json;
-	let server_config = ServerConfig::from_optional_url(cli.server)?;
-
 	match cli.command {
 		Command::Instruments { command } => execute_instruments(command, json_mode),
 		Command::Check { command } => execute_check(command, json_mode),
 		Command::Cases { command } => execute_cases(command, json_mode),
-		Command::Server { command } => execute_server(command, server_config, json_mode).await,
+		Command::Server { command } => {
+			let server_config = ServerConfig::from_optional_url(cli.server)?;
+			execute_server(command, server_config, json_mode).await
+		}
 		Command::Mcp => {
+			let server_config = ServerConfig::from_optional_url(cli.server)?;
 			mcp::serve_stdio(server_config).await?;
 			Ok(ExitCode::SUCCESS)
 		}
+		Command::EngineWorker => crate::worker::run(),
 	}
 }
 
@@ -342,8 +370,9 @@ fn execute_check(command: CheckCommand, json_mode: bool) -> Result<ExitCode> {
 			let output = ops::evaluate_instrument(&EvaluateInput {
 				instrument: id,
 				inputs,
+				example: args.example,
 			})?;
-			emit(json_mode, &output, || format::finding(&output))?;
+			emit(json_mode, &output, || format::instrument_finding(&output))?;
 		}
 		CheckCommand::BreakPoint(args) => {
 			let id = ops::parse_instrument_id(&args.instrument)?;
@@ -352,6 +381,7 @@ fn execute_check(command: CheckCommand, json_mode: bool) -> Result<ExitCode> {
 			let output = ops::find_break_point(&BreakPointInput {
 				instrument: id,
 				inputs,
+				example: args.example,
 				key: args.key,
 				goal: args.goal.into(),
 				reported: args.reported,
@@ -366,11 +396,12 @@ fn execute_check(command: CheckCommand, json_mode: bool) -> Result<ExitCode> {
 			let upstream = args
 				.upstream_json
 				.as_deref()
-				.map(parse_json_or_file::<UpstreamRequest>)
+				.map(parse_json_or_file::<UpstreamInput>)
 				.transpose()?;
 			let output = ops::estimate_robustness(&RobustnessInput {
 				instrument: id,
 				inputs,
+				example: args.example,
 				vary: args.vary,
 				ranges,
 				samples: args.samples,
@@ -386,16 +417,16 @@ fn execute_check(command: CheckCommand, json_mode: bool) -> Result<ExitCode> {
 fn execute_cases(command: CasesCommand, json_mode: bool) -> Result<ExitCode> {
 	match command {
 		CasesCommand::Validate { file } => {
-			let source = case_source_from_arg(&file)?;
-			let output = ops::validate_case(&source)?;
+			let raw = read_case_arg(&file)?;
+			let output = ops::validate_case(&raw);
 			emit(json_mode, &output, || format::validate_case(&output))?;
 			if !output.valid {
 				return Ok(ExitCode::FAILURE);
 			}
 		}
 		CasesCommand::Evaluate { file } => {
-			let source = case_source_from_arg(&file)?;
-			let output = ops::evaluate_case(&source)?;
+			let raw = read_case_arg(&file)?;
+			let output = ops::evaluate_case(&raw)?;
 			emit(json_mode, &output, || format::evaluate_case(&output))?;
 		}
 		CasesCommand::Bundled => {
@@ -425,12 +456,14 @@ fn execute_cases(command: CasesCommand, json_mode: bool) -> Result<ExitCode> {
 			})?;
 			if let Some(path) = args.output {
 				let serialized = serde_json::to_string_pretty(&output.document)?;
-				fs::write(&path, format!("{serialized}\n")).map_err(|source| {
-					CliError::Io {
-						path: path.clone(),
-						source,
-					}
-				})?;
+				fs::File::create_new(&path)
+					.and_then(|mut file| writeln!(file, "{serialized}"))
+					.map_err(|source| {
+						CliError::Io {
+							path: path.clone(),
+							source,
+						}
+					})?;
 				if json_mode {
 					println!("{}", serde_json::to_string_pretty(&output)?);
 				} else {
@@ -478,27 +511,66 @@ fn emit<T: Serialize>(
 	Ok(())
 }
 
-fn case_source_from_arg(file: &str) -> Result<CaseSourceInput> {
+fn read_case_arg(file: &str) -> Result<String> {
 	if file == "-" {
-		let mut buf = String::new();
-		std::io::stdin()
-			.read_to_string(&mut buf)
-			.map_err(|source| {
-				CliError::Io {
-					path: "-".to_owned(),
-					source,
-				}
-			})?;
-		Ok(CaseSourceInput {
-			path: None,
-			json: Some(buf),
-		})
+		read_limited(std::io::stdin().lock(), file)
 	} else {
-		Ok(CaseSourceInput {
-			path: Some(file.to_owned()),
-			json: None,
-		})
+		read_regular_file(file)
 	}
+}
+
+fn read_regular_file(path: &str) -> Result<String> {
+	let io_error = |source| {
+		CliError::Io {
+			path: path.to_owned(),
+			source,
+		}
+	};
+	let check_metadata = |metadata: fs::Metadata| {
+		if !metadata.is_file() {
+			return Err(CliError::InvalidArgument(format!(
+				"{path}: expected a regular file"
+			)));
+		}
+		if metadata.len() > ops::MAX_CASE_BYTES as u64 {
+			return Err(json_size_error(path));
+		}
+		Ok(())
+	};
+	check_metadata(fs::metadata(path).map_err(io_error)?)?;
+	let mut options = fs::OpenOptions::new();
+	options.read(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt as _;
+		// Opening stays nonblocking if a FIFO replaces the path after the initial stat.
+		options.custom_flags(libc::O_NONBLOCK);
+	}
+	let file = options.open(path).map_err(io_error)?;
+	check_metadata(file.metadata().map_err(io_error)?)?;
+	read_limited(file, path)
+}
+
+fn read_limited(reader: impl std::io::Read, path: &str) -> Result<String> {
+	let mut bytes = Vec::new();
+	reader
+		.take(ops::MAX_CASE_BYTES as u64 + 1)
+		.read_to_end(&mut bytes)
+		.map_err(|source| {
+			CliError::Io {
+				path: path.to_owned(),
+				source,
+			}
+		})?;
+	if bytes.len() > ops::MAX_CASE_BYTES {
+		return Err(json_size_error(path));
+	}
+	String::from_utf8(bytes)
+		.map_err(|_| CliError::InvalidArgument(format!("{path}: JSON must be UTF-8")))
+}
+
+fn json_size_error(path: &str) -> CliError {
+	CliError::InvalidArgument(format!("{path}: JSON exceeds 256 KiB"))
 }
 
 fn parse_inputs(inputs_json: Option<&str>, pairs: &[String]) -> Result<Inputs> {
@@ -526,7 +598,7 @@ fn parse_inputs(inputs_json: Option<&str>, pairs: &[String]) -> Result<Inputs> {
 	Ok(inputs)
 }
 
-fn parse_span(raw: &str) -> Result<Span> {
+fn parse_span(raw: &str) -> Result<RangeInput> {
 	let parts: Vec<&str> = raw.split(',').collect();
 	if parts.len() != 3 {
 		return Err(CliError::InvalidArgument(format!(
@@ -538,14 +610,14 @@ fn parse_span(raw: &str) -> Result<Span> {
 			CliError::InvalidArgument(format!("invalid {label} value in span \"{raw}\": {error}"))
 		})
 	};
-	Ok(Span::new(
-		parse_num(0, "low")?,
-		parse_num(1, "likely")?,
-		parse_num(2, "high")?,
-	))
+	Ok(RangeInput {
+		low: parse_num(0, "low")?,
+		likely: parse_num(1, "likely")?,
+		high: parse_num(2, "high")?,
+	})
 }
 
-fn parse_ranges(entries: &[String]) -> Result<BTreeMap<String, Span>> {
+fn parse_ranges(entries: &[String]) -> Result<BTreeMap<String, RangeInput>> {
 	let mut ranges = BTreeMap::new();
 	for entry in entries {
 		let (key, span_raw) = entry.split_once('=').ok_or_else(|| {
@@ -566,14 +638,17 @@ fn parse_ranges(entries: &[String]) -> Result<BTreeMap<String, Span>> {
 
 fn parse_json_or_file<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
 	let content = if let Some(path) = raw.strip_prefix('@') {
-		fs::read_to_string(path).map_err(|source| {
-			CliError::Io {
-				path: path.to_owned(),
-				source,
-			}
-		})?
+		read_regular_file(path)?
 	} else {
 		raw.to_owned()
 	};
-	Ok(serde_json::from_str(&content)?)
+	let mut decoder = serde_json::Deserializer::from_str(&content);
+	let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
+		plumb_shared::validation::InvalidField::new(
+			error.path().to_string(),
+			error.inner().to_string(),
+		)
+	})?;
+	decoder.end()?;
+	Ok(value)
 }

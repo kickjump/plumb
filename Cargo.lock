@@ -5021,6 +5021,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "libc",
  "plumb_engine",
  "plumb_shared",
  "reqwest",
@@ -5028,6 +5029,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "thiserror 2.0.21",
  "tokio",
  "url",
@@ -5768,7 +5770,6 @@ version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "391f153431ab68664d946513ea0cb3edbca78eaf99c5a983036cacab6220d85b"
 dependencies = [
- "base64 0.23.1",
  "chrono",
  "futures",
  "indexmap",

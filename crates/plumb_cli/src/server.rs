@@ -4,6 +4,10 @@
 //! explicitly supplies a server address through `--server` or `PLUMB_SERVER_URL`.
 //! Bearer tokens are read only from `PLUMB_SERVER_TOKEN` and never from CLI arguments.
 
+use std::error::Error as _;
+use std::fmt;
+use std::time::Duration;
+
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
@@ -22,11 +26,23 @@ pub const SERVER_URL_ENV: &str = "PLUMB_SERVER_URL";
 /// Environment variable holding the optional bearer token for the Plumb server.
 pub const SERVER_TOKEN_ENV: &str = "PLUMB_SERVER_TOKEN";
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
 /// Configuration for talking to a user-selected Plumb server.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServerConfig {
 	base_url: Url,
 	bearer_token: Option<String>,
+}
+
+impl fmt::Debug for ServerConfig {
+	fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt.debug_struct("ServerConfig")
+			.field("has_bearer_token", &self.bearer_token.is_some())
+			.finish_non_exhaustive()
+	}
 }
 
 impl ServerConfig {
@@ -39,7 +55,7 @@ impl ServerConfig {
 	/// contains invalid header characters.
 	pub fn new(base_url: &str, bearer_token: Option<String>) -> Result<Self> {
 		validation::web_url("server", base_url)?;
-		let parsed = Url::parse(base_url)
+		let mut parsed = Url::parse(base_url)
 			.map_err(|error| CliError::InvalidArgument(format!("invalid server URL: {error}")))?;
 		let token = match bearer_token {
 			Some(raw) => {
@@ -56,6 +72,19 @@ impl ServerConfig {
 			}
 			None => None,
 		};
+		let loopback = match parsed.host() {
+			Some(url::Host::Ipv4(address)) => address.is_loopback(),
+			Some(url::Host::Ipv6(address)) => address.is_loopback(),
+			_ => false,
+		};
+		if token.is_some() && parsed.scheme() != "https" && !loopback {
+			return Err(CliError::InvalidArgument(
+				"PLUMB_SERVER_URL: a bearer token requires HTTPS or a loopback IP address"
+					.to_owned(),
+			));
+		}
+		parsed.set_query(None);
+		parsed.set_fragment(None);
 		Ok(Self {
 			base_url: parsed,
 			bearer_token: token,
@@ -83,10 +112,18 @@ impl ServerConfig {
 }
 
 /// HTTP client for Plumb's `LeptosKit` JSON RPC endpoints (`POST /rpc/<operation>`).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServerClient {
 	config: ServerConfig,
 	http: reqwest::Client,
+}
+
+impl fmt::Debug for ServerClient {
+	fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt.debug_struct("ServerClient")
+			.field("config", &self.config)
+			.finish_non_exhaustive()
+	}
 }
 
 impl ServerClient {
@@ -96,10 +133,19 @@ impl ServerClient {
 	///
 	/// Returns [`CliError::Server`] if the HTTP client cannot be initialised.
 	pub fn new(config: ServerConfig) -> Result<Self> {
+		Self::with_timeout(config, REQUEST_TIMEOUT)
+	}
+
+	fn with_timeout(config: ServerConfig, timeout: Duration) -> Result<Self> {
 		let http = reqwest::Client::builder()
 			.user_agent(concat!("plumb-cli/", env!("CARGO_PKG_VERSION")))
+			.connect_timeout(CONNECT_TIMEOUT)
+			.timeout(timeout)
+			.redirect(reqwest::redirect::Policy::none())
+			.referer(false)
+			.no_proxy()
 			.build()
-			.map_err(|error| CliError::Server(error.to_string()))?;
+			.map_err(|error| transport_error(error, config.bearer_token.as_deref()))?;
 		Ok(Self { config, http })
 	}
 
@@ -113,7 +159,8 @@ impl ServerClient {
 		struct Body {
 			page: PageRequest,
 		}
-		page.window()?;
+		page.window()
+			.map_err(|error| validation::InvalidField::new("limit", error.message))?;
 		self.rpc("list_public_cases", &Body { page }).await
 	}
 
@@ -151,26 +198,75 @@ impl ServerClient {
 			request = request.bearer_auth(token);
 		}
 
-		let response = request
-			.send()
-			.await
-			.map_err(|error| CliError::Server(error.to_string()))?;
+		let transport_error = |error| transport_error(error, self.config.bearer_token.as_deref());
+		let mut response = request.send().await.map_err(transport_error)?;
 		let status = response.status();
-		let text = response
-			.text()
-			.await
-			.map_err(|error| CliError::Server(error.to_string()))?;
 
 		if !status.is_success() {
 			return Err(CliError::Server(format!(
-				"HTTP {} from {operation}: {}",
-				status.as_u16(),
-				text.trim()
+				"HTTP {} from {operation}",
+				status.as_u16()
 			)));
 		}
 
-		serde_json::from_str(&text).map_err(|error| {
-			CliError::Server(format!("could not decode {operation} response: {error}"))
-		})
+		let too_large = || CliError::Server("response too large (limit 4 MiB)".to_owned());
+		if response
+			.content_length()
+			.is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+		{
+			return Err(too_large());
+		}
+		let mut bytes = Vec::new();
+		while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+			if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+				return Err(too_large());
+			}
+			bytes.extend_from_slice(&chunk);
+		}
+
+		let bad_response = |_| CliError::Server(format!("could not decode {operation} response"));
+		if let Some(token) = &self.config.bearer_token {
+			let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(bad_response)?;
+			if contains_token(&value, token) {
+				return Err(CliError::Server(
+					"server response contained the authentication credential".to_owned(),
+				));
+			}
+			serde_json::from_value(value).map_err(bad_response)
+		} else {
+			serde_json::from_slice(&bytes).map_err(bad_response)
+		}
+	}
+}
+
+fn transport_error(error: reqwest::Error, token: Option<&str>) -> CliError {
+	use std::fmt::Write as _;
+
+	if error.is_timeout() {
+		return CliError::Server("request timed out".to_owned());
+	}
+	let error = error.without_url();
+	let mut message = error.to_string();
+	let mut cause = error.source();
+	while let Some(error) = cause {
+		let _ = write!(message, ": {error}");
+		cause = error.source();
+	}
+	if let Some(token) = token {
+		message = message.replace(token, "[redacted]");
+	}
+	CliError::Server(message)
+}
+
+fn contains_token(value: &serde_json::Value, token: &str) -> bool {
+	match value {
+		serde_json::Value::String(text) => text.contains(token),
+		serde_json::Value::Array(items) => items.iter().any(|item| contains_token(item, token)),
+		serde_json::Value::Object(fields) => {
+			fields
+				.iter()
+				.any(|(key, value)| key.contains(token) || contains_token(value, token))
+		}
+		_ => false,
 	}
 }

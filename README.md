@@ -97,8 +97,11 @@ would limit expensive batches of physics evaluations if needed.
 operations from the terminal and over MCP (Model Context Protocol, stdio).
 The root package builds the web server as `plumb-server`. The workspace
 test suite checks that each binary has a unique name.
-Pass `--json` to any CLI command to print the exact JSON object returned in
-`structuredContent` by the matching MCP tool.
+Pass `--json` to print the matching MCP tool's structured output. Commands
+exit 0 on success, including physics verdicts of Breaks, and 1 on failure.
+With `--json`, command failures print an `error` object with a message and
+a field when available. An invalid case also has `valid: false`. Usage errors
+are reported on stderr and exit 2.
 
 Build the binary:
 
@@ -113,10 +116,10 @@ Commands:
 plumb instruments list
 plumb instruments describe sound.arrival
 
-# Run physics checks (every output includes stated assumptions and model limits)
-plumb check evaluate sound.arrival -i distance=3000 -i delay=8.7 -i air_temperature=288.15
-plumb check break-point sound.arrival --key delay -i distance=3000 -i delay=8.7
-plumb check robustness sound.arrival -i distance=3000 -i delay=8.7 --samples 500 --seed 1
+# Demonstrate the instruments using their example inputs
+plumb check evaluate sound.arrival --example
+plumb check break-point sound.arrival --example --key delay
+plumb check robustness sound.arrival --example --samples 100 --seed 1
 
 # Work with case documents (pass `-` to read from stdin)
 plumb cases validate plumb_shared/tests/fixtures/harbour-sound.json
@@ -126,16 +129,25 @@ plumb cases schema
 plumb cases new --slug draft-case --title "Draft case" --instrument sound.arrival -o draft.json
 
 # Optional: query a Plumb server (offline unless `--server` or `PLUMB_SERVER_URL` is set)
-PLUMB_SERVER_URL=https://plumb.example PLUMB_SERVER_TOKEN=... plumb server list-cases
+PLUMB_SERVER_URL=https://plumb.example plumb server list-cases
 PLUMB_SERVER_URL=https://plumb.example plumb server get-case harbour-sound
 
 # Run the MCP server over stdio (completely offline unless a server URL is configured)
 plumb mcp
 ```
 
-`plumb` makes no outbound network requests unless you configure a server address
-with `--server` or `PLUMB_SERVER_URL`. Bearer tokens are read only from
-`PLUMB_SERVER_TOKEN`, never from a command-line flag.
+For a reported claim, supply every SI input listed by `instruments describe`.
+Give break-point searches an explicit `--plausible LOW,CENTRAL,HIGH` range and
+use `--range KEY=LOW,CENTRAL,HIGH` for each input sampled in robustness. The
+range's central value supplies a baseline when no fixed value is given. A vehicle
+preset shows values you can copy into a check. Case commands read regular files
+or stdin up to 256 KiB. Pick a new path for `cases new --output`.
+
+To query a server, configure `--server` or `PLUMB_SERVER_URL`. For authenticated
+reads, sign in to that Plumb deployment and supply the short-lived LeptosKit
+session access token as `PLUMB_SERVER_TOKEN`. Plumb sends it as a bearer token
+over HTTPS or to a literal loopback IP address. Requests stop after 10 seconds
+and responses are capped at 4 MiB.
 
 #### Adding `plumb` to an MCP client
 
@@ -170,9 +182,14 @@ Generic MCP client JSON (`mcpServers`):
 }
 ```
 
-To also expose `server_list_public_cases` and `server_get_case` in MCP, set
-`PLUMB_SERVER_URL` (and optionally `PLUMB_SERVER_TOKEN`) in the server's `env`
-block.
+Pass case JSON inline to the MCP tools, up to 256 KiB. The MCP server runs up
+to two engine calls at a time, with a 15-second limit per call. Use
+`example: true` for an instrument demonstration.
+
+Set `PLUMB_SERVER_URL` in the MCP server's `env` block to expose
+`server_list_public_cases` and `server_get_case`. When you also set
+`PLUMB_SERVER_TOKEN`, `server_get_case` can return private cases your account
+can read. Case text returned by a tool can reach your model provider.
 
 ### Local sign-in
 

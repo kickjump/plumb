@@ -4,7 +4,6 @@
 //! returned in `structuredContent` by its corresponding MCP tool.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::str::FromStr;
 
 use chrono::Utc;
@@ -25,10 +24,10 @@ use plumb_engine::analysis::UpstreamRequest;
 use plumb_engine::break_point;
 use plumb_engine::catalogue;
 use plumb_engine::describe;
-use plumb_engine::evaluate;
 use plumb_engine::instrument::evaluate_with;
 use plumb_engine::robustness;
 use plumb_engine::vehicles;
+use plumb_shared::case::BUNDLED_CASES;
 use plumb_shared::case::CASE_VERSION;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::CaseSource;
@@ -46,7 +45,6 @@ use plumb_shared::case::Point;
 use plumb_shared::case::Prompt;
 use plumb_shared::case::SourceKind;
 use plumb_shared::case::Unknown;
-use plumb_shared::case::bundled_cases;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
@@ -60,8 +58,11 @@ use crate::error::CliError;
 use crate::error::Result;
 use crate::server::ServerClient;
 
+pub(crate) const MAX_CASE_BYTES: usize = 256 * 1024;
+
 /// Empty parameter object for tools that take no inputs.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EmptyInput {}
 
 /// Summary of one physics instrument in the catalogue.
@@ -90,6 +91,7 @@ pub struct InstrumentListOutput {
 
 /// Input for `describe_instrument`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DescribeInstrumentInput {
 	/// Instrument identifier from `list_instruments`.
 	pub instrument: InstrumentId,
@@ -111,22 +113,58 @@ pub struct DescribeInstrumentOutput {
 
 /// Input for `evaluate_instrument`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EvaluateInput {
 	/// Instrument identifier from `list_instruments`.
 	pub instrument: InstrumentId,
-	/// SI input values keyed by input name. Omitted keys use the instrument's baseline default.
+	/// SI input values keyed by input name. Supply every input unless requesting an example.
 	#[serde(default)]
 	pub inputs: Inputs,
+	/// Explicitly allow the instrument's example values for omitted inputs.
+	#[serde(default)]
+	pub example: bool,
+}
+
+/// Instrument evaluation with an explicit example marker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EvaluateOutput {
+	/// Whether the caller asked for an instrument example.
+	pub example: bool,
+	/// Physics result and the values it used.
+	#[serde(flatten)]
+	pub finding: Finding,
+}
+
+/// A caller-supplied low, most likely, and high value in SI units.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RangeInput {
+	/// Low value.
+	pub low: f64,
+	/// Most likely value.
+	pub likely: f64,
+	/// High value.
+	pub high: f64,
+}
+
+impl From<RangeInput> for Span {
+	fn from(range: RangeInput) -> Self {
+		Self::new(range.low, range.likely, range.high)
+	}
 }
 
 /// Input for `find_break_point`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BreakPointInput {
 	/// Instrument identifier from `list_instruments`.
 	pub instrument: InstrumentId,
-	/// Baseline SI input values. Omitted keys use the instrument's baseline default.
+	/// Baseline SI values for every input unless requesting an example.
 	#[serde(default)]
 	pub inputs: Inputs,
+	/// Explicitly allow the instrument's example values and range.
+	#[serde(default)]
+	pub example: bool,
 	/// Input key to vary while searching for a verdict crossing.
 	pub key: String,
 	/// Target verdict change to search for. Defaults to `breaks`.
@@ -135,9 +173,9 @@ pub struct BreakPointInput {
 	/// Optional reported SI value to measure change against.
 	#[serde(default)]
 	pub reported: Option<f64>,
-	/// Optional plausible range in SI units, overriding the instrument default.
+	/// Plausible range in SI units. Required unless requesting an example.
 	#[serde(default)]
-	pub plausible: Option<Span>,
+	pub plausible: Option<RangeInput>,
 }
 
 const fn default_break_goal() -> BreakGoal {
@@ -150,39 +188,81 @@ pub struct BreakPointOutput {
 	/// Break-point search result and plain summary.
 	#[serde(flatten)]
 	pub break_point: BreakPoint,
-	/// Baseline assumptions recorded at the starting inputs.
+	/// Whether the caller asked for an instrument example.
+	pub example: bool,
+	/// Inputs, assumptions, and limits at the starting point.
+	#[serde(flatten)]
+	pub baseline: Baseline,
+}
+
+/// Model context at the starting inputs, before any values are varied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Baseline {
+	/// Every SI value at the starting point.
+	pub inputs: Inputs,
+	/// Keys that used example values because they were omitted.
+	pub defaulted: Vec<String>,
+	/// Model assumptions at the starting point.
 	pub assumptions: Vec<Assumption>,
 	/// Stated limits of the instrument's physical model.
 	pub limits: Vec<String>,
+	/// An inconsistent starting combination can still be sampled for robustness.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub baseline_error: Option<String>,
 }
 
 /// Input for `estimate_robustness`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RobustnessInput {
 	/// Instrument identifier from `list_instruments`.
 	pub instrument: InstrumentId,
-	/// Fixed SI input values held constant across samples.
+	/// Fixed SI input values. Supply each input here or in ranges unless requesting an example.
 	#[serde(default)]
 	pub inputs: Inputs,
-	/// Specific input keys to sample instead of all open quantities with spread.
+	/// Explicitly allow the instrument's example inputs and ranges.
+	#[serde(default)]
+	pub example: bool,
+	/// Specific input keys to sample. Supply a range for each unless requesting an example.
 	#[serde(default)]
 	pub vary: Option<Vec<String>>,
 	/// Replacement plausible ranges keyed by input name.
 	#[serde(default)]
-	pub ranges: BTreeMap<String, Span>,
-	/// Number of samples to draw, between 1 and 100000. Defaults to 1000.
+	pub ranges: BTreeMap<String, RangeInput>,
+	/// Number of samples to draw, from 1 to 2000. Defaults to 100.
 	#[serde(default = "default_samples")]
+	#[schemars(range(min = 1, max = 2000))]
 	pub samples: u32,
 	/// Deterministic PRNG seed. Defaults to 0.
 	#[serde(default)]
 	pub seed: u64,
 	/// Optional upstream flight instrument to sample first and carry forward.
 	#[serde(default)]
-	pub upstream: Option<UpstreamRequest>,
+	pub upstream: Option<UpstreamInput>,
 }
 
+pub(crate) const DEFAULT_SAMPLES: u32 = 100;
+const MAX_SAMPLES: u32 = 2000;
+
 const fn default_samples() -> u32 {
-	1000
+	DEFAULT_SAMPLES
+}
+
+/// Caller-supplied baseline and ranges for the upstream flight instrument.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamInput {
+	/// The upstream instrument to sample.
+	pub instrument: InstrumentId,
+	/// Upstream SI inputs held fixed across samples.
+	#[serde(default)]
+	pub inputs: Inputs,
+	/// Upstream keys to sample.
+	#[serde(default)]
+	pub vary: Option<Vec<String>>,
+	/// Upstream SI ranges to sample.
+	#[serde(default)]
+	pub ranges: BTreeMap<String, RangeInput>,
 }
 
 /// Output of `estimate_robustness`, including the engine's meaning statement and model limits.
@@ -191,19 +271,32 @@ pub struct RobustnessOutput {
 	/// Seeded sampling result, including counts, holding share, and the non-probability statement.
 	#[serde(flatten)]
 	pub robustness: Robustness,
-	/// Stated limits of the instrument's physical model.
-	pub limits: Vec<String>,
+	/// Whether the caller asked for an instrument example.
+	pub example: bool,
+	/// Inputs, assumptions, and limits at the starting point.
+	#[serde(flatten)]
+	pub baseline: Baseline,
+	/// Upstream flight context, when the caller requested it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub upstream: Option<UpstreamBaseline>,
 }
 
-/// Input for reading a case document from either a file path or raw JSON text.
+/// Model context for the upstream flight.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UpstreamBaseline {
+	/// Upstream instrument.
+	pub instrument: InstrumentId,
+	/// Upstream inputs and assumptions.
+	#[serde(flatten)]
+	pub baseline: Baseline,
+}
+
+/// Inline case document passed to an MCP tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CaseSourceInput {
-	/// Path to a case JSON file on disk. Supply either `path` or `json`, not both.
-	#[serde(default)]
-	pub path: Option<String>,
-	/// Inline case document JSON text. Supply either `path` or `json`, not both.
-	#[serde(default)]
-	pub json: Option<String>,
+#[serde(deny_unknown_fields)]
+pub struct InlineCaseInput {
+	/// Inline case document JSON text, up to 256 KiB.
+	pub json: String,
 }
 
 /// Detailed field-level validation error for a case document.
@@ -328,6 +421,7 @@ pub struct CaseSchemaOutput {
 
 /// Input for `create_case_skeleton`.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateCaseSkeletonInput {
 	/// Lowercase hyphenated case slug. Defaults to `draft-case`.
 	#[serde(default)]
@@ -371,6 +465,7 @@ pub struct CaseSkeletonOutput {
 
 /// Input for `server_list_public_cases`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ListPublicCasesInput {
 	/// Number of cases to skip. Defaults to 0.
 	#[serde(default)]
@@ -382,6 +477,7 @@ pub struct ListPublicCasesInput {
 
 /// Input for `server_get_case`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetServerCaseInput {
 	/// URL slug of the case to retrieve from the configured Plumb server.
 	pub slug: String,
@@ -435,13 +531,18 @@ pub fn describe_instrument(input: &DescribeInstrumentInput) -> Result<DescribeIn
 	})
 }
 
-/// Evaluates an instrument with SI inputs and returns the full [`Finding`].
+/// Evaluates an instrument from caller-supplied or explicitly requested example inputs.
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Engine`] if any input is unknown, non-finite, out of range, or inconsistent.
-pub fn evaluate_instrument(input: &EvaluateInput) -> Result<Finding> {
-	Ok(evaluate(input.instrument, &input.inputs)?)
+/// Returns an error naming any missing or invalid input.
+pub fn evaluate_instrument(input: &EvaluateInput) -> Result<EvaluateOutput> {
+	let spec = describe(input.instrument);
+	require_inputs(&spec, &input.inputs, input.example, "inputs")?;
+	Ok(EvaluateOutput {
+		example: input.example,
+		finding: evaluate_with(&spec, &input.inputs)?,
+	})
 }
 
 /// Finds the break point for one input, paired with the instrument's baseline assumptions and limits.
@@ -451,20 +552,39 @@ pub fn evaluate_instrument(input: &EvaluateInput) -> Result<Finding> {
 /// Returns [`CliError::Engine`] if the key is unknown or the baseline inputs are rejected.
 pub fn find_break_point(input: &BreakPointInput) -> Result<BreakPointOutput> {
 	let spec = describe(input.instrument);
+	require_inputs(&spec, &input.inputs, input.example, "inputs")?;
+	if !spec.inputs.iter().any(|spec| spec.key == input.key) {
+		return Err(invalid(
+			"key",
+			format!("unknown instrument input {}", input.key),
+		));
+	}
+	if input.plausible.is_none() && !input.example {
+		return Err(invalid(
+			"plausible",
+			"supply a plausible range for the input being varied",
+		));
+	}
+	if input
+		.plausible
+		.is_some_and(|range| !Span::from(range).is_ordered())
+	{
+		return Err(invalid("plausible", "expected low <= likely <= high"));
+	}
 	let baseline = evaluate_with(&spec, &input.inputs)?;
 	let request = BreakPointRequest {
 		instrument: input.instrument,
 		inputs: input.inputs.clone(),
 		key: input.key.clone(),
 		goal: input.goal,
-		reported: input.reported,
-		plausible: input.plausible,
+		reported: input.reported.or_else(|| input.inputs.get(&input.key)),
+		plausible: input.plausible.map(Span::from),
 	};
 	let bp = break_point(&request)?;
 	Ok(BreakPointOutput {
 		break_point: bp,
-		assumptions: baseline.assumptions,
-		limits: spec.limits,
+		example: input.example,
+		baseline: Baseline::from(baseline),
 	})
 }
 
@@ -474,45 +594,207 @@ pub fn find_break_point(input: &BreakPointInput) -> Result<BreakPointOutput> {
 ///
 /// Returns [`CliError::Engine`] if the request parameters or ranges are rejected by the engine.
 pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> {
+	if !(1..=MAX_SAMPLES).contains(&input.samples) {
+		return Err(invalid("samples", format!("expected 1 to {MAX_SAMPLES}")));
+	}
 	let spec = describe(input.instrument);
+	let inputs = sampling_inputs(
+		&spec,
+		&input.inputs,
+		&input.ranges,
+		input.vary.as_deref(),
+		input.example,
+		"",
+	)?;
+	let upstream = input
+		.upstream
+		.as_ref()
+		.map(|upstream| {
+			let spec = describe(upstream.instrument);
+			let inputs = sampling_inputs(
+				&spec,
+				&upstream.inputs,
+				&upstream.ranges,
+				upstream.vary.as_deref(),
+				input.example,
+				"upstream.",
+			)?;
+			let output = UpstreamBaseline {
+				instrument: upstream.instrument,
+				baseline: sampling_baseline(&spec, &inputs)?,
+			};
+			let request = UpstreamRequest {
+				instrument: upstream.instrument,
+				inputs,
+				vary: upstream.vary.clone(),
+				ranges: engine_ranges(&upstream.ranges),
+			};
+			Ok::<_, CliError>((request, output))
+		})
+		.transpose()?;
+	let (upstream_request, upstream_output) = upstream.unzip();
 	let request = RobustnessRequest {
 		instrument: input.instrument,
-		inputs: input.inputs.clone(),
+		inputs,
 		vary: input.vary.clone(),
-		ranges: input.ranges.clone(),
+		ranges: engine_ranges(&input.ranges),
 		samples: input.samples,
 		seed: input.seed,
-		upstream: input.upstream.clone(),
+		upstream: upstream_request,
 	};
+	let baseline = sampling_baseline(&spec, &request.inputs)?;
 	let result = robustness(&request)?;
 	Ok(RobustnessOutput {
 		robustness: result,
-		limits: spec.limits,
+		example: input.example,
+		baseline,
+		upstream: upstream_output,
 	})
 }
 
-/// Reads and validates a case document from a file path or inline JSON string.
+fn invalid(field: impl Into<String>, message: impl Into<String>) -> CliError {
+	plumb_shared::validation::InvalidField::new(field, message).into()
+}
+
+fn require_inputs(
+	spec: &InstrumentSpec,
+	inputs: &Inputs,
+	example: bool,
+	field: &str,
+) -> Result<()> {
+	for key in inputs.0.keys() {
+		if !spec.inputs.iter().any(|input| &input.key == key) {
+			return Err(invalid(
+				format!("{field}.{key}"),
+				"unknown instrument input",
+			));
+		}
+	}
+	if !example {
+		let missing: Vec<_> = spec
+			.inputs
+			.iter()
+			.filter(|input| inputs.get(&input.key).is_none())
+			.map(|input| input.key.as_str())
+			.collect();
+		if !missing.is_empty() {
+			return Err(invalid(
+				field,
+				format!("missing SI inputs: {}", missing.join(", ")),
+			));
+		}
+	}
+	Ok(())
+}
+
+fn sampling_inputs(
+	spec: &InstrumentSpec,
+	fixed: &Inputs,
+	ranges: &BTreeMap<String, RangeInput>,
+	vary: Option<&[String]>,
+	example: bool,
+	prefix: &str,
+) -> Result<Inputs> {
+	for (key, range) in ranges {
+		if !spec.inputs.iter().any(|input| &input.key == key) {
+			return Err(invalid(
+				format!("{prefix}ranges.{key}"),
+				"unknown instrument input",
+			));
+		}
+		if !Span::from(*range).is_ordered() {
+			return Err(invalid(
+				format!("{prefix}ranges.{key}"),
+				"expected low <= likely <= high",
+			));
+		}
+	}
+	for key in vary.into_iter().flatten() {
+		if !spec.inputs.iter().any(|input| &input.key == key) {
+			return Err(invalid(
+				format!("{prefix}vary"),
+				format!("unknown instrument input {key}"),
+			));
+		}
+		if !example && !ranges.contains_key(key) {
+			return Err(invalid(
+				format!("{prefix}ranges.{key}"),
+				"missing range for varied input",
+			));
+		}
+	}
+	let mut inputs = fixed.clone();
+	for (key, range) in ranges {
+		if inputs.get(key).is_none() {
+			inputs.set(key, range.likely);
+		}
+	}
+	require_inputs(spec, &inputs, example, &format!("{prefix}inputs"))?;
+	Ok(inputs)
+}
+
+fn engine_ranges(ranges: &BTreeMap<String, RangeInput>) -> BTreeMap<String, Span> {
+	ranges
+		.iter()
+		.map(|(key, range)| (key.clone(), Span::from(*range)))
+		.collect()
+}
+
+impl From<Finding> for Baseline {
+	fn from(finding: Finding) -> Self {
+		Self {
+			inputs: finding.inputs,
+			defaulted: finding.defaulted,
+			assumptions: finding.assumptions,
+			limits: finding.limits,
+			baseline_error: None,
+		}
+	}
+}
+
+fn sampling_baseline(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Baseline> {
+	match evaluate_with(spec, inputs) {
+		Ok(finding) => Ok(finding.into()),
+		Err(error @ plumb_engine::EngineError::Inconsistent { .. }) => {
+			let mut resolved = inputs.clone();
+			let mut defaulted = Vec::new();
+			for input in &spec.inputs {
+				if resolved.get(&input.key).is_none() {
+					resolved.set(&input.key, input.default_value());
+					defaulted.push(input.key.clone());
+				}
+			}
+			Ok(Baseline {
+				inputs: resolved,
+				defaulted,
+				assumptions: Vec::new(),
+				limits: spec.limits.clone(),
+				baseline_error: Some(error.to_string()),
+			})
+		}
+		Err(error) => Err(error.into()),
+	}
+}
+
+/// Validates case JSON, naming the first failing field when validation fails.
 ///
 /// # Errors
 ///
-/// Returns an error if the source selection is ambiguous or reading the file fails.
-/// Document validation failures are returned inside [`ValidateCaseOutput`] with `valid = false`
-/// and the failing field name.
-pub fn validate_case(input: &CaseSourceInput) -> Result<ValidateCaseOutput> {
-	let raw = read_case_source(input)?;
-	match CaseDocument::from_json(&raw) {
+/// Document validation failures are carried in the returned [`ValidateCaseOutput`].
+pub fn validate_case(raw: &str) -> ValidateCaseOutput {
+	match CaseDocument::from_json(raw) {
 		Ok(document) => {
-			Ok(ValidateCaseOutput {
+			ValidateCaseOutput {
 				valid: true,
 				slug: Some(document.slug),
 				title: Some(document.title),
 				source_count: Some(document.sources.len()),
 				claim_count: Some(document.claims.len()),
 				error: None,
-			})
+			}
 		}
 		Err(invalid) => {
-			Ok(ValidateCaseOutput {
+			ValidateCaseOutput {
 				valid: false,
 				slug: None,
 				title: None,
@@ -522,7 +804,7 @@ pub fn validate_case(input: &CaseSourceInput) -> Result<ValidateCaseOutput> {
 					field: invalid.field,
 					message: invalid.message,
 				}),
-			})
+			}
 		}
 	}
 }
@@ -532,10 +814,9 @@ pub fn validate_case(input: &CaseSourceInput) -> Result<ValidateCaseOutput> {
 /// # Errors
 ///
 /// Returns [`CliError::Validation`] if the case document fails validation,
-/// [`CliError::Engine`] if an instrument rejects a claim's inputs, or [`CliError::Io`] on read failure.
-pub fn evaluate_case(input: &CaseSourceInput) -> Result<EvaluateCaseOutput> {
-	let raw = read_case_source(input)?;
-	let document = CaseDocument::from_json(&raw)?;
+/// or [`CliError::Engine`] if an instrument rejects a claim's inputs.
+pub fn evaluate_case(raw: &str) -> Result<EvaluateCaseOutput> {
+	let document = CaseDocument::from_json(raw)?;
 	let mut counts = VerdictCounts::default();
 	let mut claims = Vec::with_capacity(document.claims.len());
 
@@ -583,13 +864,22 @@ pub fn evaluate_case(input: &CaseSourceInput) -> Result<EvaluateCaseOutput> {
 	})
 }
 
-/// Lists all bundled offline cases discovered at run time from `plumb_shared::case::bundled_cases()`.
+pub(crate) fn bundled_documents() -> Result<Vec<CaseDocument>> {
+	// The workspace validates these embedded files in plumb_shared's tests.
+	// Resource discovery only needs their data and does not run their physics.
+	BUNDLED_CASES
+		.iter()
+		.map(|json| Ok(serde_json::from_str(json)?))
+		.collect()
+}
+
+/// Lists all bundled offline cases from the shared case registry.
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Validation`] if a bundled document fails validation.
+/// Returns [`CliError::Json`] if a bundled document cannot be decoded.
 pub fn list_bundled_cases() -> Result<BundledCasesOutput> {
-	let cases = bundled_cases()?
+	let cases = bundled_documents()?
 		.into_iter()
 		.map(|document| {
 			let resource_uri = format!("plumb://cases/{}", document.slug);
@@ -642,6 +932,9 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 		.title
 		.clone()
 		.unwrap_or_else(|| "Draft investigation".to_owned());
+	if title.contains(['\r', '\n']) {
+		return Err(invalid("title", "expected a single line"));
+	}
 	let summary = input
 		.summary
 		.clone()
@@ -682,8 +975,24 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 		content_sha256: None,
 	};
 
+	let mut sources = vec![source];
 	let claim = match input.instrument {
-		Some(instrument_id) => build_physics_claim(instrument_id, &source_id, place.clone(), now),
+		Some(instrument_id) => {
+			let example_id = "engine-example";
+			sources.push(CaseSource {
+				id: example_id.to_owned(),
+				kind: SourceKind::Measurement,
+				url: None,
+				title: format!("{instrument_id} engine example values"),
+				site: None,
+				author: None,
+				published_at: None,
+				excerpt: Some("Values from the instrument's example. Replace with measurements or labelled estimates for the case.".to_owned()),
+				retrieved_at: now,
+				content_sha256: None,
+			});
+			build_physics_claim(instrument_id, &source_id, example_id, place.clone(), now)
+		}
 		None => build_evidence_claim(&source_id, place.clone(), now),
 	};
 	let (hypotheses, evidence, unknowns) = default_case_sections(&source_id);
@@ -700,7 +1009,7 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 			start: now,
 			end: None,
 		}),
-		sources: vec![source],
+		sources,
 		claims: vec![claim],
 		hypotheses,
 		evidence,
@@ -757,6 +1066,7 @@ pub fn parse_instrument_id(raw: &str) -> Result<InstrumentId> {
 fn build_physics_claim(
 	instrument_id: InstrumentId,
 	source_id: &str,
+	example_id: &str,
 	place: Place,
 	now: chrono::DateTime<Utc>,
 ) -> Claim {
@@ -770,9 +1080,9 @@ fn build_physics_claim(
 		assumptions.insert(
 			input_spec.key.clone(),
 			InputAssumption {
-				reported: input_spec.reported,
+				reported: None,
 				plausible: input_spec.plausible,
-				source_ids: vec![source_id.to_owned()],
+				source_ids: vec![example_id.to_owned()],
 			},
 		);
 		if input_spec.role == InputRole::Quantity && dials.len() < 4 {
@@ -846,28 +1156,4 @@ fn default_case_sections(source_id: &str) -> (Vec<Hypothesis>, Vec<Evidence>, Ve
 		claim_ids: vec!["claim-1".to_owned()],
 	}];
 	(hypotheses, evidence, unknowns)
-}
-
-fn read_case_source(input: &CaseSourceInput) -> Result<String> {
-	match (&input.path, &input.json) {
-		(Some(path), None) => {
-			fs::read_to_string(path).map_err(|source| {
-				CliError::Io {
-					path: path.clone(),
-					source,
-				}
-			})
-		}
-		(None, Some(json)) => Ok(json.clone()),
-		(Some(_), Some(_)) => {
-			Err(CliError::InvalidArgument(
-				"supply either path or json, not both".to_owned(),
-			))
-		}
-		(None, None) => {
-			Err(CliError::InvalidArgument(
-				"supply either path to a case file or inline json".to_owned(),
-			))
-		}
-	}
 }
