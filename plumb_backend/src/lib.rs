@@ -40,9 +40,4 @@ where
 }
 
 #[cfg(feature = "server")]
-mod bundle;
-
-#[cfg(feature = "server")]
-pub use bundle::publish_bundled_cases;
-#[cfg(feature = "server")]
-pub use bundle::publish_cases;
+pub use plumb_db::import_bundled_cases as publish_bundled_cases;

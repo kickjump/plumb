@@ -28,6 +28,7 @@ use plumb_engine::instrument::evaluate_with;
 use plumb_engine::robustness;
 use plumb_engine::vehicles;
 use plumb_shared::case::BUNDLED_CASES;
+pub(crate) use plumb_shared::case::CASE_JSON_LIMIT as MAX_CASE_BYTES;
 use plumb_shared::case::CASE_VERSION;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::CaseSource;
@@ -39,6 +40,7 @@ use plumb_shared::case::EvidenceCheck;
 use plumb_shared::case::Fit;
 use plumb_shared::case::Hypothesis;
 use plumb_shared::case::InputAssumption;
+use plumb_shared::case::MIN_CASE_VERSION;
 use plumb_shared::case::PhysicsCheck;
 use plumb_shared::case::Place;
 use plumb_shared::case::Point;
@@ -58,7 +60,6 @@ use crate::error::CliError;
 use crate::error::Result;
 use crate::server::ServerClient;
 
-pub(crate) const MAX_CASE_BYTES: usize = 256 * 1024;
 const EXAMPLE_SOURCE_ID: &str = "engine-example";
 const NO_VARIATION: &str = "No inputs varied. This run says nothing about robustness.";
 
@@ -841,7 +842,7 @@ fn sampling_baseline(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Baseline>
 ///
 /// Document validation failures are carried in the returned [`ValidateCaseOutput`].
 pub fn validate_case(raw: &str) -> ValidateCaseOutput {
-	match CaseDocument::from_json(raw) {
+	match admitted_case(raw) {
 		Ok(document) => {
 			ValidateCaseOutput {
 				valid: true,
@@ -875,7 +876,7 @@ pub fn validate_case(raw: &str) -> ValidateCaseOutput {
 /// Returns [`CliError::Validation`] if the case document fails validation,
 /// or [`CliError::Engine`] if an instrument rejects a claim's inputs.
 pub fn evaluate_case(raw: &str) -> Result<EvaluateCaseOutput> {
-	let document = CaseDocument::from_json(raw)?;
+	let document = admitted_case(raw)?;
 	let mut counts = VerdictCounts::default();
 	let mut claims = Vec::with_capacity(document.claims.len());
 
@@ -921,6 +922,12 @@ pub fn evaluate_case(raw: &str) -> Result<EvaluateCaseOutput> {
 		counts,
 		claims,
 	})
+}
+
+fn admitted_case(raw: &str) -> plumb_shared::validation::Result<CaseDocument> {
+	let document = CaseDocument::from_json(raw)?;
+	document.validate_explainer_rendering()?;
+	Ok(document)
 }
 
 pub(crate) fn bundled_documents() -> Result<Vec<CaseDocument>> {
@@ -1045,7 +1052,7 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 	let (hypotheses, evidence, unknowns) = default_case_sections(&source_id);
 
 	let document = CaseDocument {
-		version: CASE_VERSION,
+		version: MIN_CASE_VERSION,
 		slug,
 		title,
 		summary,
@@ -1059,8 +1066,13 @@ pub fn create_case_skeleton(input: &CreateCaseSkeletonInput) -> Result<CaseSkele
 		sources,
 		claims: vec![claim],
 		hypotheses,
-		evidence,
+		evidence: evidence.into(),
 		unknowns,
+		authors: Vec::new(),
+		ledger: None,
+		precedents: None,
+		walkthrough: None,
+		explainers: Vec::new(),
 	};
 
 	document.validate()?;

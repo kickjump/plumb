@@ -389,6 +389,19 @@ fn cases_commands_work_against_harbour_sound_fixture_and_invalid_files() {
 }
 
 #[test]
+fn case_operations_report_renderer_admission_errors() {
+	let mut raw: serde_json::Value =
+		serde_json::from_str(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap();
+	raw["explainers"][0]["body"] = serde_json::json!(r#"<Progress value="full" />"#);
+	let raw = raw.to_string();
+	let validation = ops::validate_case(&raw);
+	assert!(!validation.valid);
+	assert_eq!(validation.error.unwrap().field, "explainers[0].body");
+	let error = ops::evaluate_case(&raw).unwrap_err();
+	assert!(error.to_string().contains("explainers[0].body"), "{error}");
+}
+
+#[test]
 fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	let tmp_skeleton =
 		std::env::temp_dir().join(format!("plumb-cli-skeleton-{}.json", std::process::id()));
@@ -415,6 +428,8 @@ fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	);
 	let skel_out: CaseSkeletonOutput = serde_json::from_slice(&created.stdout).unwrap();
 	assert!(skel_out.draft);
+	assert_eq!(skel_out.document.version, 1);
+	assert!(!skel_out.document.has_extended_sections());
 	let text = bin().args(["cases", "new"]).output().unwrap();
 	assert!(String::from_utf8_lossy(&text.stdout).starts_with("Draft skeleton only."));
 	assert_eq!(skel_out.document.slug, "draft-harbour");

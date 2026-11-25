@@ -15,6 +15,8 @@ use leptoskit_rpc as rpc;
 #[cfg(feature = "server")]
 use plumb_db::Case;
 #[cfg(feature = "server")]
+use plumb_db::CaseLink;
+#[cfg(feature = "server")]
 use plumb_db::Clip as ClipRow;
 #[cfg(feature = "server")]
 use plumb_db::NewClip;
@@ -64,6 +66,7 @@ pub async fn list_clips(
 	} else {
 		Case::query()
 			.filter(|case| case.id.in_list(case_ids))
+			.shape::<CaseLink>()
 			.all(cx.db())
 			.await?
 			.into_iter()
@@ -174,7 +177,14 @@ async fn find(db: &impl Read, id: Uuid) -> rpc::Result<ClipRow> {
 #[cfg(feature = "server")]
 async fn with_case(db: &impl Read, row: ClipRow) -> rpc::Result<Clip> {
 	let slug = match row.case_id {
-		Some(id) => Case::find(db, id).await?.map(|case| case.slug),
+		Some(id) => {
+			Case::query()
+				.filter(|case| case.id.eq(id))
+				.shape::<CaseLink>()
+				.first(db)
+				.await?
+				.map(|case| case.slug)
+		}
 		None => None,
 	};
 

@@ -57,11 +57,21 @@ runs the current engine on each read. Evidence questions count as Can't tell.
 See [the case schema](plumb_shared/tests/case.schema.json) and the
 [test fixture](plumb_shared/tests/fixtures/harbour-sound.json) for the format.
 Register bundled files in [the bundled case list](plumb_shared/src/case.rs).
-After migrations, server startup publishes that list in one transaction. A
-changed file updates the existing public row by slug and preserves its ID.
-Identical files leave the row untouched. An owned slug stops the import. The
-same documents are embedded for offline clients. Refresh the schema snapshot
+After migrations, server startup imports the cases compiled into the build in one
+transaction. Changed files update the existing row by slug and preserve its ID.
+Identical files leave the row untouched. Omitted bundle rows become private. An
+owned slug stops the import. Owned cases start private, and each edited revision
+needs a signed-in owner release. The owner can withdraw a release. Case lists
+omit documents that need a newer reader. `list_public_cases_with_count` returns
+their `skipped_newer` count for the requested page.
+The same bundle is embedded for offline clients. See the
+[case authoring guide](cases/README.md) for the admission checks and playback
+contract. Refresh the schema snapshot
 with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
+
+Rolling back a deployment that has stored version 2 cases requires a verified
+pre-upgrade database backup. Restore it before starting the older build. The
+down migration refuses to strip authored case sections or stable evidence IDs.
 
 Server operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
 The generated Rust request types live under `plumb_backend::rpc`. Client

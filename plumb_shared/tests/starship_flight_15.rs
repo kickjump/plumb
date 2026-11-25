@@ -76,6 +76,33 @@ fn starship_case_is_bundled_and_valid() {
 }
 
 #[test]
+fn booster_loss_stop_balances_both_reported_explanations() {
+	let case = document();
+	let playback = case.walkthrough_playback().unwrap().unwrap();
+	let balance = playback
+		.steps
+		.iter()
+		.find_map(|playback| {
+			match playback {
+				plumb_shared::case::PlaybackStep::Authored { step, balance }
+					if step.id == "booster-loss" =>
+				{
+					Some(balance)
+				}
+				_ => None,
+			}
+		})
+		.unwrap();
+	assert_eq!(
+		balance
+			.iter()
+			.map(|item| item.hypothesis.id.as_str())
+			.collect::<Vec<_>>(),
+		["low-fuel-boostback", "guidance-worked"],
+	);
+}
+
+#[test]
 fn every_physics_claim_evaluates() {
 	let mut physics = 0;
 
@@ -407,4 +434,49 @@ fn the_case_never_says_true_or_false() {
 			"the case uses the word {banned:?}"
 		);
 	}
+}
+
+#[test]
+fn starship_walkthrough_plays_in_time_order_with_generated_balance() {
+	use plumb_shared::case::ContraryEvidence;
+	use plumb_shared::case::PlaybackStep;
+
+	let document = document();
+	assert!(document.ledger.is_none() && document.precedents.is_none());
+
+	let playback = document.walkthrough_playback().unwrap().unwrap();
+	assert_eq!(playback.steps.len(), 8);
+	let moments: Vec<_> = playback
+		.steps
+		.iter()
+		.map(|stop| {
+			match stop {
+				PlaybackStep::Authored { step, .. } => step.moment,
+				PlaybackStep::ClosingBalance(_) => {
+					panic!("all sample explanations should be declared")
+				}
+			}
+		})
+		.collect();
+	assert!(moments.is_sorted());
+
+	let summaries: BTreeMap<_, _> = playback
+		.steps
+		.iter()
+		.flat_map(PlaybackStep::balance)
+		.map(|state| {
+			let ids = match &state.contrary {
+				ContraryEvidence::NoneRecorded => vec![],
+				ContraryEvidence::Rows(rows) => rows.iter().map(|row| row.id).collect(),
+			};
+			(state.hypothesis.id.as_str(), ids)
+		})
+		.collect();
+	assert_eq!(
+		summaries["guidance-fault"],
+		["huot-correction", "musk-engine-account"]
+	);
+	assert_eq!(summaries["guidance-worked"], ["huot-friday"]);
+	assert!(summaries["low-fuel-boostback"].is_empty());
+	assert!(summaries["engine-underperformance"].is_empty());
 }

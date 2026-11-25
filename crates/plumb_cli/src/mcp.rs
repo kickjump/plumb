@@ -342,7 +342,7 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "validate_case",
 		title = "Validate a case document",
-		description = "Validate inline case JSON (up to 256 KiB) against the case format, source references, and physics input bounds. Names the failing field. Engine time limit: 15 seconds.",
+		description = "Validate inline case JSON (up to 256 KiB), including its source references, physics inputs, and explainer rendering. Names the failing field. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
 		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<ValidateCaseOutput>()
@@ -359,7 +359,7 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "evaluate_case",
 		title = "Evaluate all physics claims in a case",
-		description = "Evaluate every physics claim in inline case JSON (up to 256 KiB), returning the verdicts, inputs, assumptions, and limits. Engine time limit: 15 seconds.",
+		description = "Validate inline case JSON (up to 256 KiB), including explainer rendering, and evaluate its physics claims. Returns verdicts, inputs, assumptions, and limits. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
 		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<EvaluateCaseOutput>()

@@ -1,9 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CaseDocument",
-  "description": "A complete editorial case, independent of ownership and publication status.",
+  "description": "A complete editorial case. Visibility and release records belong to the store.",
   "type": "object",
   "properties": {
+    "authors": {
+      "description": "Declared authors. The store does not use these bylines as proof of identity.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Author"
+      }
+    },
     "claims": {
       "description": "Statements under examination, in display order.",
       "type": "array",
@@ -13,9 +20,13 @@
     },
     "evidence": {
       "description": "Observations and what they establish for every hypothesis, in matrix row order.",
+      "$ref": "#/$defs/EvidenceRows"
+    },
+    "explainers": {
+      "description": "Agent-written interactive explainers in `leptoskit_agent_ui` markup.",
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Evidence"
+        "$ref": "#/$defs/Explainer"
       }
     },
     "hypotheses": {
@@ -29,9 +40,31 @@
       "description": "Whether the case uses illustrative numbers.",
       "type": "boolean"
     },
+    "ledger": {
+      "description": "Who gained, lost, and acted under each explanation (motive is not proof).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BenefitsLedger"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "place": {
       "description": "The main place covered by the case.",
       "$ref": "#/$defs/Place"
+    },
+    "precedents": {
+      "description": "Illustrative historical precedents in both directions.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PrecedentSet"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "prompt": {
       "description": "What someone asked or linked.",
@@ -75,11 +108,22 @@
       }
     },
     "version": {
-      "description": "Format version, currently 1.",
+      "description": "Format version: 1 for core cases, 2 when extended investigation sections are present.",
       "type": "integer",
       "format": "uint16",
       "maximum": 65535,
       "minimum": 0
+    },
+    "walkthrough": {
+      "description": "Narrated, camera-directed globe walkthrough stored as pure data.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Walkthrough"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,
@@ -98,6 +142,198 @@
     "unknowns"
   ],
   "$defs": {
+    "Actor": {
+      "description": "A specific, sourced actor named in a who-benefits ledger.",
+      "type": "object",
+      "properties": {
+        "entity": {
+          "description": "Specific entity classification (`state`, `organisation`, `office`, or `public_person`).",
+          "$ref": "#/$defs/ActorEntity"
+        },
+        "id": {
+          "description": "Identifier unique among this ledger's actors.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Specific name of the state, organisation, office, or individual.",
+          "type": "string"
+        },
+        "source_id": {
+          "description": "Citation establishing this actor's identity and role.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "entity",
+        "source_id"
+      ]
+    },
+    "ActorEntity": {
+      "description": "The specific institutional or public category of a ledger actor.\n\nThe format deliberately omits demographic categories (ethnic groups,\nreligions, nationalities as peoples) and unnamed collectives.",
+      "oneOf": [
+        {
+          "description": "A sovereign state or government entity.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "state"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A named organisation, company, agency, or institution.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "organisation"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A public or institutional office, optionally naming its holder at the time.",
+          "type": "object",
+          "properties": {
+            "holder": {
+              "description": "Named holder of the office at the time, when relevant.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "institution": {
+              "description": "State, agency, or institution that the office belongs to.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "office"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "institution"
+          ]
+        },
+        {
+          "description": "A named person acting in a documented public role.",
+          "type": "object",
+          "properties": {
+            "affiliation": {
+              "description": "Organisation or institution for that role, when applicable.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "public_person"
+            },
+            "public_role": {
+              "description": "Public role or capacity in which the person acted.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "public_role"
+          ]
+        }
+      ]
+    },
+    "Author": {
+      "description": "Who authored or contributed to a case.",
+      "oneOf": [
+        {
+          "description": "A human author.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "person"
+            },
+            "name": {
+              "description": "Display name or handle of the person.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "description": "An AI agent, which must identify the model that wrote the content.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "model": {
+              "description": "Identifier of the model that wrote the content.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name of the agent or tool.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "model"
+          ]
+        }
+      ]
+    },
+    "BenefitsLedger": {
+      "description": "Who gained, lost, and acted under every hypothesis in the case.\n\nDisplay [`LEDGER_EPISTEMIC_NOTE`] beside this ledger.",
+      "type": "object",
+      "properties": {
+        "actors": {
+          "description": "Specific, sourced actors referenced by entries in this ledger.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Actor"
+          }
+        },
+        "by_hypothesis": {
+          "description": "Exactly one ledger section per hypothesis in `CaseDocument.hypotheses`, keyed by hypothesis ID.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/HypothesisLedger"
+          }
+        },
+        "official_account": {
+          "description": "Which hypothesis represents the official account, or why it is missing.",
+          "$ref": "#/$defs/OfficialAccountRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "official_account",
+        "actors",
+        "by_hypothesis"
+      ]
+    },
     "CaseSource": {
       "description": "One citation inside a case.",
       "type": "object",
@@ -273,36 +509,6 @@
         "start"
       ]
     },
-    "Evidence": {
-      "description": "A piece of evidence and its fit with each hypothesis.",
-      "type": "object",
-      "properties": {
-        "fits": {
-          "description": "One judgement per hypothesis, keyed by hypothesis ID.",
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/Fit"
-          }
-        },
-        "source_ids": {
-          "description": "Supporting sources, by source ID.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "text": {
-          "description": "Description of the observation.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "text",
-        "source_ids",
-        "fits"
-      ]
-    },
     "EvidenceCheck": {
       "description": "An open evidence question attached to a claim.",
       "type": "object",
@@ -320,6 +526,58 @@
       "required": [
         "question",
         "would_settle"
+      ]
+    },
+    "EvidenceRows": {
+      "description": "Matrix rows in display order. Existing UI code can still read observations directly.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IdentifiedEvidence"
+      }
+    },
+    "Explainer": {
+      "description": "An interactive explainer stored as `leptoskit_agent_ui` Markdown-with-components\nmarkup.",
+      "type": "object",
+      "properties": {
+        "body": {
+          "description": "`leptoskit_agent_ui` Markdown-with-components document.",
+          "type": "string"
+        },
+        "claim_ids": {
+          "description": "Claims in this case addressed by this explainer, by claim ID (at least one).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "description": "Identifier unique among this case's explainers.",
+          "type": "string"
+        },
+        "source_ids": {
+          "description": "Sources in this case cited by this explainer, by source ID (at least one).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "description": "One-line plain-text summary of what the explainer illustrates.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display title of the explainer.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "claim_ids",
+        "source_ids",
+        "body"
       ]
     },
     "Fit": {
@@ -340,6 +598,33 @@
           "type": "string",
           "const": "says_nothing"
         }
+      ]
+    },
+    "GlobePosition": {
+      "description": "A position on or above Earth's WGS 84 ellipsoid.",
+      "type": "object",
+      "properties": {
+        "altitude_m": {
+          "description": "Altitude above the surface in metres (−500 to 100,000,000).",
+          "type": "number",
+          "format": "double"
+        },
+        "lat_deg": {
+          "description": "Latitude from −90 (south pole) to 90 (north pole).",
+          "type": "number",
+          "format": "double"
+        },
+        "lon_deg": {
+          "description": "Longitude from −180 to 180, positive east.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lat_deg",
+        "lon_deg",
+        "altitude_m"
       ]
     },
     "Hypothesis": {
@@ -364,6 +649,89 @@
         "id",
         "title",
         "description"
+      ]
+    },
+    "HypothesisLedger": {
+      "description": "One explanation's section in the who-benefits ledger.",
+      "oneOf": [
+        {
+          "description": "Documented gains, losses, and actions evaluated under this explanation.",
+          "type": "object",
+          "properties": {
+            "entries": {
+              "description": "Non-empty list of sourced ledger entries.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LedgerEntry"
+              }
+            },
+            "status": {
+              "type": "string",
+              "const": "documented"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "entries"
+          ]
+        },
+        {
+          "description": "Explicitly marked as missing or not yet compiled for this explanation.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "description": "Plain reason why this explanation's ledger is absent.",
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "IdentifiedEvidence": {
+      "description": "Evidence with the stable identifier introduced in version 2.",
+      "type": "object",
+      "properties": {
+        "fits": {
+          "description": "One judgement per hypothesis, keyed by hypothesis ID.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Fit"
+          }
+        },
+        "id": {
+          "description": "Stable within the case. Older rows may omit it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ids": {
+          "description": "Supporting sources, by source ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "Description of the observation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "source_ids",
+        "fits"
       ]
     },
     "InputAssumption": {
@@ -464,6 +832,131 @@
         }
       ]
     },
+    "LedgerEntry": {
+      "description": "One sourced record of what a specific actor gained, lost, or did under an explanation.\n\nIntentionally carries no verdict, score, weight, or probability: motive is not proof.",
+      "type": "object",
+      "properties": {
+        "actor_id": {
+          "description": "Referenced actor, by ID from `ledger.actors`.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Whether this entry records a gain, a loss, or an action.",
+          "$ref": "#/$defs/LedgerEntryKind"
+        },
+        "source_id": {
+          "description": "Citation supporting this specific gain, loss, or action.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Plain statement of the documented gain, loss, or action.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "actor_id",
+        "kind",
+        "summary",
+        "source_id"
+      ]
+    },
+    "LedgerEntryKind": {
+      "description": "Whether a ledger entry records a gain, a loss, or a documented action.",
+      "oneOf": [
+        {
+          "description": "A documented gain or benefit to the actor.",
+          "type": "string",
+          "const": "gain"
+        },
+        {
+          "description": "A documented loss, cost, or harm to the actor.",
+          "type": "string",
+          "const": "loss"
+        },
+        {
+          "description": "A documented action taken by the actor.",
+          "type": "string",
+          "const": "action"
+        }
+      ]
+    },
+    "NarratedSentence": {
+      "description": "One spoken sentence and its citations.",
+      "type": "object",
+      "properties": {
+        "claim_ids": {
+          "description": "Claims in this case cited for this sentence, by claim ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_ids": {
+          "description": "Sources in this case cited for this sentence, by source ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "Plain text to be spoken aloud (no markup, no script, no remote resource).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "OfficialAccountRef": {
+      "description": "How the official account is represented in a who-benefits ledger.",
+      "oneOf": [
+        {
+          "description": "The official account is this hypothesis in `hypotheses` and carries a\nmatching section in `ledger.by_hypothesis`.",
+          "type": "object",
+          "properties": {
+            "hypothesis_id": {
+              "description": "ID of the hypothesis representing the official account.",
+              "type": "string"
+            },
+            "source_id": {
+              "description": "Citation identifying the issuing authority and what it said.",
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "included"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "hypothesis_id",
+            "source_id"
+          ]
+        },
+        {
+          "description": "The official account is absent from the ledgered hypotheses, with the\nreason stated explicitly.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "description": "Plain reason why the official account is missing from the ledger.",
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ]
+        }
+      ]
+    },
     "PhysicsCheck": {
       "description": "The assumptions a case sends to a physics instrument.",
       "type": "object",
@@ -539,6 +1032,103 @@
         "lon_deg"
       ]
     },
+    "Precedent": {
+      "description": "One documented historical precedent.",
+      "type": "object",
+      "properties": {
+        "claimed_at_the_time": {
+          "description": "What was claimed at the time.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Identifier unique among this case's precedents.",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "Whether the official account fell, the alternative theory fell, or the outcome was mixed.",
+          "$ref": "#/$defs/PrecedentOutcome"
+        },
+        "source_ids": {
+          "description": "Supporting sources, by source ID (at least one).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "time_to_resolution": {
+          "description": "How long it took for that to emerge, when resolved and known.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolutionSpan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Short display title of the historical event.",
+          "type": "string"
+        },
+        "what_turned_out": {
+          "description": "What later turned out.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "claimed_at_the_time",
+        "what_turned_out",
+        "outcome",
+        "source_ids"
+      ]
+    },
+    "PrecedentOutcome": {
+      "description": "Which account failed when later evidence emerged.",
+      "oneOf": [
+        {
+          "description": "The official account at the time did not hold up.",
+          "type": "string",
+          "const": "official_account_fell"
+        },
+        {
+          "description": "The competing or alternative theory did not hold up.",
+          "type": "string",
+          "const": "alternative_theory_fell"
+        },
+        {
+          "description": "Later evidence contradicted parts of both or left the matter unsettled.",
+          "type": "string",
+          "const": "mixed_or_unresolved"
+        }
+      ]
+    },
+    "PrecedentSet": {
+      "description": "Illustrative historical precedents collected for a case.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "Documented precedents (at least one).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Precedent"
+          }
+        },
+        "missing_direction_reason": {
+          "description": "Why one outcome direction is absent, when the set only has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ]
+    },
     "Prompt": {
       "description": "The question or page that started a case.",
       "oneOf": [
@@ -580,6 +1170,29 @@
             "url"
           ]
         }
+      ]
+    },
+    "ResolutionSpan": {
+      "description": "How long it took for later evidence to clarify what happened.",
+      "type": "object",
+      "properties": {
+        "max_days": {
+          "description": "Upper bound in whole days (equal to `min_days` when known precisely).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min_days": {
+          "description": "Lower bound in whole days (`0` if resolved the same day).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min_days",
+        "max_days"
       ]
     },
     "SourceKind": {
@@ -671,6 +1284,187 @@
         "would_settle",
         "held_by",
         "claim_ids"
+      ]
+    },
+    "Walkthrough": {
+      "description": "A narrated, camera-directed walkthrough stored purely as data.",
+      "type": "object",
+      "properties": {
+        "steps": {
+          "description": "Ordered steps (1 to 32).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalkthroughStep"
+          }
+        },
+        "title": {
+          "description": "Plain-text display title of the walkthrough.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "steps"
+      ]
+    },
+    "WalkthroughCamera": {
+      "description": "Camera pose on the 3D globe for one walkthrough step.",
+      "type": "object",
+      "properties": {
+        "heading_deg": {
+          "description": "Clockwise heading from north, in degrees (0 to 360).",
+          "type": "number",
+          "format": "double"
+        },
+        "height_m": {
+          "description": "Camera altitude above the surface, in metres (20 to 100,000,000).",
+          "type": "number",
+          "format": "double"
+        },
+        "place": {
+          "description": "Place beneath the camera.",
+          "$ref": "#/$defs/Place"
+        },
+        "tilt_deg": {
+          "description": "Tilt angle from nadir, in degrees (0 looks straight down; max 89.9).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "place",
+        "height_m",
+        "heading_deg",
+        "tilt_deg"
+      ]
+    },
+    "WalkthroughMark": {
+      "description": "A pure-data point mark or geodesic ring shown on the globe during a walkthrough step.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "Plain-text label for the mark.",
+          "type": "string"
+        },
+        "position": {
+          "description": "Position on or above Earth.",
+          "$ref": "#/$defs/GlobePosition"
+        },
+        "radius_m": {
+          "description": "Optional geodesic circle radius in metres (1 to 20,000,000).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "position"
+      ]
+    },
+    "WalkthroughPath": {
+      "description": "A pure-data trajectory polyline shown on the globe during a walkthrough step.",
+      "type": "object",
+      "properties": {
+        "dashed": {
+          "description": "Whether the path is drawn dashed (for example, an estimated or unpublished track).",
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "description": "Plain-text label for the path.",
+          "type": "string"
+        },
+        "points": {
+          "description": "Ordered positions along the path (2 to 128 points).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GlobePosition"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "points"
+      ]
+    },
+    "WalkthroughStep": {
+      "description": "One camera-directed stop in a narrated walkthrough.",
+      "type": "object",
+      "properties": {
+        "camera": {
+          "description": "Camera position, height, heading, and tilt.",
+          "$ref": "#/$defs/WalkthroughCamera"
+        },
+        "caption": {
+          "description": "Short plain-text on-screen caption.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Duration of this step in milliseconds (1,000 to 60,000).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hypothesis_ids": {
+          "description": "Explanations presented in this step, by hypothesis ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "description": "Identifier unique among this walkthrough's steps.",
+          "type": "string"
+        },
+        "marks": {
+          "description": "Point marks or geodesic circles visible on the globe during this step.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalkthroughMark"
+          }
+        },
+        "moment": {
+          "description": "UTC moment displayed on the globe.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "narration": {
+          "description": "Spoken sentences, each with its own claim or source citations.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NarratedSentence"
+          }
+        },
+        "paths": {
+          "description": "Paths visible on the globe during this step.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalkthroughPath"
+          }
+        },
+        "visible_claim_ids": {
+          "description": "Claims visible during this step, by claim ID.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "camera",
+        "moment",
+        "caption",
+        "narration",
+        "duration_ms"
       ]
     }
   }
