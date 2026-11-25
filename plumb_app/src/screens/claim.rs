@@ -81,9 +81,9 @@ impl Search {
 	}
 
 	fn status(&self) -> Option<Element> {
-		self.active
-			.as_ref()
-			.map(|_| Status("Finding the break point… Press the preset again to cancel."))
+		self.active.as_ref().map(|_| {
+			search_status("Finding the break point… Press the preset again to cancel.".into())
+		})
 	}
 }
 
@@ -856,7 +856,11 @@ fn round_measurements(mut text: &str) -> String {
 }
 
 fn search_notice(message: Option<String>) -> Option<Element> {
-	message.map(|message| Body(vec![Status(message)]))
+	message.map(|message| Body(vec![search_status(message)]))
+}
+
+fn search_status(message: String) -> Element {
+	CopyText(message).role(leptoskit::native::Role::Status)
 }
 
 fn spawn(task: impl Future<Output = ()> + 'static) {
