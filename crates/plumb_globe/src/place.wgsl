@@ -187,3 +187,62 @@ fn diffuse_imagery(up: vec3f, altitude: f32, direct: f32, shadow: f32) -> vec3f 
     let encoded = encode_display(color * select(exposure, 1.0, sketch), in.pixel.xy);
     return vec4f(encoded.rgb, alpha * select(1.0, 0.61, removed));
 }
+
+// Local relief and shadow visibility affect this material pass. The Earth pass
+// keeps its analytic material and direct-light path.
+fn reflectance_lit(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f, relief: vec4f, visibility: f32) -> vec3f {
+    let scale = vec3f(1.0, 1.0, frame.right.w);
+    let normal = normalize(point / scale);
+    let w = length(normal.xy);
+    let longitude = atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8));
+    let uv = vec2f(0.5 + longitude / (2.0 * PI), 0.5 - atan2(normal.z, w) / PI);
+    let albedo = textureSampleLevel(day_map, earth_sampler, uv, 0.0).rgb;
+    let day = albedo * (0.82 + 0.45 * exp(-3.4 * dot(albedo, vec3f(0.2126, 0.7152, 0.0722))));
+    let sun_cosine = dot(normal, frame.sun.xyz);
+    var night = textureSampleLevel(night_map, earth_sampler, uv, 0.0).r;
+    var observed = vec4f(0.0);
+    if frame.imagery.w > 0.0 {
+        if sun_cosine > 0.0 {
+            observed = daily_sample(uv);
+        } else if frame.imagery.z > 0.0 {
+            let lights = tile_sample(uv, i32(frame.imagery.z), true);
+            // The composite is an sRGB grayscale image. Use display intensity
+            // here because the city-emission curve below squares the input.
+            night = mix(night, display_srgb(lights.rgb).r, lights.a);
+        }
+    }
+    let material = textureSampleLevel(surface_map, earth_sampler, uv, 0.0).rgb;
+    let water = smoothstep(0.15, 0.85, material.b);
+    let east = select(vec3f(0.0, 1.0, 0.0), vec3f(-normal.y, normal.x, 0.0) / max(w, 1e-8), w > 1e-8);
+    let north = cross(normal, east);
+    let slope = (255.0 * material.rg - 128.0) * (0.52 / 127.0) * (1.0 - water);
+    let terrain = normalize(mix(normal + east * slope.x + north * slope.y, relief.xyz, relief.w * (1.0 - water)));
+    let view_cosine = max(0.001, dot(normal, eye));
+    // The day texture also carries suspended sediment and shallow-water color.
+    let escape = 1.0 - interface_fresnel(view_cosine);
+    let entering = 1.0 - interface_fresnel(max(sun_cosine, 0.35));
+    let ocean = (albedo * vec3f(0.71, 0.64, 0.70) + vec3f(0.0009, 0.0077, 0.027)) * escape * entering;
+    let cloud = observed.a * smoothstep(0.065, 0.135, min(observed.r, min(observed.g, observed.b)));
+    let observed_color = max(vec3f(0.0), observed.rgb - vec3f(0.009)) * vec3f(0.95, 1.03, 1.05);
+    let surface = mix(mix(day, ocean, water), observed_color, observed.a);
+    var direct = vec3f(0.0);
+    var highlight = vec3f(0.0);
+
+    if sun_cosine > -0.00465 {
+        let light = max(0.0, dot(terrain, frame.sun.xyz));
+        let beam = sunlight(dot(point, sun), 1.0, 0.0) * transmission;
+        direct = beam * surface * light;
+        if water > 0.0 && sun_cosine > 0.0 {
+            let specular = water * (1.0 - cloud) * glitter(normal, eye, frame.sun.xyz, view_cosine, sun_cosine, ocean_wind(point));
+            // Adapt the camera white balance for the sunlit reflection.
+            let neutral = dot(beam, vec3f(0.2126, 0.7152, 0.0722));
+            highlight = specular * mix(beam, vec3f(neutral), 0.92);
+        }
+    }
+
+    let sky = mix(vec3f(0.40, 0.56, 0.91), vec3f(0.9, 0.45, 0.23), 1.0 - smoothstep(0.0, 0.14, sun_cosine));
+    let diffuse = sky * (mix(0.075, 0.18, relief.w) * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
+    let reflected_sky = water * (1.0 - cloud) * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
+    let city = night * night * 0.43 * vec3f(1.0, 0.55, 0.27) * (1.0 - smoothstep(-0.16, -0.035, sun_cosine));
+    return visibility * (direct + highlight) + (diffuse + reflected_sky + city) * transmission;
+}
