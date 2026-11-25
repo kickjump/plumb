@@ -79,18 +79,11 @@ impl PlaceRenderer {
 				concat!(include_str!("earth.wgsl"), "\n", include_str!("place.wgsl")).into(),
 			),
 		});
-		let buffer = |label, size| {
-			device.create_buffer(&wgpu::BufferDescriptor {
-				label: Some(label),
-				size,
-				usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-				mapped_at_creation: false,
-			})
-		};
-		let uniform = buffer("place frame", size_of::<Uniform>() as u64);
-		let surveys = buffer(
+		let uniform = uniform_buffer(device, "place frame", size_of::<Uniform>());
+		let surveys = uniform_buffer(
+			device,
 			"comparison survey rectangles",
-			(COMPARISON_RECTS * size_of::<[f32; 4]>()) as u64,
+			COMPARISON_RECTS * size_of::<[f32; 4]>(),
 		);
 		let shadow = depth(device, SHADOW_EDGE, SHADOW_EDGE, SHADOW_DEPTH, true);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -365,6 +358,15 @@ impl BuiltMesh {
 		pass.set_vertex_buffer(0, self.vertices.slice(..));
 		pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
 	}
+}
+
+fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
+	device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some(label),
+		size: size as u64,
+		usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	})
 }
 
 fn uniform_binding(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
