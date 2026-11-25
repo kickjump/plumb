@@ -22,6 +22,7 @@ pub use wgpu::Backend;
 use crate::Camera;
 use crate::Dot;
 use crate::Globe;
+use crate::ImagerySource;
 use crate::Input;
 use crate::Insets;
 use crate::OverlayHit;
@@ -35,6 +36,8 @@ use crate::TextureSet;
 use crate::Viewpoint;
 use crate::render::image_texture;
 use crate::web_anchors::Anchors;
+use crate::web_imagery::Downloads;
+use crate::web_imagery::{self};
 
 /// URLs for one equirectangular texture tier.
 #[derive(Clone, Copy)]
@@ -82,10 +85,11 @@ pub struct WebGlobe {
 	_observer: ResizeObserver,
 }
 
-struct State {
+pub(crate) struct State {
 	gpu: CanvasGpu,
-	globe: Globe,
-	window: Window,
+	pub(crate) globe: Globe,
+	pub(crate) window: Window,
+	pub(crate) downloads: Downloads,
 	canvas: HtmlCanvasElement,
 	anchors: Anchors,
 	css_per_pixel: DVec2,
@@ -146,6 +150,7 @@ impl WebGlobe {
 			gpu,
 			globe,
 			window,
+			downloads: Downloads::default(),
 			canvas,
 			anchors: Anchors::default(),
 			css_per_pixel: DVec2::ONE,
@@ -160,9 +165,11 @@ impl WebGlobe {
 		}));
 		let weak = Rc::downgrade(&state);
 		state.borrow_mut().frame = Some(Closure::new(move |now| {
-			let timing = weak
-				.upgrade()
-				.and_then(|state| state.borrow_mut().draw(now));
+			let timing = weak.upgrade().and_then(|state| {
+				state.borrow_mut().advance(now);
+				web_imagery::pump(&state);
+				state.borrow_mut().draw(now)
+			});
 			if let Some(timing) = timing {
 				on_frame(timing);
 			}
@@ -187,6 +194,26 @@ impl WebGlobe {
 	/// Changes the UTC illumination in Unix seconds.
 	pub fn set_time(&self, unix_seconds: f64) {
 		self.update(|globe| globe.set_time(unix_seconds));
+	}
+
+	/// Starts streaming public, dated NASA imagery for the current camera and date.
+	/// Returns false when the adapter cannot hold the atlas.
+	pub fn enable_imagery(&self) -> bool {
+		self.update(Globe::enable_imagery)
+	}
+
+	/// Returns the primary imagery source at the centre of the canvas.
+	pub fn centre_imagery(&self) -> Option<ImagerySource> {
+		let inner = self.inner.borrow();
+		let camera = inner.globe.camera();
+		camera
+			.unproject(camera.viewport() * 0.5)
+			.map(|position| inner.globe.imagery_at(position))
+	}
+
+	/// Returns the primary imagery source at a WGS84 coordinate.
+	pub fn imagery_at(&self, position: Position) -> ImagerySource {
+		self.inner.borrow().globe.imagery_at(position)
 	}
 
 	/// Changes runtime quality.
@@ -418,7 +445,7 @@ impl CanvasGpu {
 }
 
 impl State {
-	fn request_frame(&mut self) {
+	pub(crate) fn request_frame(&mut self) {
 		if self.stopped || self.pending.is_some() || !self.globe.needs_frame() {
 			return;
 		}
@@ -434,12 +461,16 @@ impl State {
 		}
 	}
 
-	fn draw(&mut self, now: f64) -> Option<FrameTiming> {
-		self.pending = None;
-		let interval = self.last_frame.replace(now).map(|then| now - then);
+	fn advance(&mut self, now: f64) {
+		let interval = self.last_frame.map(|then| now - then);
 		self.globe
 			.camera_mut()
 			.advance(interval.unwrap_or(0.0).min(50.0) / 1000.0);
+	}
+
+	fn draw(&mut self, now: f64) -> Option<FrameTiming> {
+		self.pending = None;
+		let interval = self.last_frame.replace(now).map(|then| now - then);
 		let start = self.window.performance().map_or(now, |clock| clock.now());
 
 		let timing = match self.gpu.surface.get_current_texture() {

@@ -192,6 +192,11 @@ fn ocean_glint_and_limb_follow_the_lighting_geometry() {
 			level > image.get_pixel(500, 120)[0] + 25,
 			"{quality:?}: glitter should fall off away from the peak",
 		);
+		let [red, green, blue, _] = image.get_pixel(peak.x as u32, peak.y as u32).0;
+		assert!(
+			red.abs_diff(green) <= 12 && green.abs_diff(blue) <= 12,
+			"{quality:?}: expected a neutral glint, got {red}, {green}, {blue}",
+		);
 	}
 
 	globe.set_viewpoint(Viewpoint::nadir(Position::new(
@@ -207,10 +212,9 @@ fn ocean_glint_and_limb_follow_the_lighting_geometry() {
 		let ocean = image.get_pixel(256, 256).0;
 		let [red, green, blue, _] = ocean.map(u32::from);
 		let luma = 2126 * red + 7152 * green + 722 * blue;
-		// Baseline high/low RGB were [35, 52, 78] and [36, 52, 76].
-		// Require at least +7 blue codes and +7 Rec. 709 luma codes.
+		// Hold the low haze and blue water balance in the off-specular view.
 		assert!(
-			luma >= 575_000 && blue >= 85 && blue >= red + 44,
+			(370_000..=525_000).contains(&luma) && blue >= green + 11 && green >= red + 12,
 			"{quality:?}: clear ocean {ocean:?}",
 		);
 

@@ -4,6 +4,10 @@
 mod support;
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "support/gibs.rs"]
+mod gibs;
+
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "support/overlays.rs"]
 mod overlays;
 
@@ -33,11 +37,11 @@ mod native {
 	use crate::support::Gpu;
 	use crate::support::Target;
 
-	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress]";
+	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery]";
 	const FRAMES: u32 = 240;
 
 	pub fn run() -> Result<(), Box<dyn Error>> {
-		let (args, scene) = arguments();
+		let (args, scene, imagery) = arguments();
 
 		if args.len() == 1 && args[0] == "--help" {
 			println!("{USAGE}");
@@ -124,39 +128,71 @@ mod native {
 		);
 		globe.set_star_catalogue(&stars()?)?;
 		globe.set_quality(quality);
+		render(
+			output,
+			&gpu,
+			&target,
+			&mut globe,
+			(width, height, quality),
+			scene.as_deref(),
+			viewpoint,
+			unix_seconds,
+			imagery,
+		)
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn render(
+		output: &str,
+		gpu: &Gpu,
+		target: &Target,
+		globe: &mut Globe,
+		(width, height, quality): (u32, u32, Quality),
+		scene: Option<&str>,
+		viewpoint: Viewpoint,
+		unix_seconds: f64,
+		imagery: bool,
+	) -> Result<(), Box<dyn Error>> {
+		if imagery {
+			crate::gibs::load(globe)?;
+			println!("Centre imagery: {:?}", globe.imagery_at(viewpoint.position));
+		}
 		println!(
 			"{} ({:?}), {width}x{height}, {quality:?}",
 			gpu.info.name, gpu.info.backend
 		);
 
 		if output == "bench" {
-			benchmark(
-				&gpu,
-				&mut globe,
-				&target,
-				scene.as_deref(),
-				viewpoint,
-				unix_seconds,
-			)?;
+			benchmark(gpu, globe, target, scene, viewpoint, unix_seconds)?;
 		} else {
 			if let Some(scene) = scene {
-				scenes::add(&mut globe, &scene, unix_seconds)?;
+				scenes::add(globe, scene, unix_seconds)?;
 			}
 			globe.draw(&target.view);
-			target.read(&gpu)?.save(output)?;
+			target.read(gpu)?.save(output)?;
 		}
 
 		Ok(())
 	}
 
-	fn arguments() -> (Vec<String>, Option<String>) {
-		let mut args = std::env::args().skip(1).collect::<Vec<_>>();
-		let scene = if args.last().is_some_and(|arg| arg.starts_with("--scene=")) {
-			args.pop().map(|scene| scene[8..].to_owned())
-		} else {
-			None
-		};
-		(args, scene)
+	fn arguments() -> (Vec<String>, Option<String>, bool) {
+		let mut scene = None;
+		let mut imagery = false;
+		let args = std::env::args()
+			.skip(1)
+			.filter(|arg| {
+				if let Some(name) = arg.strip_prefix("--scene=") {
+					scene = Some(name.to_owned());
+					false
+				} else if arg == "--imagery" {
+					imagery = true;
+					false
+				} else {
+					true
+				}
+			})
+			.collect();
+		(args, scene, imagery)
 	}
 
 	fn textures(gpu: &Gpu) -> Result<TextureSet, Box<dyn Error>> {
