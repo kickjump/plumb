@@ -11,10 +11,18 @@
 //!   storage layer, source adapters, background ingestion jobs, and HTTP tile
 //!   endpoints.
 
+#[cfg(feature = "service")]
+pub mod context_ingest;
+pub mod context_ops;
 pub mod elevation;
+#[cfg(feature = "service")]
+pub mod eonet;
+pub mod events;
 #[cfg(feature = "service")]
 pub mod feature_tiles;
 pub mod feature_wire;
+#[cfg(feature = "service")]
+pub mod gdelt;
 pub mod gibs;
 #[cfg(feature = "service")]
 pub mod ground;
@@ -32,6 +40,10 @@ pub mod terrain;
 #[cfg(feature = "service")]
 pub mod tiles;
 pub mod types;
+#[cfg(feature = "service")]
+pub mod usgs;
+#[cfg(feature = "service")]
+pub mod wikipedia;
 
 /// The service name declared under `[services.atlas]` in `leptoskit.toml`.
 pub const SERVICE: &str = "atlas";

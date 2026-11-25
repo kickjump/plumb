@@ -164,6 +164,7 @@ pub fn builtin_sources() -> Vec<SourceRecord> {
 		},
 	];
 	sources.extend(crate::ground::source_records());
+	sources.extend(crate::context_ingest::context_builtin_sources());
 	sources
 }
 

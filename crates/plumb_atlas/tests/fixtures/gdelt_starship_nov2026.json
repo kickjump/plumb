@@ -1,0 +1,52 @@
+{
+  "articles": [
+    {
+      "url": "https://www.reuters.com/science/spacex-starship-booster-explodes-after-launch-2026-11-13/",
+      "title": "SpaceX's Starship booster explodes after Flight 15 launch in Texas",
+      "seendate": "20261113T160000Z",
+      "domain": "reuters.com",
+      "language": "English",
+      "sourcecountry": "United Kingdom"
+    },
+    {
+      "url": "https://news.yahoo.com/spacex-starship-booster-explodes-after-launch-161500.html",
+      "title": "UPDATE 1-SpaceX Starship booster explodes after Flight 15 launch in Texas - Reuters",
+      "seendate": "20261113T161500Z",
+      "domain": "yahoo.com",
+      "language": "English",
+      "sourcecountry": "United States"
+    },
+    {
+      "url": "https://www.newstalkzb.co.nz/news/world/spacex-starship-booster-explodes-after-flight-15-launch/",
+      "title": "SpaceX Starship booster explodes after Flight 15 launch in South Texas",
+      "seendate": "20261114T080000Z",
+      "domain": "newstalkzb.co.nz",
+      "language": "English",
+      "sourcecountry": "New Zealand"
+    },
+    {
+      "url": "https://www.space.com/starship-flight-14-booster-explodes-retrospective",
+      "title": "SpaceX Starship booster explodes after Flight 14 launch in Texas",
+      "seendate": "20261114T090000Z",
+      "domain": "space.com",
+      "language": "English",
+      "sourcecountry": "United States"
+    },
+    {
+      "url": "https://www.example-a.test/starship-heatshield-test-succeeds",
+      "title": "SpaceX Starship upper stage heatshield landing test succeeds over Indian Ocean",
+      "seendate": "20261114T110000Z",
+      "domain": "example-a.test",
+      "language": "English",
+      "sourcecountry": "United States"
+    },
+    {
+      "url": "https://www.example-b.test/starship-heatshield-test-fails",
+      "title": "SpaceX Starship upper stage heatshield landing test fails over Indian Ocean",
+      "seendate": "20261114T113000Z",
+      "domain": "example-b.test",
+      "language": "English",
+      "sourcecountry": "United Kingdom"
+    }
+  ]
+}

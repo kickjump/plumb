@@ -165,12 +165,14 @@ pub async fn collect_ground(
 					.await
 					.map_err(|error| error.to_string())??
 			};
-			let Some((capture, images)) = photo else {
+			let Some((capture, images, fetched_at)) = photo else {
 				continue;
 			};
+			let collected_through = coverage_end(acquired_at, capture.capture_through, fetched_at)?;
 			prepared.push(PreparedCapture {
 				key,
 				acquired_at,
+				collected_through,
 				capture: capture.clone(),
 				images,
 			});
@@ -189,6 +191,7 @@ pub async fn collect_ground(
 struct PreparedCapture {
 	key: String,
 	acquired_at: DateTime<Utc>,
+	collected_through: DateTime<Utc>,
 	capture: GroundCapture,
 	images: raster::PhotoFiles,
 }
@@ -212,6 +215,7 @@ async fn publish(
 	for PreparedCapture {
 		key,
 		acquired_at,
+		collected_through,
 		capture,
 		images,
 	} in prepared
@@ -227,10 +231,6 @@ async fn publish(
 		}
 		let footprint = photo_bbox(capture.footprint())?;
 		let label = capture.scene.clone();
-		let through = capture
-			.capture_through
-			.and_then(|time| DateTime::from_timestamp(time, 0))
-			.unwrap_or(acquired_at);
 		let items = images.len() as i64;
 		for (image, data) in images {
 			store_tile(
@@ -269,7 +269,7 @@ async fn publish(
 			LAYER,
 			footprint,
 			Some(acquired_at),
-			Some(through),
+			Some(collected_through),
 			Some(acquired_at),
 			"complete",
 			items,
@@ -278,6 +278,20 @@ async fn publish(
 		.await?;
 	}
 	tx.commit().await.map_err(|error| error.to_string())
+}
+
+fn coverage_end(
+	acquired_at: DateTime<Utc>,
+	advertised_through: Option<i64>,
+	fetched_at: DateTime<Utc>,
+) -> Result<DateTime<Utc>, String> {
+	if acquired_at > fetched_at {
+		return Err("photo acquisition starts after it was fetched".to_owned());
+	}
+	Ok(advertised_through
+		.and_then(|time| DateTime::from_timestamp(time, 0))
+		.unwrap_or(acquired_at)
+		.min(fetched_at))
 }
 
 fn collection_key(scene: &provider::Scene, request: &GroundCollection) -> Result<String, String> {
@@ -393,6 +407,15 @@ pub(crate) async fn discover(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn photo_coverage_stops_at_the_fetch() {
+		let at = |second| DateTime::from_timestamp(second, 0).unwrap();
+		assert_eq!(coverage_end(at(10), Some(50), at(35)).unwrap(), at(35));
+		assert_eq!(coverage_end(at(10), Some(25), at(35)).unwrap(), at(25));
+		assert_eq!(coverage_end(at(10), None, at(35)).unwrap(), at(10));
+		assert!(coverage_end(at(40), Some(50), at(35)).is_err());
+	}
 
 	#[test]
 	fn photo_discovery_validates_the_complete_coordinate_and_date() {

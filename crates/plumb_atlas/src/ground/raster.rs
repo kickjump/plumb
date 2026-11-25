@@ -2,6 +2,8 @@ use std::io::Cursor;
 use std::path::Path;
 use std::process::Command;
 
+use chrono::DateTime;
+use chrono::Utc;
 use image::ImageDecoder;
 use image::ImageFormat;
 use image::codecs::jpeg::JpegDecoder;
@@ -28,7 +30,7 @@ pub(super) type PhotoFiles = Vec<(GroundImage, Vec<u8>)>;
 const MASK_EDGE: u32 = 256;
 
 type Cutout = (GroundImage, Vec<u8>, Option<f32>);
-pub(super) type PreparedPhoto = (GroundCapture, PhotoFiles);
+pub(super) type PreparedPhoto = (GroundCapture, PhotoFiles, DateTime<Utc>);
 
 pub(super) fn prepare(
 	scene: &Scene,
@@ -48,6 +50,9 @@ pub(super) fn prepare(
 			directory.path(),
 		)
 	};
+	// GDAL does not expose the times of its range reads. Use the earliest time
+	// at which this collection could have observed the upstream data.
+	let fetched_at = Utc::now();
 	let Some(detail) = read(request.detail, MAX_PHOTO_EDGE)? else {
 		return Ok(None);
 	};
@@ -59,7 +64,7 @@ pub(super) fn prepare(
 	} else {
 		None
 	};
-	assemble(scene, detail, overview).map(Some)
+	assemble(scene, detail, overview, fetched_at).map(Some)
 }
 
 pub(super) async fn prepare_pdok(
@@ -68,7 +73,7 @@ pub(super) async fn prepare_pdok(
 	request: &GroundCollection,
 	year: i32,
 ) -> Result<PreparedPhoto, String> {
-	let detail = pdok_cutout(
+	let (detail, mut fetched_at) = pdok_cutout(
 		http,
 		year,
 		scene.native_metres,
@@ -79,27 +84,28 @@ pub(super) async fn prepare_pdok(
 	.await?;
 	let remaining = MAX_CAPTURE_BYTES - detail.1.len();
 	let overview = if let Some(bbox) = request.overview {
-		Some(
-			pdok_cutout(
-				http,
-				year,
-				scene.native_metres,
-				bbox,
-				MAX_OVERVIEW_EDGE,
-				remaining,
-			)
-			.await?,
+		let (cutout, overview_fetched_at) = pdok_cutout(
+			http,
+			year,
+			scene.native_metres,
+			bbox,
+			MAX_OVERVIEW_EDGE,
+			remaining,
 		)
+		.await?;
+		fetched_at = fetched_at.min(overview_fetched_at);
+		Some(cutout)
 	} else {
 		None
 	};
-	assemble(scene, detail, overview)
+	assemble(scene, detail, overview, fetched_at)
 }
 
 fn assemble(
 	scene: &Scene,
 	detail: Cutout,
 	overview: Option<Cutout>,
+	fetched_at: DateTime<Utc>,
 ) -> Result<PreparedPhoto, String> {
 	let (detail, jpeg, cloud_percent) = detail;
 	let mut images = vec![(detail.clone(), jpeg)];
@@ -131,7 +137,7 @@ fn assemble(
 	if !capture.valid() {
 		return Err("cut-out exceeds the photo delivery budget".to_owned());
 	}
-	Ok((capture, images))
+	Ok((capture, images, fetched_at))
 }
 
 fn photograph(
@@ -169,7 +175,7 @@ async fn pdok_cutout(
 	bbox: BBox,
 	max_edge: u32,
 	max_bytes: usize,
-) -> Result<Cutout, String> {
+) -> Result<(Cutout, DateTime<Utc>), String> {
 	let (size, spacing) = dimensions(bbox, native_metres, max_edge);
 	let url = pdok_url(year, bbox, size)?;
 	let jpeg_type = |response: &crate::http_client::CachedHttpResponse| {
@@ -189,7 +195,8 @@ async fn pdok_cutout(
 	if decoder.dimensions() != (size[0], size[1]) {
 		return Err("PDOK JPEG dimensions differ from the requested cut-out".to_owned());
 	}
-	cutout(bbox, size, spacing, response.body, None)
+	let cutout = cutout(bbox, size, spacing, response.body, None)?;
+	Ok((cutout, response.fetched_at))
 }
 
 fn pdok_url(year: i32, bbox: BBox, [width, height]: [u32; 2]) -> Result<Url, String> {

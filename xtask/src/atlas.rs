@@ -59,6 +59,12 @@ commands:
     export          --bbox W,S,E,N --as-of DATE [--kinds K1,K2] [--source SLUG] [--out PATH] [--db PATH]
     stats           --bbox W,S,E,N --as-of DATE [--db PATH]
     sample-terrain  --lat LAT --lon LON [--zoom Z] [--db PATH]
+    collect-events  --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--min-mag M] [--sources S1,S2] [--force true | --offline true] [--db PATH]
+    events          --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--kinds K1,K2] [--source SLUG] [--min-mag M] [--order distance|magnitude|time] [--limit N] [--offset N] [--db PATH]
+    event-timeline  --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--kinds K1,K2] [--source SLUG] [--min-mag M] [--db PATH]
+    collect-news    --query TEXT --from DATE --to DATE [--force true | --offline true] [--db PATH]
+    news            --query TEXT --from DATE --to DATE [--limit N] [--offset N] [--db PATH]
+    news-summary    --query TEXT --from DATE --to DATE [--top N] [--db PATH]
 
 Default database: .leptoskit/services/atlas/atlas.sqlite3
 DATE accepts RFC 3339 (2023-10-07T00:00:00Z), YYYY-MM-DD, or `now`.
@@ -115,7 +121,13 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 		"export" => cmd_export(&db, &flags).await,
 		"stats" => cmd_stats(&db, &db_path, &flags).await,
 		"sample-terrain" => cmd_sample_terrain(&db, &flags).await,
-		other => Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}")),
+		other => {
+			if crate::atlas_context::dispatch(other, &db, &db_path, &flags).await? {
+				Ok(())
+			} else {
+				Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}"))
+			}
+		}
 	}
 }
 

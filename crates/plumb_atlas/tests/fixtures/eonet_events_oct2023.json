@@ -1,0 +1,80 @@
+{
+  "title": "EONET Events",
+  "description": "Natural events from EONET.",
+  "link": "https://eonet.gsfc.nasa.gov/api/v3/events",
+  "events": [
+    {
+      "id": "EONET_6435",
+      "title": "Tropical Storm Max",
+      "description": null,
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_6435",
+      "closed": "2023-10-10T00:00:00Z",
+      "categories": [
+        { "id": "severeStorms", "title": "Severe Storms" }
+      ],
+      "sources": [
+        { "id": "NOAA_NHC", "url": "https://www.nhc.noaa.gov/archive/2023/MAX.shtml" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": 35.0,
+          "magnitudeUnit": "kts",
+          "date": "2023-10-08T18:00:00Z",
+          "type": "Point",
+          "coordinates": [-101.2, 16.3]
+        },
+        {
+          "magnitudeValue": 55.0,
+          "magnitudeUnit": "kts",
+          "date": "2023-10-09T12:00:00Z",
+          "type": "Point",
+          "coordinates": [-100.8, 17.2]
+        }
+      ]
+    },
+    {
+      "id": "EONET_9901",
+      "title": "Sinai Ridge Brush Wildfire",
+      "description": "Recorded polygon wildfire fixture for centroid extraction.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_9901",
+      "closed": null,
+      "categories": [
+        { "id": "wildfires", "title": "Wildfires" }
+      ],
+      "sources": [
+        { "id": "INCIWEB", "url": "https://inciweb.wildfire.gov/example" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": null,
+          "magnitudeUnit": null,
+          "date": "2023-10-06T00:00:00Z",
+          "type": "Polygon",
+          "coordinates": [[[34.1, 31.1], [34.3, 31.1], [34.3, 31.3], [34.1, 31.3], [34.1, 31.1]]]
+        }
+      ]
+    },
+    {
+      "id": "EONET_9902",
+      "title": "Mount Etna Activity",
+      "description": "Ash plume advisory.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_9902",
+      "closed": null,
+      "categories": [
+        { "id": "volcanoes", "title": "Volcanoes" }
+      ],
+      "sources": [
+        { "id": "SIVolcano", "url": "https://volcano.si.edu/example" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": null,
+          "magnitudeUnit": null,
+          "date": "2023-10-07T06:00:00Z",
+          "type": "Point",
+          "coordinates": [15.0, 37.75]
+        }
+      ]
+    }
+  ]
+}
