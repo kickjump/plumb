@@ -243,7 +243,7 @@ fn daily_sample(uv: vec2f) -> vec4f {
     return sample;
 }
 
-fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec3f {
+fn reflectance_lit(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f, relief: vec4f, visibility: f32) -> vec3f {
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let normal = normalize(point / scale);
     let w = length(normal.xy);
@@ -269,7 +269,7 @@ fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec
     let east = select(vec3f(0.0, 1.0, 0.0), vec3f(-normal.y, normal.x, 0.0) / max(w, 1e-8), w > 1e-8);
     let north = cross(normal, east);
     let slope = (255.0 * material.rg - 128.0) * (0.52 / 127.0) * (1.0 - water);
-    let terrain = normalize(normal + east * slope.x + north * slope.y);
+    let terrain = normalize(mix(normal + east * slope.x + north * slope.y, relief.xyz, relief.w * (1.0 - water)));
     let view_cosine = max(0.001, dot(normal, eye));
     // The day texture also carries suspended sediment and shallow-water color.
     let escape = 1.0 - interface_fresnel(view_cosine);
@@ -294,10 +294,10 @@ fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec
     }
 
     let sky = mix(vec3f(0.40, 0.56, 0.91), vec3f(0.9, 0.45, 0.23), 1.0 - smoothstep(0.0, 0.14, sun_cosine));
-    let diffuse = sky * (0.075 * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
+    let diffuse = sky * (mix(0.075, 0.18, relief.w) * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
     let reflected_sky = water * (1.0 - cloud) * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
     let city = night * night * 0.43 * vec3f(1.0, 0.55, 0.27) * (1.0 - smoothstep(-0.16, -0.035, sun_cosine));
-    return direct + highlight + (diffuse + reflected_sky + city) * transmission;
+    return visibility * (direct + highlight) + (diffuse + reflected_sky + city) * transmission;
 }
 
 fn display_srgb(value: vec3f) -> vec3f {
@@ -419,7 +419,7 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     var color = forward_exposure * vec3f(scattered.r, green, scattered.b);
     if hit {
         let coverage = smoothstep(-0.5, 0.5, ground / ground_pixel);
-        color += reflectance(tangent_offset + far * ray, -physical_ray, sun, transmit(path.columns)) * coverage;
+        color += reflectance_lit(tangent_offset + far * ray, -physical_ray, sun, transmit(path.columns), vec4f(0.0), 1.0) * coverage;
     } else {
         let height = max(0.0, (sqrt(side2) - 1.0) * RADIUS_M);
         if height > 63000.0 {

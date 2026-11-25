@@ -20,6 +20,8 @@ use crate::imagery::ViewLevels;
 use crate::imagery::{self};
 use crate::imagery_atlas::Atlas;
 use crate::overlay_render::OverlayRenderer;
+use crate::place::Place;
+use crate::place_render::PlaceRenderer;
 use crate::stars::Stars;
 use crate::stars::earth_rotation;
 use crate::sun_direction;
@@ -109,6 +111,9 @@ pub struct Globe {
 	textures: TextureSet,
 	imagery: Option<(Stream, Atlas)>,
 	date: Option<time::Date>,
+	unix_seconds: f64,
+	places: Option<Place>,
+	place_renderer: Option<PlaceRenderer>,
 	pub(crate) camera: Camera,
 	pub(crate) overlays: OverlayRenderer,
 	quality: Quality,
@@ -185,6 +190,9 @@ impl Globe {
 			textures: textures.clone(),
 			imagery: None,
 			date: imagery::utc_date(unix_seconds),
+			unix_seconds,
+			places: None,
+			place_renderer: None,
 			camera,
 			overlays: OverlayRenderer::new(device, format),
 			quality: Quality::default(),
@@ -216,6 +224,10 @@ impl Globe {
 			let sun = sun_direction(unix_seconds);
 			let rotation = earth_rotation(unix_seconds);
 			self.date = imagery::utc_date(unix_seconds);
+			self.unix_seconds = unix_seconds;
+			if let Some(places) = &mut self.places {
+				places.set_time(unix_seconds.floor() as i64);
+			}
 
 			if self.sun != sun || self.sky_rotation != rotation {
 				self.sun = sun;
@@ -223,6 +235,88 @@ impl Globe {
 				self.camera.invalidate();
 			}
 		}
+	}
+
+	/// Enables near-field terrain and dated map features. The host serves
+	/// requests from [`Self::place_requests`] and supplies [`crate::PlaceTileData`].
+	pub fn enable_places(&mut self) {
+		if self.places.is_none() {
+			self.places = Some(Place::new(self.unix_seconds.floor() as i64));
+			self.camera.invalidate();
+		}
+	}
+
+	/// Takes newly needed tile addresses for the current camera.
+	pub fn place_requests(&mut self) -> Vec<crate::PlaceTile> {
+		self.places
+			.as_mut()
+			.map_or_else(Vec::new, |places| places.requests(&self.camera))
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn wants_place_tile(&self, tile: crate::PlaceTile) -> bool {
+		Place::opacity(&self.camera) > 0.0
+			&& self.places.as_ref().is_some_and(|place| place.wants(tile))
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn reset_atlas(&mut self) {
+		self.places = None;
+		self.imagery = None;
+		self.place_renderer = None;
+		self.rebind_textures();
+	}
+
+	/// Installs a tile if the current camera still requests it.
+	pub fn finish_place_tile(&mut self, tile: crate::PlaceTile, data: crate::PlaceTileData<'_>) {
+		if let Some(places) = &mut self.places
+			&& places.finish(tile, data)
+		{
+			self.camera.invalidate();
+		}
+	}
+
+	/// Changes the material style of the near-field place model.
+	pub fn set_place_style(&mut self, style: crate::PlaceStyle) {
+		if let Some(places) = &mut self.places {
+			places.style = style;
+			self.camera.invalidate();
+		}
+	}
+
+	/// Highlights versions added since a reference UTC second in green and
+	/// versions present only at the reference time in orange. Pass `None` to clear.
+	pub fn set_place_comparison(&mut self, reference_unix_second: Option<i64>) {
+		if let Some(places) = &mut self.places {
+			places.set_comparison(reference_unix_second);
+			self.camera.invalidate();
+		}
+	}
+
+	/// Advances near-field temporal transitions by elapsed real seconds.
+	pub fn advance_places(&mut self, seconds: f64) {
+		if let Some(places) = &mut self.places
+			&& places.animate(seconds)
+		{
+			self.camera.invalidate();
+		}
+	}
+
+	/// Describes near-field data and survey coverage at a surface position.
+	pub fn place_coverage_at(&self, position: Position) -> crate::PlaceCoverage {
+		self.places
+			.as_ref()
+			.map_or_else(crate::PlaceCoverage::default, |places| {
+				places.coverage(&self.camera, position)
+			})
+	}
+
+	/// Returns the tallest active building extrusion containing the map point.
+	pub fn place_height_at(&self, position: Position) -> Option<crate::PlaceHeight> {
+		self.places
+			.as_ref()
+			.filter(|_| Place::opacity(&self.camera) > 0.0)?
+			.height_at(position)
 	}
 
 	/// Loads the J2000 bright stars written by `cargo xtask assets` and requests a frame.
@@ -405,6 +499,10 @@ impl Globe {
 		self.camera.needs_frame()
 			|| self.has_pending_imagery_uploads()
 			|| self
+				.places
+				.as_ref()
+				.is_some_and(|places| places.fading() && Place::opacity(&self.camera) > 0.0)
+			|| self
 				.imagery
 				.as_ref()
 				.is_some_and(|(_, atlas)| atlas.fading())
@@ -430,44 +528,9 @@ impl Globe {
 				self.format.is_srgb(),
 			)
 		});
-		let Frame {
-			eye,
-			right,
-			up,
-			forward,
-			tangent,
-			offset,
-			..
-		} = camera_frame;
-		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
-		let imagery = self.imagery.as_ref().map_or([0.0; 4], |(_, atlas)| {
-			let ViewLevels { base, day, night } = atlas.levels;
-			[f32::from(base), f32::from(day), f32::from(night), 1.0]
-		});
-		let frame = Uniform {
-			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
-			sun: self
-				.sun
-				.extend(f64::from(self.format.is_srgb()))
-				.as_vec4()
-				.to_array(),
-			forward: forward
-				.extend(1.0 + HEIGHT / EQUATORIAL_RADIUS)
-				.as_vec4()
-				.to_array(),
-			right: (right * tangent.x).extend(SCALE.z).as_vec4().to_array(),
-			up: (up * tangent.y)
-				.extend(if self.quality == Quality::High {
-					14.0
-				} else {
-					4.0
-				})
-				.as_vec4()
-				.to_array(),
-			imagery,
-		};
+		let uniform = self.earth_uniform(camera_frame);
 		self.queue
-			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
+			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
 		self.overlays
 			.prepare(&self.device, &self.queue, camera_frame);
 		let mut encoder = self
@@ -475,8 +538,15 @@ impl Globe {
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 				label: Some("globe"),
 			});
+		let places = self
+			.places
+			.as_mut()
+			.filter(|places| Place::opacity(&self.camera) > 0.0 && places.has_geometry());
+		let covered = places
+			.as_ref()
+			.is_some_and(|place| place.covers_view(&self.camera));
 
-		{
+		if !covered {
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("globe"),
 				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -497,12 +567,75 @@ impl Globe {
 				stars.draw(&mut pass);
 			}
 
-			self.overlays.draw(&mut pass);
+			if places.is_none() {
+				self.overlays.draw(&mut pass);
+			}
+		}
+
+		if let Some(places) = places {
+			let renderer = self.place_renderer.get_or_insert_with(|| {
+				PlaceRenderer::new(
+					&self.device,
+					self.format,
+					&self.pipeline.get_bind_group_layout(0),
+				)
+			});
+			renderer.prepare(&self.device, places, &self.camera, self.quality);
+			renderer.draw(
+				&self.queue,
+				&mut encoder,
+				&self.bindings,
+				target,
+				places,
+				&self.camera,
+				self.sun,
+				covered,
+			);
+			self.overlays.draw_over(&mut encoder, target);
 		}
 
 		let submitted = self.queue.submit([encoder.finish()]);
 		self.camera.mark_drawn();
 		submitted
+	}
+
+	fn earth_uniform(&self, camera_frame: Frame) -> Uniform {
+		let Frame {
+			eye,
+			right,
+			up,
+			forward,
+			tangent,
+			offset,
+			..
+		} = camera_frame;
+		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
+		let imagery = self.imagery.as_ref().map_or([0.0; 4], |(_, atlas)| {
+			let ViewLevels { base, day, night } = atlas.levels;
+			[f32::from(base), f32::from(day), f32::from(night), 1.0]
+		});
+		Uniform {
+			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
+			sun: self
+				.sun
+				.extend(f64::from(self.format.is_srgb()))
+				.as_vec4()
+				.to_array(),
+			forward: forward
+				.extend(1.0 + HEIGHT / EQUATORIAL_RADIUS)
+				.as_vec4()
+				.to_array(),
+			right: (right * tangent.x).extend(SCALE.z).as_vec4().to_array(),
+			up: (up * tangent.y)
+				.extend(if self.quality == Quality::High {
+					14.0
+				} else {
+					4.0
+				})
+				.as_vec4()
+				.to_array(),
+			imagery,
+		}
 	}
 }
 
@@ -511,9 +644,41 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderP
 		label: Some("Earth and atmosphere"),
 		source: wgpu::ShaderSource::Wgsl(include_str!("earth.wgsl").into()),
 	});
+	let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+		label: Some("Earth frame and images"),
+		entries: &std::array::from_fn::<_, 9, _>(|binding| {
+			wgpu::BindGroupLayoutEntry {
+				binding: binding as u32,
+				visibility: wgpu::ShaderStages::FRAGMENT,
+				ty: match binding {
+					0 => {
+						wgpu::BindingType::Buffer {
+							ty: wgpu::BufferBindingType::Uniform,
+							has_dynamic_offset: false,
+							min_binding_size: wgpu::BufferSize::new(size_of::<Uniform>() as u64),
+						}
+					}
+					1 | 5 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+					_ => {
+						wgpu::BindingType::Texture {
+							sample_type: wgpu::TextureSampleType::Float { filterable: true },
+							view_dimension: wgpu::TextureViewDimension::D2,
+							multisampled: false,
+						}
+					}
+				},
+				count: None,
+			}
+		}),
+	});
+	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+		label: Some("Earth pipeline layout"),
+		bind_group_layouts: &[Some(&group)],
+		immediate_size: 0,
+	});
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label: Some("Earth and atmosphere"),
-		layout: None,
+		layout: Some(&layout),
 		vertex: wgpu::VertexState {
 			module: &shader,
 			entry_point: Some("vertex"),

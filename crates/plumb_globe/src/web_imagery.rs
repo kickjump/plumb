@@ -9,7 +9,6 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::AbortController;
 use web_sys::ImageBitmap;
-use web_sys::ImageBitmapOptions;
 use web_sys::OffscreenCanvas;
 use web_sys::OffscreenCanvasRenderingContext2d;
 use web_sys::RequestInit;
@@ -56,9 +55,13 @@ pub(super) fn pump(state: &Rc<RefCell<State>>) {
 		let window = state_ref.window.clone();
 		let task = Rc::downgrade(state);
 		state_ref.downloads.0.push((request, controller.clone()));
+		let atlas_base = state_ref.atlas_base.clone();
 		wasm_bindgen_futures::spawn_local(async move {
-			let result = fetch(&window, request, &controller).await.ok().flatten();
-			complete(&task, request, result);
+			let result = fetch(&window, request, &controller, atlas_base.as_deref())
+				.await
+				.ok()
+				.flatten();
+			complete(&task, request, &controller, result);
 		});
 	}
 }
@@ -66,6 +69,7 @@ pub(super) fn pump(state: &Rc<RefCell<State>>) {
 fn complete(
 	state: &Weak<RefCell<State>>,
 	request: TileRequest,
+	controller: &AbortController,
 	result: Option<(Observation, Vec<u8>)>,
 ) {
 	let Some(state) = state.upgrade() else { return };
@@ -74,7 +78,7 @@ fn complete(
 		.downloads
 		.0
 		.iter()
-		.position(|(key, _)| *key == request)
+		.position(|(key, pending)| *key == request && pending == controller)
 	else {
 		return;
 	};
@@ -87,16 +91,19 @@ async fn fetch(
 	window: &Window,
 	request: TileRequest,
 	controller: &AbortController,
+	atlas_base: Option<&str>,
 ) -> Result<Option<(Observation, Vec<u8>)>, JsValue> {
 	let options = RequestInit::new();
 	options.set_credentials(web_sys::RequestCredentials::Omit);
 	options.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
-	options.set_cache(web_sys::RequestCache::NoStore);
+	if atlas_base.is_none() {
+		options.set_cache(web_sys::RequestCache::NoStore);
+	}
 	options.set_signal(Some(&controller.signal()));
-	let response: Response =
-		JsFuture::from(window.fetch_with_str_and_init(&request.url(), &options))
-			.await?
-			.dyn_into()?;
+	let url = atlas_base.map_or_else(|| request.url(), |base| request.atlas_url(base));
+	let response: Response = JsFuture::from(window.fetch_with_str_and_init(&url, &options))
+		.await?
+		.dyn_into()?;
 
 	if !response.ok() {
 		return Ok(None);
@@ -112,13 +119,22 @@ async fn fetch(
 	let Some(observation) = Observation::from_headers(layer, &time) else {
 		return Ok(None);
 	};
-	let blob = JsFuture::from(response.blob()?).await?.dyn_into()?;
-
 	if controller.signal().aborted() {
 		return Ok(None);
 	}
 
-	let options = ImageBitmapOptions::new();
+	Ok(decode_image(window, response, EDGE)
+		.await?
+		.map(|pixels| (observation, pixels)))
+}
+
+pub(super) async fn decode_image(
+	window: &Window,
+	response: Response,
+	edge: u32,
+) -> Result<Option<Vec<u8>>, JsValue> {
+	let blob = JsFuture::from(response.blob()?).await?.dyn_into()?;
+	let options = web_sys::ImageBitmapOptions::new();
 	options.set_color_space_conversion(web_sys::ColorSpaceConversion::None);
 	options.set_premultiply_alpha(web_sys::PremultiplyAlpha::None);
 	let image: ImageBitmap = JsFuture::from(
@@ -126,25 +142,24 @@ async fn fetch(
 	)
 	.await?
 	.dyn_into()?;
-	let pixels = read_bitmap(&image);
+	let pixels = read_bitmap(&image, edge);
 	image.close();
-
-	Ok(pixels?.map(|pixels| (observation, pixels)))
+	pixels
 }
 
-fn read_bitmap(image: &ImageBitmap) -> Result<Option<Vec<u8>>, JsValue> {
-	if image.width() != EDGE || image.height() != EDGE {
+fn read_bitmap(image: &ImageBitmap, edge: u32) -> Result<Option<Vec<u8>>, JsValue> {
+	if image.width() != edge || image.height() != edge {
 		return Ok(None);
 	}
 
-	let canvas = OffscreenCanvas::new(EDGE, EDGE)?;
+	let canvas = OffscreenCanvas::new(edge, edge)?;
 	let Some(context) = canvas.get_context("2d")? else {
 		return Ok(None);
 	};
 	let context: OffscreenCanvasRenderingContext2d = context.dyn_into()?;
 	context.draw_image_with_image_bitmap(image, 0.0, 0.0)?;
 	let pixels = context
-		.get_image_data(0.0, 0.0, f64::from(EDGE), f64::from(EDGE))?
+		.get_image_data(0.0, 0.0, f64::from(edge), f64::from(edge))?
 		.data();
 	Ok(Some(pixels.0))
 }

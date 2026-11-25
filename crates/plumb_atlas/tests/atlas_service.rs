@@ -386,6 +386,48 @@ fn geotiff_predictor3_deflate_decodes_accurately() {
 	assert_eq!(grid.samples, samples);
 }
 
+async fn assert_feature_http_tiles(
+	service_addr: SocketAddr,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+) {
+	let feature_z = plumb_atlas::feature_wire::FEATURE_ZOOM;
+	let (covered, ..) = xyz_for_lat_lon(25.996, -97.157, feature_z);
+	let (unknown, ..) = xyz_for_lat_lon(36.0, -20.0, feature_z);
+	let tiles = format!("http://{service_addr}{PREFIX}/features/{feature_z}");
+	let client = reqwest::Client::new();
+	let missing = client
+		.get(format!("{tiles}/{}/{}", unknown.x, unknown.y))
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+	assert_eq!(missing.headers()[header::CACHE_CONTROL], "no-store");
+	let covered_url = format!("{tiles}/{}/{}", covered.x, covered.y);
+	let response = client.get(&covered_url).send().await.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(
+		response.headers()[header::CACHE_CONTROL],
+		"public, max-age=31536000, immutable"
+	);
+	assert!(response.url().path().contains("/tiles/features-v1/"));
+	let etag = response.headers()[header::ETAG].clone();
+	let payload = response.bytes().await.unwrap();
+	let tile = plumb_atlas::feature_wire::FeatureTile::decode(&payload).unwrap();
+	assert!(
+		tile.surveys
+			.iter()
+			.any(|survey| survey.from == from.timestamp() && survey.through == to.timestamp())
+	);
+	let cached = client
+		.get(&covered_url)
+		.header(header::IF_NONE_MATCH, etag)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn feature_lifecycle_and_idempotent_reingestion() {
 	let temp = tempfile::tempdir().expect("tempdir");
@@ -412,6 +454,7 @@ async fn feature_lifecycle_and_idempotent_reingestion() {
 	assert_eq!(mock_state.overpass_adiff_hits.load(Ordering::SeqCst), 1);
 	let rows_after_first = AtlasFeature::query().count(&db).await.unwrap();
 	assert_eq!(rows_after_first, 6);
+	assert_feature_http_tiles(service_addr, from, to).await;
 
 	// Re-ingest: idempotent rows and zero extra network requests
 	let _summary2 = ingest_osm_history(&db, &runtime, bbox, from, to, 365)

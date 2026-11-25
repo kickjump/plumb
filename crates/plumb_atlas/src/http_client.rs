@@ -28,7 +28,7 @@ use tokio::sync::Semaphore;
 /// Generic client identifier sent on every outbound request.
 ///
 /// Intentionally carries no personal, machine, or repository information.
-pub const ATLAS_USER_AGENT: &str = "plumb-atlas/0.1";
+pub const ATLAS_USER_AGENT: &str = "map-data-client/1.0";
 
 /// Maximum concurrent in-flight requests allowed per upstream host.
 pub const MAX_CONCURRENT_PER_HOST: usize = 2;

@@ -3,6 +3,8 @@
 //!
 //! # Routes (mounted under `/_leptoskit/services/atlas`)
 //!
+//! - `GET /features/{z}/{x}/{y}` — resolves the current survey revision of a
+//!   drawing tile to its immutable stored URL, or returns 404 for no survey.
 //! - `GET /tiles/{layer}/{time_key}/{z}/{x}/{y}` — serves any stored raster or
 //!   terrain tile (e.g. `/tiles/copernicus-glo-30/static/12/2098/1351.png`) from
 //!   `atlas_tiles` with `Cache-Control: public, max-age=31536000, immutable`
@@ -29,6 +31,10 @@ use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_db::Db;
 
+use crate::elevation::XyzTile;
+use crate::feature_tiles::feature_tile;
+use crate::feature_wire::FEATURE_LAYER;
+use crate::feature_wire::FEATURE_ZOOM;
 use crate::ingest::AtlasRuntime;
 use crate::ingest::fetch_or_get_gibs_tile;
 use crate::ingest::tile_key;
@@ -43,7 +49,7 @@ struct TileRouterState {
 	runtime: Arc<AtlasRuntime>,
 }
 
-/// Builds the Axum router serving stored tiles and the pull-through GIBS cache.
+/// Builds the Axum router serving feature tiles, terrain and the pull-through GIBS cache.
 pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 	let state = TileRouterState {
 		db,
@@ -51,6 +57,7 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 	};
 
 	Router::new()
+		.route("/features/{z}/{x}/{y}", get(get_feature_tile))
 		.route(
 			"/tiles/{layer}/{time_key}/{z}/{x}/{y}",
 			get(get_stored_tile),
@@ -60,6 +67,52 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 			get(get_or_fetch_gibs_tile),
 		)
 		.with_state(state)
+}
+
+async fn get_feature_tile(
+	State(state): State<TileRouterState>,
+	Path((z, x, y)): Path<(u8, u32, u32)>,
+) -> Response {
+	if z != FEATURE_ZOOM || x >= 1 << z || y >= 1 << z {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid feature tile address");
+	}
+
+	match feature_tile(&state.db, XyzTile { z, x, y }).await {
+		Ok(Some(tile)) => {
+			let location = format!(
+				"../../../tiles/{FEATURE_LAYER}/{}/{z}/{x}/{y}.plf",
+				tile.time_key
+			);
+			(
+				StatusCode::TEMPORARY_REDIRECT,
+				[
+					(header::LOCATION, location.as_str()),
+					(header::CACHE_CONTROL, "no-cache"),
+					(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+				],
+			)
+				.into_response()
+		}
+		Ok(None) => tile_status(StatusCode::NOT_FOUND, "atlas has no features survey here"),
+		Err(_) => {
+			tile_status(
+				StatusCode::INTERNAL_SERVER_ERROR,
+				"feature tile could not be built",
+			)
+		}
+	}
+}
+
+fn tile_status(status: StatusCode, text: &str) -> Response {
+	(
+		status,
+		[
+			(header::CACHE_CONTROL, "no-store"),
+			(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+		],
+		text.to_owned(),
+	)
+		.into_response()
 }
 
 async fn get_stored_tile(
@@ -78,7 +131,7 @@ async fn get_stored_tile(
 		.await
 	{
 		Ok(Some(tile)) => tile,
-		Ok(None) => return (StatusCode::NOT_FOUND, "tile not found").into_response(),
+		Ok(None) => return tile_status(StatusCode::NOT_FOUND, "tile not found"),
 		Err(error) => {
 			return (
 				StatusCode::INTERNAL_SERVER_ERROR,
@@ -114,7 +167,7 @@ async fn get_or_fetch_gibs_tile(
 			} else {
 				StatusCode::BAD_GATEWAY
 			};
-			(status, message).into_response()
+			tile_status(status, &message)
 		}
 	}
 }
@@ -136,6 +189,7 @@ fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap)
 		let mut builder = Response::builder()
 			.status(StatusCode::NOT_MODIFIED)
 			.header(header::CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL)
+			.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
 			.header(header::ETAG, &quoted_etag)
 			.header(HeaderName::from_static("x-atlas-cache"), cache_header)
 			.header(
@@ -166,6 +220,7 @@ fn tile_response(tile: &AtlasTile, cache_hit: bool, request_headers: &HeaderMap)
 		.status(StatusCode::OK)
 		.header(header::CONTENT_TYPE, tile.content_type.as_str())
 		.header(header::CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL)
+		.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
 		.header(header::ETAG, &quoted_etag)
 		.header(HeaderName::from_static("x-atlas-cache"), cache_header)
 		.header(

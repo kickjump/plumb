@@ -108,6 +108,19 @@ pub struct TileRequest {
 }
 
 impl TileRequest {
+	/// URL of this request routed through an atlas service's GIBS tile store.
+	pub fn atlas_url(self, atlas_base: &str) -> String {
+		let base = atlas_base.trim_end_matches('/');
+		format!(
+			"{base}/gibs/{}/{}/{}/{}/{}",
+			self.layer.identifier(),
+			self.date,
+			self.address.level,
+			self.address.row,
+			self.address.column
+		)
+	}
+
 	/// URL of the public WMTS tile. Send the request without credentials or a referrer.
 	#[must_use]
 	pub fn url(self) -> String {
@@ -386,6 +399,16 @@ fn plan(camera: &Camera, day: Date, sun: glam::DVec3, capacity: usize) -> (ViewL
 				.map(tile),
 		);
 	}
+	if camera.position().altitude < 32_000.0 {
+		let local_coarse = [candidates(camera, 0), candidates(camera, 2)];
+		list.retain(|tile| {
+			match tile.address.level {
+				0 | 2 => local_coarse[usize::from(tile.address.level / 2)].contains(&tile.address),
+				_ => true,
+			}
+		});
+		list.sort_by_key(|tile| std::cmp::Reverse(tile.address.level));
+	}
 
 	(
 		ViewLevels {
@@ -602,6 +625,10 @@ pub(crate) fn composite(
 	let len = (EDGE * EDGE) as usize;
 	let mut mask = vec![0; len / 4];
 	let mut rgba = first.as_ref().or(previous.as_ref())?.pixels.clone();
+	let feather = first
+		.as_ref()
+		.filter(|_| previous.is_some() && !tile.night)
+		.map(|first| swath_overlap(&first.pixels));
 
 	for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
 		let p = i * 4;
@@ -611,7 +638,21 @@ pub(crate) fn composite(
 		let source = if let Some(today) = today.filter(|p| tile.night || opacity(p) >= 128) {
 			pixel.copy_from_slice(today);
 			pixel[3] = if tile.night { 255 } else { opacity(today) };
-			1
+			if let Some((distance, earlier)) =
+				feather.as_ref().zip(earlier.filter(|p| opacity(p) >= 128))
+				&& distance[i] < SWATH_FEATHER
+			{
+				let weight = f32::from(distance[i]) / f32::from(SWATH_FEATHER);
+				let weight = weight * weight * (3.0 - 2.0 * weight);
+				for c in 0..3 {
+					let a = f32::from(today[c]);
+					let b = f32::from(earlier[c]);
+					pixel[c] = weight.mul_add(a * a - b * b, b * b).sqrt().round() as u8;
+				}
+				if weight >= 0.5 { 1 } else { 2 }
+			} else {
+				1
+			}
 		} else if let Some(earlier) = earlier.filter(|p| opacity(p) >= 128) {
 			pixel.copy_from_slice(earlier);
 			pixel[3] = opacity(earlier);
@@ -627,6 +668,13 @@ pub(crate) fn composite(
 	if !mask.iter().any(|&byte| byte != 0) {
 		return None;
 	}
+	if !tile.night && tile.address.level >= 4 {
+		let span = 288.0 / f64::from(1_u32 << tile.address.level);
+		let latitude = 90.0 - (f64::from(tile.address.row) + 0.5) * span;
+		if let Some(decoded) = first.as_ref().or(previous.as_ref()) {
+			crate::imagery_swath::soften(&mut rgba, latitude, &decoded.observation.layer);
+		}
+	}
 
 	Some(Completed {
 		tile,
@@ -637,6 +685,50 @@ pub(crate) fn composite(
 		},
 		rgba,
 	})
+}
+
+const SWATH_FEATHER: u8 = 7;
+
+// Feather the detected no-data edge inside the overlap of two valid
+// observations. No spatial samples or extra valid coverage are generated.
+fn swath_overlap(rgba: &[u8]) -> Vec<u8> {
+	let edge = EDGE as usize;
+	let mut distance = rgba
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.map(|pixel| {
+			if opacity(pixel) >= 128 {
+				SWATH_FEATHER
+			} else {
+				0
+			}
+		})
+		.collect::<Vec<_>>();
+
+	for y in 0..edge {
+		for x in 0..edge {
+			let i = y * edge + x;
+			if x > 0 {
+				distance[i] = distance[i].min(distance[i - 1] + 1);
+			}
+			if y > 0 {
+				distance[i] = distance[i].min(distance[i - edge] + 1);
+			}
+		}
+	}
+	for y in (0..edge).rev() {
+		for x in (0..edge).rev() {
+			let i = y * edge + x;
+			if x + 1 < edge {
+				distance[i] = distance[i].min(distance[i + 1] + 1);
+			}
+			if y + 1 < edge {
+				distance[i] = distance[i].min(distance[i + edge] + 1);
+			}
+		}
+	}
+	distance
 }
 
 #[cfg(test)]
@@ -740,10 +832,9 @@ mod tests {
 		fallback.pixels[4..8].fill(0);
 		stream.finish(previous, Some(fallback));
 		let tile = stream.take().unwrap();
-		assert_eq!(
-			tile.rgba[..12],
-			[111, 120, 130, 255, 0, 0, 0, 0, 45, 65, 90, 255]
-		);
+		assert_eq!(tile.rgba[..8], [111, 120, 130, 255, 0, 0, 0, 0]);
+		assert!(tile.rgba[8] > 45 && tile.rgba[8] < 111);
+		assert_eq!(tile.rgba[32..36], [45, 65, 90, 255]);
 		assert_eq!(
 			tile.coverage
 				.observation([0.0, 0.0])
@@ -755,7 +846,7 @@ mod tests {
 			tile.coverage
 				.observation([2.25 / 512.0, 0.0])
 				.map(|(o, earlier)| (o.date, earlier)),
-			Some((day, false))
+			Some((previous.date, true))
 		);
 	}
 }

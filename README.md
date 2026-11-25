@@ -118,10 +118,22 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 ```bash
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
+cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
 cargo xtask atlas coverage
 cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
 ```
+
+Feature tiles are built on first access or prewarmed with `build-features`.
+`GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to
+a content-addressed `features-v1` tile in the atlas store. The immutable URL
+is safe to retain and the resolver returns HTTP 404 for an address without a
+completed collection. The little-endian `PLF\x01` payload has survey
+rectangles and date spans, followed by classified shapes with half-open UTC
+intervals, centimetre heights, delta-encoded coordinates at 0.1 µdegree
+resolution, and precomputed roof triangle indices for polygons with holes.
+Drawing intervals are limited to completed surveys. OSM heights without a
+tag are estimated from levels or building type and carry an estimate flag.
 
 ### Native hosts
 

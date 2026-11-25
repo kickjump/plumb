@@ -184,7 +184,7 @@ pub struct AtlasFeature {
 	pub updated_at: Timestamp,
 }
 
-/// Stored raster or terrain tile bytes keyed by layer, time, and tile address.
+/// Stored raster or feature tile bytes keyed by layer, version and tile address.
 #[table(
 	name = "atlas_tiles",
 	unique(layer, time_key, z, x, y),
@@ -199,7 +199,7 @@ pub struct AtlasTile {
 	/// Layer slug (for example `copernicus-glo-30` or `gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor`).
 	#[db(min_len = 1, max_len = 160)]
 	pub layer: String,
-	/// Canonical time key (`static` for static terrain, `YYYY-MM-DD` for daily imagery).
+	/// A feature tile revision, `static` for terrain, or a daily imagery date.
 	#[db(min_len = 1, max_len = 64)]
 	pub time_key: String,
 	/// Zoom or matrix level.
@@ -211,7 +211,7 @@ pub struct AtlasTile {
 	/// Tile row (y).
 	#[db(min = 0)]
 	pub y: i32,
-	/// Tile format (`png`, `jpeg`).
+	/// Tile format (`png`, `jpeg`, `plf`).
 	#[db(min_len = 1, max_len = 32)]
 	pub format: String,
 	/// MIME content type (`image/png`, `image/jpeg`).
@@ -239,7 +239,7 @@ pub struct AtlasTile {
 	/// Length of `data` in bytes.
 	#[db(min = 0)]
 	pub byte_len: i64,
-	/// Raw tile image bytes.
+	/// Raw tile bytes.
 	pub data: Vec<u8>,
 	/// Creation timestamp.
 	#[db(created_at)]

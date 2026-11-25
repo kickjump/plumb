@@ -12,7 +12,7 @@
 
 Call `Globe::enable_imagery` to allocate the atlas. For each camera or time update, call `imagery_requests`, abort the cancelled requests, and hand each response back with `finish_tile`. Supply the actual GIBS response headers and north-up RGBA8 texels decoded by the host. Request IDs distinguish a cancelled download from a later request for the same URL. `WebGlobe::enable_imagery` wires up the browser host automatically. Native snapshots use `--imagery` and `curl`, and cache up to 256 historical responses in the OS cache directory or under `XDG_CACHE_HOME`.
 
-Daylight uses NASA GIBS true colour in geographic coordinates. NOAA-20 VIIRS supplies days starting January 2018, Suomi NPP VIIRS covers late November 2015 through early January 2018, and Terra MODIS supplies earlier days starting in February 2000. Dark or missing JPEG pixels use the previous day's observation when available. Blue Marble fills remaining gaps. Near-black detection can mistake an unusually dark valid pixel for a gap. Cloud cover is estimated from visible brightness and can confuse snow or a bright surface with cloud. The previous day's cloud patterns and seams between satellite swaths can remain visible. Night zoom uses the 2012 or 2016 Black Marble composite, while the worldwide city-light map keeps lights visible at low zoom.
+Daylight uses NASA GIBS true colour in geographic coordinates. NOAA-20 VIIRS supplies days starting January 2018, Suomi NPP VIIRS covers late November 2015 through early January 2018, and Terra MODIS supplies earlier days starting in February 2000. Dark or missing JPEG pixels use the previous day's observation when available. Blue Marble fills remaining gaps. Near-black detection can mistake an unusually dark valid pixel for a gap. Cloud cover is estimated from visible brightness and can confuse snow or a bright surface with cloud. At detected boundaries, overlap with the previous day feathers over seven source texels. Long, orbit-aligned colour steps within a daily tile are softened in a narrow band using existing nearby samples. This display filter is heuristic because GIBS does not include per-pass boundaries in the tile. The two observations can still show different clouds or illumination. Night zoom uses the 2012 or 2016 Black Marble composite, while the worldwide city-light map keeps lights visible at low zoom.
 
 `Globe::imagery_at` and `WebGlobe::imagery_at` report the primary contributor at a WGS84 position, including the actual dataset identifier, UTC mosaic or composite date, and matrix level. `WebGlobe::centre_imagery` samples the map at the canvas centre. During a fade or near a filtered edge, multiple sources can contribute to a pixel. Each daily mosaic combines local satellite overpasses across a UTC date. The timestamp drives solar illumination.
 
@@ -65,3 +65,47 @@ The comparison fits the photograph and baseline disc, uses the same registration
 After generating the textures, run `trunk serve` from `crates/plumb_globe_demo`. Add `--features webgl` to include the fallback. Use a recent Trunk and Binaryen, with the wasm-bindgen CLI version matching the workspace lockfile. If the shell exports `NO_COLOR=1`, invoke Trunk with `env -u NO_COLOR trunk serve`.
 
 The date control chooses the UTC mosaic and the readout identifies the primary imagery at the centre of the view. See [imagery attribution](ATTRIBUTION.md) for sources.
+
+## Close-range places
+
+Enable the layer with `Globe::enable_places`. Call `place_requests` on camera
+updates and feed the responses to `finish_place_tile`. A Terrarium response
+must be decoded to exact 256 × 256 RGBA8 with colour correction disabled.
+Use `advance_places` with real elapsed seconds to animate date changes.
+`set_place_comparison` colours versions added since a reference in green and
+versions present only at the reference in orange. OSM edit dates describe the
+source's record. Real construction and removal can predate these edits.
+`place_coverage_at` reports the survey interval, estimated heights and
+attribution at a point. The estimated count covers the retained scene.
+Use `place_height_at` to inspect the height and estimate flag of an individual building.
+
+`WebGlobe::enable_atlas` takes the complete base URL of your atlas service. It
+routes the imagery, terrain and feature requests through that base. The demo
+defaults to the local atlas on port 3101. Override the `atlas-base` meta tag
+for a deployment or pass `?atlas=<URL>` for a local test. Select a place, choose
+a date and UTC time, then choose a reference date to mark changes. Plain
+keeps the imagery visible. Sketch substitutes a paper palette, roof-edge ink
+and hatched shading. Change the style with `set_place_style`.
+
+The local mesh samples adjacent Terrarium tiles at their shared boundaries.
+At outer edges the elevation and overlay opacity taper to the analytic
+ellipsoid. The layer fades between 32 and 5 km camera altitude. Scene-relative
+ECEF vertex positions and camera transforms are prepared in double
+precision before conversion to GPU floats. Directional depth shadows use the
+same sun as the globe and include intervening terrain. Shadow accuracy is
+limited by the raster footprint, feature heights, depth bias, and map
+resolution. Copernicus GLO-30 is a surface model in orthometric metres with
+structures and vegetation in some pixels. The globe treats its elevations as
+local relief. The site is an approximation at all dates.
+
+The additional persistent GPU allocation is bounded by 24 MiB for mesh
+buffers, 8 MiB for the shadow texture and a viewport-sized depth attachment
+(about 14 MiB at 2560 × 1440). These are separate from the existing satellite
+imagery atlas. At most nine terrain tiles and nine feature tiles are held for
+the active area. A missing or failed tile restores the analytic background
+and is exposed separately in the coverage readout.
+
+Use `--atlas=http://127.0.0.1:3101/_leptoskit/services/atlas` with the native
+snapshot example to stream all three tile layers through the service. Add
+`--sketch` for the second look. The snapshot prints the place and imagery byte
+counts before the timed renders.
