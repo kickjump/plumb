@@ -182,14 +182,14 @@ pub(super) fn pdok_scene(request: &GroundCollection) -> Result<Scene, String> {
 		.and_then(|year| year.parse::<i32>().ok())
 		.filter(|year| (2021..=2026).contains(year))
 		.ok_or("PDOK requires --scene YEAR for a published 2021–2026 high-resolution layer")?;
-	let date = |month, day, seconds| {
+	let date = |month, day, [hour, minute, second]| {
 		NaiveDate::from_ymd_opt(year, month, day)
-			.and_then(|date| date.and_hms_opt(seconds / 3600, seconds / 60 % 60, seconds % 60))
+			.and_then(|date| date.and_hms_opt(hour, minute, second))
 			.map(|time| time.and_utc())
 			.ok_or("invalid PDOK mosaic year".to_owned())
 	};
-	let acquired = date(1, 1, 0)?;
-	let through = date(12, 31, 86_399)?;
+	let acquired = date(1, 1, [0, 0, 0])?;
+	let through = date(12, 31, [23, 59, 59])?;
 	let coverage = BBox::new(3.1706, 50.5788, 7.4888, 53.6377)?;
 	if request.to < acquired
 		|| request.from > through
