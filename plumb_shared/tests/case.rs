@@ -191,7 +191,7 @@ fn rule_1_ledger_motive_is_not_proof() {
 	let mut ledger_verdict = fixture_json();
 	ledger_verdict["ledger"]["verdict"] = json!("ferry");
 	let error = parse_err(&ledger_verdict);
-	assert_eq!(error.field, "ledger");
+	assert_eq!(error.field, "ledger.verdict");
 	assert!(
 		error.message.contains("verdict"),
 		"expected unknown verdict field error, got: {error}"
