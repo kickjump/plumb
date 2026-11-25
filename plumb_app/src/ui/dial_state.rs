@@ -405,7 +405,23 @@ impl DialState {
 	/// The current value as people read it.
 	#[must_use]
 	pub fn value_text(&self) -> String {
-		self.spec.format(self.value)
+		self.preset_text(self.value)
+	}
+
+	/// Displays the exact value a preset applies, including a crossing between grid lines.
+	#[must_use]
+	pub fn preset_text(&self, value: f64) -> String {
+		if self.spec.same(value, self.spec.snap(value)) || self.spec.same(value, self.spec.reported)
+		{
+			self.spec.format(value)
+		} else {
+			let shown = self.spec.display(value);
+			if self.spec.unit.symbol.is_empty() {
+				shown.to_string()
+			} else {
+				format!("{shown} {}", self.spec.unit.symbol)
+			}
+		}
 	}
 
 	/// Sets the value, kept inside the hard range, without snapping. Returns whether it changed.
@@ -470,6 +486,13 @@ impl DialState {
 			Some(flip) if flip.value < self.spec.reported => self.spec.possible_low,
 			_ => self.spec.possible_high,
 		}
+	}
+
+	/// Applies a searched crossing, widening the display if it lies past the current ends.
+	pub fn set_preset_value(&mut self, value: f64) {
+		self.spec.min = self.spec.min.min(value);
+		self.spec.max = self.spec.max.max(value);
+		self.set(value);
 	}
 
 	/// The 24 segments, lowest first.

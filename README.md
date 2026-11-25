@@ -6,7 +6,7 @@ Every finding reads "consistent or inconsistent under these assumptions", never 
 
 ## Status
 
-The [LeptosKit](https://github.com/leptoskit/leptoskit) workspace has a shared placeholder home, an SSR server, SQLite migrations, email-code sign-in and Chromium and Firefox extension builds. Product screens come later.
+Browse cases on the globe, open a claim, and move its dials to see the engine’s verdict and geometry change. Web renders the globe with WebGPU. Native apps use the same investigation screens over a dark backdrop.
 
 ## Layout
 
@@ -44,7 +44,7 @@ cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_gl
 
 ### Globe imagery
 
-Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The investigation screens stay usable over a dark backdrop when the browser cannot load the initial textures or use WebGPU.
 
 ### Data and RPC
 
@@ -63,7 +63,7 @@ Identical files leave the row untouched. An owned slug stops the import. The
 same documents are embedded for offline clients. Refresh the schema snapshot
 with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
 
-All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+Server operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
 The generated Rust request types live under `plumb_backend::rpc`. Client
 builds can use that crate without its `server` feature. Other languages can
 use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
@@ -73,8 +73,12 @@ return a continuation offset when another page is available.
 | ------- | ---------- | ------ |
 | Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
 | Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
-| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and the server verifies that the submitted inputs break or rescue the claim |
 | Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
+
+Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
+
+The interface uses LeptosKit Skribble for paper surfaces, controls, and the chart specimen in `/kit`. Plumb composes the same ink primitives for its bob, stamps, ruler, and globe labels. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried. Choose light or dark paper on the home screen.
 
 Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
 narrow the search, then measures and sorts by WGS 84 geodesic distance. The
@@ -189,20 +193,40 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 
 ### Atlas service
 
-`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and immutable tile endpoints:
+`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and HTTP tile endpoints.
 
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
-- **Raw response cache:** External HTTP responses are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`.
+- **Raw response cache:** OpenStreetMap and Copernicus downloads are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`. An OpenStreetMap collection publishes its feature updates and completed survey in one transaction.
 
 ```bash
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
+cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
 cargo xtask atlas coverage
 cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
 ```
+
+Feature tiles are built on first access or prewarmed with `build-features`.
+`GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to
+a content-addressed `features-v1` tile in the atlas store. The immutable URL
+is safe to retain and the resolver returns HTTP 404 for an address without a
+completed collection. The little-endian `PLF\x01` payload has survey
+rectangles and date spans, followed by classified shapes with half-open UTC
+intervals, centimetre heights, delta-encoded coordinates at 0.1 µdegree
+resolution, and precomputed roof triangle indices for polygons with holes.
+Drawing intervals are limited to completed surveys. OSM heights without a
+tag are estimated from levels or building type and carry an estimate flag.
+The resolver coalesces concurrent builds and records an HTTP 422 result for a
+survey revision that exceeds the tile budget. The client validates counts, roof
+indices, and expanded geometry as it reads each payload.
+
+Terrain and GIBS URLs revalidate with an ETag after five minutes. GIBS requests
+accept the layer's published date range through today. The pull-through cache
+refreshes recent imagery and bounds the size of individual responses, concurrent
+requests, and total stored imagery.
 
 ### Native hosts
 

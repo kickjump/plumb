@@ -386,6 +386,48 @@ fn geotiff_predictor3_deflate_decodes_accurately() {
 	assert_eq!(grid.samples, samples);
 }
 
+async fn assert_feature_http_tiles(
+	service_addr: SocketAddr,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+) {
+	let feature_z = plumb_atlas::feature_wire::FEATURE_ZOOM;
+	let (covered, ..) = xyz_for_lat_lon(25.996, -97.157, feature_z);
+	let (unknown, ..) = xyz_for_lat_lon(36.0, -20.0, feature_z);
+	let tiles = format!("http://{service_addr}{PREFIX}/features/{feature_z}");
+	let client = reqwest::Client::new();
+	let missing = client
+		.get(format!("{tiles}/{}/{}", unknown.x, unknown.y))
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+	assert_eq!(missing.headers()[header::CACHE_CONTROL], "no-store");
+	let covered_url = format!("{tiles}/{}/{}", covered.x, covered.y);
+	let response = client.get(&covered_url).send().await.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(
+		response.headers()[header::CACHE_CONTROL],
+		"public, max-age=31536000, immutable"
+	);
+	assert!(response.url().path().contains("/tiles/features-v1/"));
+	let etag = response.headers()[header::ETAG].clone();
+	let payload = response.bytes().await.unwrap();
+	let tile = plumb_atlas::feature_wire::FeatureTile::decode(&payload).unwrap();
+	assert!(
+		tile.surveys
+			.iter()
+			.any(|survey| survey.from == from.timestamp() && survey.through == to.timestamp())
+	);
+	let cached = client
+		.get(&covered_url)
+		.header(header::IF_NONE_MATCH, etag)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn feature_lifecycle_and_idempotent_reingestion() {
 	let temp = tempfile::tempdir().expect("tempdir");
@@ -412,6 +454,7 @@ async fn feature_lifecycle_and_idempotent_reingestion() {
 	assert_eq!(mock_state.overpass_adiff_hits.load(Ordering::SeqCst), 1);
 	let rows_after_first = AtlasFeature::query().count(&db).await.unwrap();
 	assert_eq!(rows_after_first, 6);
+	assert_feature_http_tiles(service_addr, from, to).await;
 
 	// Re-ingest: idempotent rows and zero extra network requests
 	let _summary2 = ingest_osm_history(&db, &runtime, bbox, from, to, 365)
@@ -694,6 +737,11 @@ async fn background_ingest_job_resumes_after_midway_crash() {
 	let job_rows = jobs.all().await;
 	assert_eq!(job_rows.len(), 1);
 	assert_ne!(format!("{:?}", job_rows[0].state), "Done");
+	assert_eq!(
+		AtlasFeature::query().count(&db).await.unwrap(),
+		0,
+		"an interrupted collection must not expose its baseline"
+	);
 
 	// Advance past the 60s worker lease so another worker takes over and resumes at step 1!
 	jobs.advance(Duration::from_secs(65)).await;
@@ -704,6 +752,31 @@ async fn background_ingest_job_resumes_after_midway_crash() {
 	// Step 0 was skipped on resume (still 1 hit!); step 1 completed!
 	assert_eq!(mock_state.overpass_baseline_hits.load(Ordering::SeqCst), 1);
 	assert_eq!(AtlasFeature::query().count(&db).await.unwrap(), 6);
+}
+
+async fn assert_invalid_tile_addresses(
+	client: &reqwest::Client,
+	service_addr: SocketAddr,
+	tile_url: &str,
+) {
+	let base = format!("http://{service_addr}{PREFIX}");
+	for path in [
+		format!("{tile_url}.html"),
+		format!("{base}/tiles/copernicus-glo-30/static/-1/0/0.png"),
+		format!("{base}/tiles/unknown/static/12/0/0.png"),
+		format!("{base}/gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor/2099-01-01/0/0/0.jpeg"),
+		format!("{base}/gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor/2010-01-01/0/0/0.jpeg"),
+		format!("{base}/gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor/2023-10-07/0/0/0.png"),
+	] {
+		let invalid = client.get(path).send().await.unwrap();
+		assert_eq!(
+			invalid.status(),
+			StatusCode::BAD_REQUEST,
+			"{}",
+			invalid.url()
+		);
+		assert_eq!(invalid.headers()[header::CACHE_CONTROL], "no-store");
+	}
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -753,11 +826,13 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 		"http://{service_addr}{PREFIX}/tiles/{COPERNICUS_TERRAIN_LAYER}/{COPERNICUS_TERRAIN_TIME_KEY}/{}/{}/{}.png",
 		tile.z, tile.x, tile.y
 	);
+	assert_invalid_tile_addresses(&client, service_addr, &tile_url).await;
+	assert_eq!(mock_state.gibs_hits.load(Ordering::SeqCst), 0);
 	let resp = client.get(&tile_url).send().await.unwrap();
 	assert_eq!(resp.status(), 200);
 	assert_eq!(
 		resp.headers().get(header::CACHE_CONTROL).unwrap(),
-		"public, max-age=31536000, immutable"
+		"public, max-age=300"
 	);
 	assert_eq!(
 		resp.headers().get("x-atlas-source").unwrap(),
@@ -782,6 +857,14 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 		.unwrap();
 	assert_eq!(resp_304.status(), 304);
 
+	assert_gibs_cache(&client, service_addr, &mock_state).await;
+}
+
+async fn assert_gibs_cache(
+	client: &reqwest::Client,
+	service_addr: SocketAddr,
+	mock_state: &MockUpstreamState,
+) {
 	// Pull-through NASA GIBS tile: 1st request MISS (1 upstream hit), 2nd request HIT (still 1 upstream hit!)
 	let gibs_url = format!(
 		"http://{service_addr}{PREFIX}/gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor/2023-10-07/0/0/0.jpeg"
@@ -809,7 +892,7 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 	assert_eq!(second.headers().get("x-atlas-cache").unwrap(), "HIT");
 	assert_eq!(
 		second.headers().get(header::CACHE_CONTROL).unwrap(),
-		"public, max-age=31536000, immutable"
+		"public, max-age=300"
 	);
 	let second_bytes = second.bytes().await.unwrap();
 	assert_eq!(second_bytes, first_bytes);
@@ -817,5 +900,71 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 		mock_state.gibs_hits.load(Ordering::SeqCst),
 		1,
 		"second GIBS request must not touch upstream network"
+	);
+}
+
+#[tokio::test]
+async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
+	use plumb_atlas::feature_wire::FEATURE_LAYER;
+	use plumb_atlas::feature_wire::FEATURE_ZOOM;
+	use plumb_atlas::ingest::LAYER_OSM_HISTORY;
+	use plumb_atlas::ingest::ensure_builtin_source;
+	use plumb_atlas::ingest::record_coverage;
+
+	let temp = tempfile::tempdir().unwrap();
+	let (upstream, _) = start_mock_upstream(Vec::new()).await;
+	let runtime = AtlasRuntime {
+		http: test_http(temp.path()),
+		overpass_url: format!("http://{upstream}/overpass/api/interpreter"),
+		copernicus_base_url: format!("http://{upstream}/dem"),
+		gibs_base_url: format!("http://{upstream}/gibs"),
+	};
+	let db = test_db().await;
+	let source = ensure_builtin_source(&db, SOURCE_OSM_OVERPASS)
+		.await
+		.unwrap();
+	for _ in 0..49 {
+		let day = ts("2020-03-20T00:00:00Z");
+		record_coverage(
+			&db,
+			&source,
+			LAYER_OSM_HISTORY,
+			starbase_bbox(),
+			Some(day),
+			Some(day),
+			None,
+			"complete",
+			0,
+			None,
+		)
+		.await
+		.unwrap();
+	}
+	let service = start_atlas_http(db.clone(), runtime).await;
+	let (tile, ..) = xyz_for_lat_lon(25.996, -97.157, FEATURE_ZOOM);
+	let url = format!(
+		"http://{service}{PREFIX}/features/{}/{}/{}",
+		tile.z, tile.x, tile.y
+	);
+	let client = reqwest::Client::new();
+	let rejected = || {
+		AtlasTile::query()
+			.filter(|row| row.layer.eq(FEATURE_LAYER.to_owned()))
+			.first(&db)
+	};
+	let (a, b) = tokio::join!(client.get(&url).send(), client.get(&url).send());
+	for response in [a.unwrap(), b.unwrap()] {
+		assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	}
+	let cached = rejected().await.unwrap().unwrap();
+	assert_eq!(cached.data, Vec::<u8>::new());
+	assert_eq!(
+		client.get(url).send().await.unwrap().status(),
+		StatusCode::UNPROCESSABLE_ENTITY
+	);
+	assert_eq!(
+		rejected().await.unwrap().unwrap().fetched_at,
+		cached.fetched_at
 	);
 }

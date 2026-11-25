@@ -5,13 +5,9 @@ use leptoskit::leptos::prelude::use_context;
 use leptoskit::prelude::*;
 
 pub mod geometry;
-mod sample;
 
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 mod web;
-
-pub use sample::SampleCaption;
-pub use sample::SampleLaunchSite;
 
 const CANVAS_ID: &str = "plumb-globe";
 const HAS_VIEWPORT: bool = cfg!(all(feature = "web", not(feature = "extension")));
@@ -32,7 +28,7 @@ pub enum Availability {
 }
 
 impl Availability {
-	fn message(self) -> &'static str {
+	pub(crate) fn message(self) -> &'static str {
 		match self {
 			Self::NoWebGpu => "This browser needs WebGPU to show the globe.",
 			Self::Unavailable => "The globe imagery could not be loaded.",
@@ -74,6 +70,9 @@ pub enum Tone {
 	Holds,
 	Strained,
 	Breaks,
+	PushedHolds,
+	PushedStrained,
+	PushedBreaks,
 	Unknown,
 	Reported,
 	Context,
@@ -218,22 +217,23 @@ impl GlobeHandle {
 
 pub(crate) fn provide() {
 	GlobeHandle::provide();
-	sample::provide();
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
-pub(crate) fn bind_viewport(visible: impl Fn() -> bool + 'static) {
+pub(crate) fn bind_viewport(visible: impl Fn() -> bool + Send + Sync + 'static) {
 	use leptos::prelude::Effect;
+	use leptos::prelude::Memo;
 
-	let (Some(globe), Some(verdict)) = (GlobeHandle::current(), sample::verdict()) else {
+	let Some(globe) = GlobeHandle::current() else {
 		return;
 	};
 
 	// The shared web renderer can rebuild the tree when its text bindings change.
 	// Attachment follows route changes so those rebuilds keep the same GPU session.
+	let visible = Memo::new(move |_| visible());
 	Effect::new(move |_| {
-		if visible() {
-			web::mount(globe, verdict);
+		if visible.get() {
+			web::mount(globe);
 		}
 	});
 }
@@ -241,15 +241,12 @@ pub(crate) fn bind_viewport(visible: impl Fn() -> bool + 'static) {
 /// Fills its positioned parent. Sibling panels should follow it in tree order.
 #[component]
 pub fn GlobeViewport() -> Element {
-	let Some(globe) = GlobeHandle::current() else {
-		return View().class("absolute inset-0 bg-[#06080A]");
-	};
-
 	if !HAS_VIEWPORT {
 		return View().class("absolute inset-0 bg-[#06080A]");
 	}
 
 	View()
+		.id("plumb-globe-viewport")
 		.class("absolute inset-0 bg-[#06080A]")
 		.child(
 			// The typed Scene3d constructor imports the SDK's renderer crate.
@@ -260,14 +257,27 @@ pub fn GlobeViewport() -> Element {
 				.accessibility_label("Interactive Earth globe")
 				.class("absolute inset-0 h-full w-full"),
 		)
-		.child(
-			View()
-				.id("plumb-globe-status")
-				.class("absolute inset-0 items-center justify-center px-6")
-				.child(
-					Text(move || globe.availability().message().to_owned())
-						.class("text-sm text-[#B9B9B4]")
-						.aria_live(leptoskit::native::Live::Polite),
-				),
-		)
+}
+
+/// A complete scene from the current screen. The framing key only changes when
+/// navigating or resizing the panel, so moving a dial leaves the camera alone.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Scene {
+	pub key: String,
+	pub time: Option<f64>,
+	pub pins: Vec<Position>,
+	pub positions: Vec<Position>,
+	pub overlays: Vec<Overlay>,
+	pub wide_panel: bool,
+	pub detent: crate::ui::sheet::Detent,
+	pub world: bool,
+}
+
+impl GlobeHandle {
+	pub(crate) fn present(self, scene: Scene) {
+		#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
+		self.renderer.present(self, scene);
+		#[cfg(not(all(target_arch = "wasm32", feature = "web", not(feature = "extension"))))]
+		let _ = scene;
+	}
 }

@@ -53,3 +53,8 @@ pub fn provide() -> Screens {
 pub fn screens() -> Screens {
 	use_context::<Screens>().expect("call `auth::provide()` when the app starts")
 }
+
+/// Account controls, when this tree has authentication.
+pub(crate) fn current() -> Option<Screens> {
+	use_context()
+}

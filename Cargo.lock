@@ -1260,6 +1260,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "earcut"
+version = "0.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88459a2a8e3a514b6e6de38cf3aaa9250a894cb098f74a932db77fcc8341b6d0"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1770,6 +1779,7 @@ version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "30eb1fdc57c1e5cfd11826fe0caec4b9dc7901f3758263bb506228d88c8d9e9a"
 dependencies = [
+ "earcut",
  "float_next_after",
  "geo-types",
  "geographiclib-rs",
@@ -3974,6 +3984,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_skribble"
+version = "0.3.0"
+source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
+dependencies = [
+ "leptoskit",
+ "skribble_core",
+]
+
+[[package]]
 name = "leptoskit_testing"
 version = "0.3.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
@@ -4941,10 +4960,14 @@ dependencies = [
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
+ "leptoskit_skribble",
  "leptoskit_testing",
+ "plumb_backend",
  "plumb_engine",
  "plumb_globe",
+ "plumb_shared",
  "reactive_graph",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4956,6 +4979,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "flate2",
+ "geo",
  "hex",
  "image",
  "leptoskit_axum",
@@ -6409,6 +6433,19 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "skribble_core"
+version = "0.1.0"
+source = "git+https://github.com/openbudgetfun/skribble?rev=20af15049b3af35885dac03d546306b7a3e33c3a#20af15049b3af35885dac03d546306b7a3e33c3a"
+dependencies = [
+ "skribble_rough",
+]
+
+[[package]]
+name = "skribble_rough"
+version = "0.1.0"
+source = "git+https://github.com/openbudgetfun/skribble?rev=20af15049b3af35885dac03d546306b7a3e33c3a#20af15049b3af35885dac03d546306b7a3e33c3a"
 
 [[package]]
 name = "slab"

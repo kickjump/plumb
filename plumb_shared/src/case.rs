@@ -22,7 +22,7 @@ use crate::validation::Result;
 pub const CASE_VERSION: u16 = 1;
 
 /// Documents shipped with this build, usable without a server.
-pub const BUNDLED_CASES: &[&str] = &[];
+pub const BUNDLED_CASES: &[&str] = &[include_str!("../../cases/starship-flight-15.json")];
 
 /// Longitude and latitude on Earth, in decimal degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]

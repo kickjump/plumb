@@ -2,20 +2,96 @@ body {
 	margin: 0;
 }
 
-#plumb-home {
+#plumb-investigation {
 	height: 100dvh;
+	pointer-events: none;
+}
+
+#plumb-investigation > * {
+	pointer-events: auto;
+}
+
+#plumb-globe-viewport {
+	display: none;
+	position: fixed;
+}
+
+body:has(#plumb-investigation) #plumb-globe-viewport {
+	display: flex;
 }
 
 #plumb-globe {
 	display: block;
 }
 
-#plumb-globe-status,
-#plumb-launch-site {
+#plumb-globe-status {
 	pointer-events: none;
 }
 
-#plumb-launch-site {
+[data-testid="sheet"]:has([data-testid="sheet-more"]) > [data-testid="surface-body"] {
+	padding-bottom: 12px;
+	mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+}
+
+#plumb-investigation [data-testid="sheet"] button[data-testid*="-preset-"] {
+	padding-inline: 4px;
+}
+
+[data-testid="map-pin"] {
 	visibility: hidden;
 	white-space: nowrap;
+	z-index: 2;
+}
+
+#plumb-map-leaders {
+	background-image: var(--plumb-leader-ink);
+	background-repeat: no-repeat;
+	pointer-events: none;
+	z-index: 1;
+}
+
+[data-pin-crowded] {
+	visibility: hidden !important;
+}
+
+#plumb-map-moment,
+#plumb-investigation :is([data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]) {
+	z-index: 3;
+}
+
+[data-testid="matrix-scroll"] {
+	overflow-x: auto;
+}
+
+#plumb-layout:has(#plumb-investigation) {
+	background: transparent;
+}
+
+[data-testid="plumb-ink-layer"] {
+	pointer-events: none;
+}
+
+#plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
+	background: #fffaf0;
+}
+
+[data-lk-appearance="dark"] #plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
+	background: #2b2630;
+}
+
+:where(button, a, input, [tabindex]):focus-visible {
+	outline: 2px solid #7a695f;
+	outline-offset: 2px;
+}
+
+[data-lk-appearance="dark"] :where(button, a, input, [tabindex]):focus-visible {
+	outline-color: #f1e8d8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#plumb-investigation *,
+	[data-testid="kit"] * {
+		animation-duration: 0s !important;
+		transition-duration: 0s !important;
+	}
 }

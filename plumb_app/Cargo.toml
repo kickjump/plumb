@@ -14,7 +14,7 @@ crate-type = ["rlib", "cdylib"]
 default = []
 web = [
   "leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen",
-  "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:wasm-bindgen-futures", "dep:web-sys",
+  "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:serde_json", "dep:wasm-bindgen-futures", "dep:web-sys",
 ]
 native = ["leptoskit/guest", "dep:any_spawner", "dep:futures"]
 ios = ["native", "leptoskit/ios"]
@@ -33,7 +33,11 @@ extension = ["csr", "leptoskit/extension"]
 [dependencies]
 leptoskit = { workspace = true, features = ["auth", "leptos", "query", "rpc"] }
 leptoskit_router = { workspace = true }
+leptoskit_skribble = { workspace = true }
 plumb_engine = { path = "../crates/plumb_engine" }
+plumb_backend = { path = "../plumb_backend" }
+plumb_shared = { path = "../plumb_shared" }
+serde_json = { workspace = true, optional = true }
 leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }

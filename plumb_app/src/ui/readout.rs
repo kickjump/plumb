@@ -14,15 +14,18 @@ use std::sync::Arc;
 use leptoskit::prelude::*;
 use plumb_engine::Verdict;
 
+use super::bob;
 use super::bob::Lean;
-use super::bob::PlumbBob;
 use super::controls::ActionButton;
 use super::controls::ButtonKind;
+use super::ink;
+use super::lettering;
 use super::theme::Step;
 use super::theme::Tone;
 use super::theme::Weight;
 use super::theme::classes;
-use super::verdict::VerdictChip;
+use super::theme::color;
+use super::verdict::verdict_chip;
 
 /// What the person is trying to do with a claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,46 +254,54 @@ pub fn Readout(
 ) -> Element {
 	let found = model.state == ReadoutState::FlippedInside;
 
-	let mut text = View()
+	let text = View()
 		.class("flex-1 gap-1")
 		.child(
 			View()
-				.class("flex-row flex-wrap items-center gap-2")
-				.child(VerdictChip(model.verdict))
+				.class("flex-row flex-wrap items-center gap-1.5")
+				.child(verdict_chip(model.verdict, model.state.is_moved(), false))
 				.child(
-					Text(model.metric)
-						.class(classes(&[
-							Step::X2l.class(),
-							Weight::Bold.class(),
-							"tabular-nums",
-							Tone::Ink.class(),
-						]))
-						.test_id("readout-metric"),
+					View()
+						.class("relative px-1")
+						.test_id("readout-metric")
+						.child(lettering::lettering(model.metric, 27, color::INK)),
 				)
 				.child(Text(model.unit).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))),
 		)
 		.child(
-			Text(model.headline)
-				.class(classes(&[
-					Step::Sm.class(),
-					if found {
-						Weight::Semibold.class()
-					} else {
-						Weight::Normal.class()
-					},
-					Tone::Ink.class(),
-				]))
-				.test_id("readout-headline"),
+			Text(model.lean.caption(model.verdict))
+				.class(classes(&[Step::Xs.class(), Tone::Ink2.class()])),
 		);
+
+	let mut explanation = View().class("gap-1").child(
+		Text(model.headline)
+			.class(classes(&[
+				"text-xs min-[760px]:text-sm",
+				if found {
+					Weight::Semibold.class()
+				} else {
+					Weight::Normal.class()
+				},
+				Tone::Ink.class(),
+			]))
+			.test_id("readout-headline"),
+	);
 	if let Some(detail) = model.detail {
-		text = text.child(
+		explanation = explanation.child(
 			Text(detail)
-				.class(classes(&[Step::Sm.class(), Tone::Ink2.class()]))
+				.class(classes(&[
+					"text-xs min-[760px]:text-sm",
+					Tone::Ink2.class(),
+				]))
 				.test_id("readout-detail"),
 		);
 	}
 
 	let on_reset = Arc::new(on_reset);
+	let compact_reset = matches!(
+		model.state,
+		ReadoutState::Pushed | ReadoutState::FlippedPastEdge
+	);
 	let actions = match model.state {
 		ReadoutState::AtReported => None,
 		ReadoutState::FlippedInside => {
@@ -315,7 +326,7 @@ pub fn Readout(
 			)
 		}
 		ReadoutState::Pushed | ReadoutState::FlippedPastEdge => {
-			Some(View().class("flex-row pt-2").child({
+			Some(View().class("flex-row").child({
 				let reset = Arc::clone(&on_reset);
 				ActionButton(
 					"Back to reported".into(),
@@ -329,15 +340,39 @@ pub fn Readout(
 	};
 
 	View()
+		.class(if model.state.is_moved() {
+			"relative gap-1 px-2 py-1.5 min-[760px]:gap-2 min-[760px]:p-3"
+		} else {
+			"relative gap-2 p-2"
+		})
 		.test_id("readout")
+		.child(if model.state.is_moved() {
+			ink::dashed_slip()
+		} else {
+			ink::frame(390.0, 180.0, ink::NOTE, 739, None)
+		})
+		.children(model.state.is_moved().then(|| {
+			View()
+				.class("flex-row items-center justify-between gap-2")
+				.child(Text("Your push").class(classes(&[Step::Xs.class(), Tone::Ink.class()])))
+				.children(compact_reset.then(|| actions.clone()).flatten())
+		}))
 		.child(
 			View()
-				.class("flex-row items-start gap-3")
+				.class("flex-row items-center gap-2")
 				.aria_live(leptoskit::native::Live::Polite)
-				.child(PlumbBob(model.verdict, 64, Some(model.lean)))
+				.child(
+					bob::bob(model.verdict, 67, Some(model.lean), model.state.is_moved())
+						.class("min-[760px]:hidden"),
+				)
+				.child(
+					bob::bob(model.verdict, 96, Some(model.lean), model.state.is_moved())
+						.class("hidden min-[760px]:flex"),
+				)
 				.child(text),
 		)
-		.children(actions)
+		.child(explanation)
+		.children((!compact_reset).then_some(actions).flatten())
 }
 
 #[cfg(test)]
@@ -416,13 +451,13 @@ mod tests {
 	#[test]
 	fn at_reported_it_shows_the_bob_chip_metric_and_one_sentence_with_no_buttons() {
 		let (tester, ..) = mounted(at_reported());
-		tester.get_by_text("Holds").expect("the chip");
+		tester.find(&Finder::label("Holds")).expect("the chip");
 		assert_eq!(
 			tester
-				.find(&Finder::test_id("readout-metric"))
+				.find(&Finder::label("1.07"))
 				.expect("metric")
 				.props
-				.text
+				.accessibility_label
 				.as_deref(),
 			Some("1.07")
 		);
@@ -448,7 +483,7 @@ mod tests {
 		model.headline = "Still strained. It only breaks if the crosswind was 20 km/h stronger than reported. That is still possible, so the uncertainty is real.".into();
 		let (mut tester, saves, resets) = mounted(model);
 		tester
-			.get_by_text("Strained")
+			.find(&Finder::label("Strained"))
 			.expect("the chip follows the verdict");
 		assert!(
 			tester
@@ -596,4 +631,14 @@ mod tests {
 			}
 		}
 	}
+}
+
+/// Keeps the computed baseline visible alongside a reader's push.
+#[component]
+pub fn ReportedFinding(verdict: Verdict, metric: String) -> Element {
+	View()
+		.class("flex-row flex-wrap items-center gap-2")
+		.child(Text("As reported").class(classes(&[Step::Xs.class(), Tone::Ink.class()])))
+		.child(verdict_chip(verdict, false, false))
+		.child(Text(metric).class(classes(&[Step::Sm.class(), Tone::Ink.class()])))
 }

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Plumb globe</title>
+  <meta name="atlas-base" content="http://127.0.0.1:3101/_leptoskit/services/atlas">
   <link rel="icon" href="data:,">
 
   <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types">
@@ -81,7 +82,7 @@
     label { font-weight: 500; }
     .time-control { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
     input[type="range"] { width: 100%; margin: 0; accent-color: #93c9fb; }
-    select {
+    select, input[type="date"] {
       margin-inline-start: .45rem;
       padding: .4rem .5rem;
       border: 1px solid #485460;
@@ -92,6 +93,7 @@
     }
     select:focus-visible, input:focus-visible { outline: 2px solid #a4d4fc; outline-offset: 3px; }
     .credits { margin: .6rem 0 0; text-align: center; }
+    #imagery, #coverage { display: block; max-width: 34rem; margin: 0 auto .5rem; text-align: center; text-wrap: balance; }
     #status {
       position: fixed;
       inset: 46% 1rem auto;
@@ -112,7 +114,7 @@
   <header>
     <div>
       <h1>Plumb globe</h1>
-      <p class="sample">Illustrative ascent · 1.4× altitude</p>
+      <p id="sample-label" class="sample">Illustrative ascent · 1.4× altitude</p>
     </div>
     <output id="timing" class="instrument" title="Animation interval and CPU submission time"></output>
   </header>
@@ -127,18 +129,39 @@
     </div>
     <section class="controls" aria-label="Globe controls">
       <div class="time-control">
-        <label for="time">Sun position</label>
-        <output id="utc" class="instrument" for="time">20 Mar 2024 · 15:00 UTC</output>
-        <input id="time" type="range" min="0" max="86340" step="60" value="54000" disabled>
+        <label for="date">UTC date</label>
+        <input id="date" type="date" value="2026-11-13" disabled>
+        <label for="time">UTC time</label>
+        <output id="utc" class="instrument" for="time">22:47 UTC</output>
+        <input id="time" type="range" min="0" max="86340" step="60" value="82020" disabled>
       </div>
+      <div>
       <label for="quality">Quality
         <select id="quality" disabled>
           <option value="high">High</option>
           <option value="low">Low</option>
         </select>
       </label>
+      <label for="look">Place style
+        <select id="look" disabled><option value="plain">Plain</option><option value="sketch">Sketch</option></select>
+      </label>
+      </div>
+      <label for="compare">Compare with UTC date
+        <input id="compare" type="date" disabled>
+      </label>
+      <label for="place">Go to
+        <select id="place" disabled>
+          <option value="">Choose a place</option>
+          <option value="starbase">Starbase</option>
+          <option value="rotterdam">Rotterdam</option>
+          <option value="ben-nevis">Ben Nevis</option>
+          <option value="gulf">Gulf of Mexico</option>
+        </select>
+      </label>
     </section>
-    <p class="credits">Imagery NASA Earth Observatory · Relief GEBCO / BODC</p>
+    <output id="coverage" class="instrument"></output>
+    <output id="imagery" class="instrument" aria-live="polite"></output>
+    <p class="credits">Imagery NASA GIBS / Earth Observatory · Relief GEBCO / BODC</p>
   </footer>
 </body>
 </html>

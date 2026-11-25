@@ -10,23 +10,29 @@
 //!
 //! All logic lives in [`DialState`]; this file only draws it.
 
+use std::sync::Arc;
+
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit_skribble::ink::layer;
+use leptoskit_skribble::skribble_core::InkDrawing;
+use leptoskit_skribble::skribble_core::InkScaling;
+use plumb_engine::Verdict;
 
-use super::controls::Pill;
+use super::bob;
 use super::dial_state::DialState;
 use super::dial_state::PresetKind;
 use super::dial_state::SEGMENTS;
-use super::dial_state::Zone;
 use super::icon::Glyph;
 use super::icon::Icon;
+use super::ink;
 use super::theme::Radius;
 use super::theme::Step;
-use super::theme::Timing;
 use super::theme::Tone;
 use super::theme::Weight;
 use super::theme::classes;
 use super::theme::color;
+use super::verdict;
 
 /// A 44 × 44 stepper on the end of the track.
 fn stepper(
@@ -36,15 +42,47 @@ fn stepper(
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	Pressable(label)
-		.class(classes(&[
-			"items-center justify-center w-11 h-11 border",
-			Radius::Xl.class(),
-			color::LINE.border,
-			color::SURFACE.bg,
-		]))
+		.class("items-center justify-center w-11 h-11")
 		.test_id(test_id)
 		.on_press(on_press)
-		.child(Icon(glyph, 20, Tone::Ink))
+		.child(
+			View()
+				.class("relative w-8 h-8 items-center justify-center")
+				.child(ink::ellipse(32.0, 32.0, ink::THEME.ink(), None, 21))
+				.child(Icon(glyph, 20, Tone::Ink)),
+		)
+}
+
+fn preset_button(
+	label: &str,
+	name: &str,
+	value: Option<String>,
+	active: bool,
+	busy: bool,
+	on_press: impl Fn() + Send + Sync + 'static,
+) -> Element {
+	let fill = if active {
+		color::SURFACE_2
+	} else {
+		color::SURFACE
+	};
+	Pressable(label)
+		.class("relative min-h-11 px-2 py-1 justify-center items-center")
+		.aria_pressed(active)
+		.aria_busy(busy)
+		.aria_description(value.clone().unwrap_or_default())
+		.on_press(on_press)
+		.child(ink::frame(
+			108.0,
+			46.0,
+			ink::CONTROL,
+			ink::seed(label),
+			Some(ink::tone(fill)),
+		))
+		.child(Text(name).class(classes(&[Step::Sm.class(), Tone::Ink.class()])))
+		.children(
+			value.map(|value| Text(value).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))),
+		)
 }
 
 /// The legend under "Try to break it": the reported tick, the possible zone and the beyond zone,
@@ -60,15 +98,13 @@ pub fn DialLegend() -> Element {
 	let zone = |fill: super::theme::Token| {
 		View().class(classes(&["w-3 h-3", Radius::Sm.class(), fill.bg]))
 	};
-	View()
+	let legend = View()
 		.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
-		.test_id("dial-legend")
-		.child(item(
-			View().class(classes(&["w-[3px] h-3", color::INK_2.bg])),
-			"reported",
-		))
-		.child(item(zone(color::ZONE_POSSIBLE), "possible"))
-		.child(item(zone(color::ZONE_BEYOND), "beyond"))
+		.test_id("dial-legend");
+	legend.children(verdict::ALL.into_iter().map(|code| {
+		let style = verdict::style(code);
+		item(zone(style.wash), style.word)
+	}))
 }
 
 /// The key a dial's track answers to: how many grid lines it moves, or `None` for any other key.
@@ -86,6 +122,165 @@ fn key_steps(key: &str) -> Option<i32> {
 /// holds. `id` prefixes every test id (`{id}-seg-3`, `{id}-plus`, `{id}-preset-limit`).
 #[component]
 pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
+	dial(state, id, None)
+}
+
+/// A verdict evaluated at the exact value of one ruler stop.
+#[derive(Clone, Copy)]
+pub struct Sample {
+	pub value: f64,
+	pub verdict: Option<Verdict>,
+}
+
+/// Partial results of varying one input while holding the others fixed.
+#[derive(Clone)]
+pub struct Ruler {
+	pub samples: Vec<Sample>,
+	pub pending: bool,
+	pub unavailable: bool,
+}
+
+impl Ruler {
+	#[cfg(all(
+		target_arch = "wasm32",
+		feature = "hydrate",
+		not(feature = "extension")
+	))]
+	pub fn checking() -> Self {
+		Self {
+			samples: Vec::new(),
+			pending: true,
+			unavailable: false,
+		}
+	}
+
+	pub fn unavailable() -> Self {
+		Self {
+			samples: Vec::new(),
+			pending: false,
+			unavailable: true,
+		}
+	}
+
+	fn message(&self) -> &'static str {
+		if self.pending {
+			"Checking verdicts… Unmarked settings have not been checked."
+		} else if self.unavailable {
+			"Verdict zones are unavailable here. The bracket shows the documented range."
+		} else {
+			"Each coloured mark is a checked setting. Unmarked values have no computed verdict."
+		}
+	}
+}
+
+fn ruler_ink(dial: &DialState, ruler: Option<&Ruler>) -> Element {
+	use std::fmt::Write as _;
+	let spec = dial.spec();
+	let mut key = format!(
+		"ruler/{}/{}/{}/{}/{}",
+		spec.min, spec.max, spec.reported, spec.possible_low, spec.possible_high
+	);
+	for sample in ruler.into_iter().flat_map(|ruler| &ruler.samples) {
+		let _ = write!(key, "/{}:{:?}", sample.value, sample.verdict);
+	}
+	ink::cached(key, || draw_ruler(dial, ruler))
+}
+
+fn draw_ruler(dial: &DialState, ruler: Option<&Ruler>) -> Element {
+	let mut drawing = InkDrawing::new(300.0, 44.0, InkScaling::Stretch);
+	let spec = dial.spec();
+	let x = |value| 3.0 + 294.0 * spec.fraction(value);
+	let low = x(spec.possible_low);
+	let high = x(spec.possible_high);
+	let mut hatching = String::new();
+	for tick in (5..291).step_by(6).map(f64::from) {
+		if tick + 4.0 < low || tick > high {
+			hatching.push_str(&format!("M{tick} 40l4 -6"));
+		}
+	}
+	drawing.push_stroke(hatching, ink::THEME.muted_ink(), 0.7);
+
+	let checked = |index| {
+		let value = dial.segment_value(index);
+		ruler?
+			.samples
+			.iter()
+			.find(|sample| sample.value.to_bits() == value.to_bits())?
+			.verdict
+	};
+	let stop = |index| 2.8 + 294.4 * index as f64 / SEGMENTS as f64;
+	for verdict in verdict::ALL {
+		let mut fill = String::new();
+		let mut start = None;
+		for index in 0..=SEGMENTS {
+			if index < SEGMENTS && checked(index) == Some(verdict) {
+				start.get_or_insert(index);
+			} else if let Some(first) = start.take() {
+				fill.push_str(&format!(
+					"M{:.2} 10.5H{:.2}V28.5H{:.2}Z",
+					stop(first),
+					stop(index),
+					stop(first)
+				));
+			}
+		}
+		if !fill.is_empty() {
+			drawing.push_fill(fill, ink::tone(verdict::style(verdict).wash));
+		}
+	}
+
+	drawing.push_stroke(
+		"M2 10Q75 9 148 10T298 10L298 29Q224 30 146 29T2 29Z".into(),
+		ink::THEME.ink(),
+		ink::CONTROL,
+	);
+	drawing.push_stroke(
+		format!("M{low:.2} 35v5l{:.2} 0v-5", high - low),
+		ink::THEME.muted_ink(),
+		ink::NOTE,
+	);
+	drawing.push_stroke(
+		format!("M{:.2} 3v28", x(spec.reported)),
+		ink::THEME.ink(),
+		ink::CONTROL,
+	);
+	layer(&drawing)
+}
+
+/// Handlers for a dial that drives a model and can search for a crossing.
+#[derive(Clone)]
+pub struct DialActions {
+	pub changed: Arc<dyn Fn() + Send + Sync>,
+	pub preset: Arc<dyn Fn(PresetKind) + Send + Sync>,
+	pub flip_label: &'static str,
+	pub finding: Option<PresetKind>,
+	pub limit: String,
+	pub flip: String,
+	pub ruler: Option<Ruler>,
+	pub verdict: Option<Verdict>,
+}
+
+/// A live dial with model-backed presets.
+#[component]
+pub fn LiveDial(state: RwSignal<DialState>, id: String, actions: DialActions) -> Element {
+	dial(state, id, Some(actions))
+}
+
+fn update(
+	state: RwSignal<DialState>,
+	edit: impl FnOnce(&mut DialState) -> bool,
+	actions: Option<&DialActions>,
+) {
+	let mut dial = state.get_untracked();
+	if edit(&mut dial) {
+		state.set(dial);
+		if let Some(actions) = actions {
+			(actions.changed)();
+		}
+	}
+}
+
+fn dial(state: RwSignal<DialState>, id: String, actions: Option<DialActions>) -> Element {
 	let dial = state.get();
 	let spec = dial.spec().clone();
 	let status = dial.status();
@@ -114,7 +309,7 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 		.class(classes(&[
 			Step::Xs.class(),
 			if status.is_beyond() {
-				Tone::Breaks.class()
+				Tone::Ink.class()
 			} else {
 				Tone::Ink3.class()
 			},
@@ -127,63 +322,45 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 		.aria_live(leptoskit::native::Live::Polite)
 		.test_id(format!("{id}-status"));
 
-	// The bars the eye reads: possible segments 20 px tall, beyond ones 10 px, so the zones
-	// differ in shape as well as in colour.
-	let bars = dial.segments().into_iter().map(|segment| {
-		let id = &id;
-		let (height, fill) = match segment.zone {
-			Zone::Possible => ("h-5", color::ZONE_POSSIBLE),
-			Zone::Beyond => ("h-[10px]", color::ZONE_BEYOND),
-		};
-		View()
-			.class("flex-1 items-center justify-center h-11 pl-px")
-			// Square, with a 1 px gap, as the prototype draws them.
-			.child(
-				View()
-					.test_id(format!("{id}-bar-{}", segment.index))
-					.class(classes(&["w-full", height, fill.bg])),
-			)
-	});
+	let ruler = actions.as_ref().and_then(|actions| actions.ruler.as_ref());
+	let ruler_message = ruler.map(Ruler::message);
 
-	let reported_tick = View().class(classes(&[
-		&format!(
-			"absolute top-1 w-[2px] h-9 -ml-px left-[{:.2}%]",
-			dial.reported_tick() * 100.0
-		),
-		color::INK_2.bg,
-	]));
-
+	let at = actions
+		.as_ref()
+		.and_then(|actions| actions.verdict)
+		.unwrap_or(Verdict::CantTell);
+	let reported_tick = View()
+		.class("absolute top-0 left-0 w-full h-11")
+		.child(ruler_ink(&dial, ruler));
 	let thumb = View()
-		.class(classes(&[
-			&format!(
-				"absolute top-[9px] w-[26px] h-[26px] -ml-[13px] border-[3px] left-[{:.2}%]",
-				dial.thumb() * 100.0
-			),
-			&Radius::pill(26),
-			color::INK.bg,
-			color::SURFACE.border,
-			Timing::Quick.class(),
-		]))
-		.layout_transition(Timing::Quick.curve())
-		.test_id(format!("{id}-thumb"));
+		.class(format!(
+			"absolute top-[3px] -ml-[9px] left-[{:.2}%]",
+			dial.thumb() * 100.0
+		))
+		.test_id(format!("{id}-thumb"))
+		.child(bob::bob(
+			at,
+			22,
+			Some(bob::Lean::from_utilisation(0.0)),
+			dial.is_moved(),
+		));
 
 	// A transparent layer of 44 px tall pressables over the bars and the thumb, so the thumb
 	// never blocks a tap and no segment is shorter than a touch target.
 	let hits = (0..SEGMENTS).map(|index| {
+		let actions = actions.clone();
 		let target = dial.segment_value(index);
 		Pressable(format!("Set {label} to {}", spec.format(target)))
 			.class("flex-1 h-11")
 			.tab_index(-1)
 			.test_id(format!("{id}-seg-{index}"))
 			.on_press(move || {
-				state.update(|dial| {
-					dial.tap_segment(index);
-				});
+				update(state, |dial| dial.tap_segment(index), actions.as_ref());
 			})
 	});
 
 	let track = View()
-		.class("flex-1 h-11")
+		.class("relative flex-1 h-11")
 		.role(Role::Slider)
 		.aria_label(label.clone())
 		.aria_value_min(spec.display(spec.min))
@@ -193,16 +370,16 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 		.aria_orientation(leptoskit::native::Orientation::Horizontal)
 		.tab_index(0)
 		.test_id(format!("{id}-track"))
-		.on_key(move |key| {
-			let Some(steps) = key_steps(&key.key) else {
-				return EventOutcome::Unhandled;
-			};
-			state.update(|dial| {
-				dial.nudge(steps);
-			});
-			EventOutcome::Handled
+		.on_key({
+			let actions = actions.clone();
+			move |key| {
+				let Some(steps) = key_steps(&key.key) else {
+					return EventOutcome::Unhandled;
+				};
+				update(state, |dial| dial.nudge(steps), actions.as_ref());
+				EventOutcome::Handled
+			}
 		})
-		.child(View().class("flex-row items-center h-11").children(bars))
 		.child(reported_tick)
 		.child(thumb)
 		.child(View().class("absolute inset-0 flex-row").children(hits));
@@ -213,10 +390,9 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 			Glyph::Minus,
 			format!("Decrease {label}"),
 			format!("{id}-minus"),
-			move || {
-				state.update(|dial| {
-					dial.nudge(-1);
-				});
+			{
+				let actions = actions.clone();
+				move || update(state, |dial| dial.nudge(-1), actions.as_ref())
 			},
 		))
 		.child(track)
@@ -224,30 +400,83 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 			Glyph::Plus,
 			format!("Increase {label}"),
 			format!("{id}-plus"),
-			move || {
-				state.update(|dial| {
-					dial.nudge(1);
-				});
+			{
+				let actions = actions.clone();
+				move || update(state, |dial| dial.nudge(1), actions.as_ref())
 			},
 		));
 
-	let presets =
+	let mut presets =
 		View()
 			.class("flex-row flex-wrap gap-x-2")
 			.children(dial.presets().into_iter().map(|preset| {
 				let kind = preset.kind;
+				let actions = actions.clone();
 				let slug = match kind {
 					PresetKind::Reported => "reported",
 					PresetKind::Limit => "limit",
 					PresetKind::Flip => "flip",
 				};
-				Pill(preset.label, preset.active, move || {
-					state.update(|dial| {
-						dial.apply(kind);
-					});
-				})
+				let name = match kind {
+					PresetKind::Reported => "Reported",
+					PresetKind::Limit => {
+						if actions.is_none() && preset.value < spec.reported {
+							"Lowest measured"
+						} else {
+							"Measured edge"
+						}
+					}
+					PresetKind::Flip => {
+						if preset.label.starts_with("Holds") {
+							"First hold"
+						} else {
+							"First break"
+						}
+					}
+				};
+				let busy = actions
+					.as_ref()
+					.is_some_and(|actions| actions.finding == Some(kind));
+				let value = match (&actions, kind) {
+					(Some(actions), PresetKind::Limit) => actions.limit.clone(),
+					_ => dial.preset_text(preset.value),
+				};
+				preset_button(
+					&preset.label,
+					name,
+					Some(value),
+					preset.active,
+					busy,
+					move || {
+						if let Some(actions) = &actions {
+							(actions.preset)(kind);
+						} else {
+							update(state, |dial| dial.apply(kind), None);
+						}
+					},
+				)
 				.test_id(format!("{id}-preset-{slug}"))
 			}));
+
+	if let Some(actions) = actions {
+		let label = actions.flip_label;
+		let busy = actions.finding == Some(PresetKind::Flip);
+		presets = presets.child(
+			preset_button(
+				label,
+				if label == "Holds here" {
+					"First hold"
+				} else {
+					"First break"
+				},
+				Some(actions.flip),
+				false,
+				busy,
+				move || (actions.preset)(PresetKind::Flip),
+			)
+			.test_id(format!("{id}-preset-flip")),
+		);
+	}
 
 	View()
 		.class("px-4 pt-3 pb-2")
@@ -255,6 +484,11 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 		.child(heading)
 		.child(status_line)
 		.child(row)
+		.children(
+			ruler_message.map(|message| {
+				Text(message).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))
+			}),
+		)
 		.child(presets)
 }
 
@@ -498,28 +732,43 @@ mod tests {
 	}
 
 	#[test]
-	fn the_zones_differ_in_height_as_well_as_colour() {
+	fn the_ruler_marks_checked_settings_and_describes_unchecked_ones() {
 		let _owner = crate::ui::testing::owner();
 		let state = thrust_dial();
-		let tester = mounted(state);
-		let segments = state.get().segments();
-		let mut seen = (0, 0);
-		for segment in segments {
-			let bar = tester
-				.find(&Finder::test_id(format!("thrust-bar-{}", segment.index)))
-				.expect("every segment draws a bar");
-			match segment.zone {
-				Zone::Possible => {
-					assert!((bar.frame.height - 20.0).abs() < 0.01, "{segment:?}");
-					seen.0 += 1;
-				}
-				Zone::Beyond => {
-					assert!((bar.frame.height - 10.0).abs() < 0.01, "{segment:?}");
-					seen.1 += 1;
-				}
-			}
-		}
-		assert_eq!(seen, (9, 15));
+		let tester = WidgetTester::new(
+			move || {
+				LiveDial(
+					state,
+					"thrust".into(),
+					DialActions {
+						changed: Arc::new(|| {}),
+						preset: Arc::new(|_| {}),
+						flip_label: "First break",
+						finding: None,
+						limit: "Compute value".into(),
+						flip: "Compute value".into(),
+						ruler: Some(Ruler {
+							samples: vec![Sample {
+								value: 2_300_000.0,
+								verdict: Some(Verdict::Holds),
+							}],
+							pending: true,
+							unavailable: false,
+						}),
+						verdict: Some(Verdict::Holds),
+					},
+				)
+			},
+			390.0,
+			400.0,
+		)
+		.unwrap();
+		assert!(
+			tester
+				.get_by_text("Checking verdicts… Unmarked settings have not been checked.")
+				.is_ok()
+		);
+		assert!(tester.find(&Finder::test_id("thrust-track")).is_ok());
 	}
 
 	#[test]

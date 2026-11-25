@@ -27,7 +27,28 @@ pub use overlay::Ring;
 pub use overlay::StrokeStyle;
 
 mod atmosphere;
+#[path = "../../plumb_atlas/src/feature_wire.rs"]
+mod feature_wire;
+mod imagery;
+mod imagery_atlas;
+mod imagery_swath;
+mod place;
+mod place_mesh;
+mod place_render;
+pub use place::FeatureCoverage;
+pub use place::PlaceCoverage;
+pub use place::PlaceHeight;
+pub use place::PlaceStyle;
+pub use place::PlaceTile;
+pub use place::PlaceTileData;
 mod render;
+
+pub use imagery::ImageryLayer;
+pub use imagery::ImageryRequests;
+pub use imagery::ImagerySource;
+pub use imagery::Observation;
+pub use imagery::TileAddress;
+pub use imagery::TileRequest;
 mod stars;
 
 pub use render::Globe;
@@ -39,4 +60,10 @@ pub use render::TextureSet;
 pub mod web;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web_imagery;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web_anchors;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web_places;

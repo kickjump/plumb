@@ -10,6 +10,8 @@ use leptoskit::db::Json;
 use leptoskit::db::Query;
 #[cfg(feature = "server")]
 use leptoskit::db::Read;
+#[cfg(feature = "server")]
+use leptoskit::server::tokio;
 use leptoskit_rpc as rpc;
 #[cfg(feature = "server")]
 use plumb_db::Case;
@@ -19,6 +21,10 @@ use plumb_db::NewSavedBreak;
 use plumb_db::SavedBreak as BreakRow;
 #[cfg(feature = "server")]
 use plumb_engine::EngineError;
+#[cfg(feature = "server")]
+use plumb_engine::Finding;
+#[cfg(feature = "server")]
+use plumb_engine::Inputs;
 #[cfg(feature = "server")]
 use plumb_engine::Verdict;
 #[cfg(feature = "server")]
@@ -34,7 +40,7 @@ use plumb_shared::records::SavedBreak;
 #[cfg(feature = "server")]
 use plumb_shared::validation;
 
-/// Saves a set of inputs that breaks or rescues a check.
+/// Saves inputs that the server verifies break or rescue a check.
 #[rpc::api(tag = "breaks")]
 #[rpc::mutation]
 pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<SavedBreak> {
@@ -42,19 +48,12 @@ pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<
 	validation::optional_text("note", input.note.as_deref(), 2000).map_err(super::invalid)?;
 	let case = super::cases::find(cx.tx(), &input.case_slug).await?;
 	let check = physics(&case, &input.claim_id)?;
-	let baseline = super::cases::compute(check)?.verdict;
-	let inputs = check.inputs.clone().merged(&input.inputs);
-	let finding = evaluate(check.instrument, &inputs).map_err(invalid_inputs)?;
-
-	if !matches!(
-		(baseline, finding.verdict),
-		(Verdict::Holds | Verdict::Strained, Verdict::Breaks) | (Verdict::Breaks, Verdict::Holds)
-	) {
-		return Err(rpc::Error::invalid(
-			"inputs: expected a break or a result that makes a broken claim hold",
-		));
-	}
-
+	let finding = {
+		let check = check.clone();
+		tokio::task::spawn_blocking(move || verify_break(&check, &input.inputs))
+			.await
+			.map_err(|_| rpc::Error::server("could not verify the break"))??
+	};
 	let within_plausible = finding.inputs.0.iter().all(|(key, value)| {
 		check.assumptions.get(key).is_some_and(|assumption| {
 			(assumption.plausible.low..=assumption.plausible.high).contains(value)
@@ -115,6 +114,25 @@ pub async fn list_breaks(
 		items,
 		next_offset: page.next_offset,
 	})
+}
+
+#[cfg(feature = "server")]
+fn verify_break(check: &PhysicsCheck, submitted: &Inputs) -> rpc::Result<Finding> {
+	let inputs = check.inputs.clone().merged(submitted);
+	// The engine validates and resolves every input before running the model.
+	let finding = evaluate(check.instrument, &inputs).map_err(invalid_inputs)?;
+	let baseline = super::cases::compute(check)?.verdict;
+
+	if !matches!(
+		(baseline, finding.verdict),
+		(Verdict::Holds | Verdict::Strained, Verdict::Breaks) | (Verdict::Breaks, Verdict::Holds)
+	) {
+		return Err(rpc::Error::invalid(
+			"inputs: expected a break or a result that makes a broken claim hold",
+		));
+	}
+
+	Ok(finding)
 }
 
 #[cfg(feature = "server")]
