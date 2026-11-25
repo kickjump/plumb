@@ -55,6 +55,62 @@ fn sound_inputs() -> String {
 }
 
 #[test]
+fn fixed_input_robustness_uses_the_same_explanation_on_the_cli() {
+	let output = bin()
+		.args([
+			"check",
+			"robustness",
+			"sound.arrival",
+			"--inputs-json",
+			&sound_inputs(),
+			"--samples",
+			"10",
+		])
+		.output()
+		.unwrap();
+	assert!(output.status.success());
+	let text = String::from_utf8(output.stdout).unwrap();
+	assert!(text.contains("No inputs varied. This run says nothing about robustness."));
+	assert!(!text.contains("Share holding"), "{text}");
+}
+
+#[test]
+fn robustness_explains_assumptions_when_the_starting_combination_cannot_be_evaluated() {
+	let output = bin()
+		.args([
+			"check",
+			"robustness",
+			"sound.arrival",
+			"--inputs-json",
+			&sound_inputs(),
+			"-i",
+			"distance=0",
+			"-i",
+			"delay=0",
+			"--range",
+			"distance=100,200,300",
+			"--samples",
+			"3",
+			"--json",
+		])
+		.output()
+		.unwrap();
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let result: RobustnessOutput = serde_json::from_slice(&output.stdout).unwrap();
+	assert!(result.baseline.baseline_error.is_some());
+	assert!(result.baseline.assumptions.iter().any(|assumption| {
+		assumption
+			.text
+			.contains("Model assumptions can differ between combinations")
+	}));
+	assert_eq!(result.robustness.samples, 3);
+}
+
+#[test]
 fn instruments_list_and_describe_discover_dynamically() {
 	let expected = catalogue();
 

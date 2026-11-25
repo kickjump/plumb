@@ -308,6 +308,7 @@ mod tests {
 	#[test]
 	fn token_requires_secure_transport_and_debug_redacts_it() {
 		assert!(ServerConfig::new("http://example.test", Some(TOKEN.into())).is_err());
+		assert!(ServerConfig::new("http://localhost", Some(TOKEN.into())).is_err());
 		for url in ["https://example.test", "http://127.0.0.1", "http://[::1]"] {
 			let config = ServerConfig::new(url, Some(TOKEN.into())).unwrap();
 			assert!(!format!("{config:?}").contains(TOKEN));
