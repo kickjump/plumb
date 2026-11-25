@@ -5,12 +5,16 @@
 //! verdicts, and for "fits" and "doesn't fit".
 
 use leptoskit::prelude::*;
+use leptoskit_skribble::ink::layer;
+use leptoskit_skribble::skribble_core::InkDrawing;
+use leptoskit_skribble::skribble_core::InkScaling;
 use plumb_engine::Verdict;
 
 use super::bob::PlumbBob;
+use super::ink;
+use super::lettering;
 use super::theme::Token;
 use super::theme::Tone;
-use super::theme::classes;
 use super::theme::color;
 
 /// The words and colours of one verdict.
@@ -78,24 +82,80 @@ pub const ALL: [Verdict; 4] = [
 /// A chip is never a button; the row around it is.
 #[component]
 pub fn VerdictChip(verdict: Verdict) -> Element {
+	verdict_chip(verdict, false, true)
+}
+
+pub(super) fn verdict_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
+	ink::cached(format!("stamp/{verdict:?}/{pushed}/{with_bob}"), || {
+		draw_chip(verdict, pushed, with_bob)
+	})
+}
+
+const SWIPE: &str = "M1 8Q5 4 17 4Q52 1 83 3L97 5L99 9L97 14L100 17L95 23Q73 26 36 25L9 25L2 23L4 19L0 17L3 12Z M4 26Q33 27 75 26L94 25L83 28L23 28Z";
+
+fn draw_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
 	let look = style(verdict);
+	let accent = ink::tone(look.wash);
+	let unknown = verdict == Verdict::CantTell;
+	let mut swipe = InkDrawing::new(100.0, 28.0, InkScaling::Stretch);
+	if unknown {
+		swipe.push_fill("M2 4L97 3L99 24L1 25Z".into(), ink::THEME.paper());
+		let outline = "M2 4L10 4M15 4L23 4M28 4L36 4M41 4L49 4M54 4L62 4M67 4L75 4M80 4L88 4M93 4L97 4M98 8L98 15M98 20L98 25M93 25L85 25M80 25L72 25M67 25L59 25M54 25L46 25M41 25L33 25M28 25L20 25M15 25L7 25M2 25L2 20M2 15L2 8";
+		swipe.push_stroke(outline.into(), ink::THEME.ink(), ink::NOTE);
+	} else if pushed {
+		let faint = |mut colour: leptoskit_skribble::colorway::Rgba| {
+			colour.alpha = 55;
+			colour
+		};
+		swipe.push_fill(
+			SWIPE.into(),
+			leptoskit_skribble::Tone {
+				light: faint(accent.light),
+				dark: faint(accent.dark),
+			},
+		);
+		let hatching = (0..17)
+			.map(|i| {
+				let x = 5.0 + f64::from(i) * 5.0;
+				format!("M{x:.1} 22L{:.1} 6", x + 8.0)
+			})
+			.collect();
+		swipe.push_stroke(hatching, accent, 2.3);
+		swipe.push_stroke("M8 25Q44 28 88 25".into(), accent, 1.0);
+	} else {
+		swipe.push_fill(SWIPE.into(), accent);
+		swipe.push_stroke(
+			"M3 7Q31 4 62 4M57 25Q81 25 97 22".into(),
+			ink::THEME.paper(),
+			0.8,
+		);
+	}
+
+	let name = if pushed || unknown {
+		color::INK
+	} else {
+		color::SWIPE_INK
+	};
+	let word = if pushed && !unknown {
+		lettering::haloed(look.word.into(), 18, name)
+	} else {
+		lettering::lettering(look.word.into(), 18, name)
+	};
 	View()
-		.class(classes(&[
-			"flex-row items-center self-start h-7 pl-1 pr-[10px] gap-1 rounded-[14px]",
-			look.wash.bg,
-		]))
+		.class("flex-row items-center self-start h-7 gap-1")
 		.test_id("verdict-chip")
-		.child(PlumbBob(verdict, 24, None))
-		.child(Text(look.word).class(classes(&[
-			"text-[13px] leading-4 font-semibold",
-			look.colour.text,
-		])))
+		.children(with_bob.then(|| PlumbBob(verdict, 24, None)))
+		.child(
+			View()
+				.class("relative items-center justify-center h-7 px-2")
+				.child(layer(&swipe))
+				.child(word),
+		)
 }
 
 #[cfg(test)]
 mod tests {
 	use leptoskit_testing::Finder;
-	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 
 	use super::*;
@@ -116,7 +176,7 @@ mod tests {
 			let tester = WidgetTester::new(move || VerdictChip(verdict), 390.0, 200.0)
 				.expect("the chip lays out");
 			tester
-				.get_by_text(verdict.label())
+				.find(&Finder::label(verdict.label()))
 				.unwrap_or_else(|error| panic!("{verdict:?}: {error}"));
 		}
 	}

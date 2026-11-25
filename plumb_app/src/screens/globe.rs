@@ -5,9 +5,9 @@ use plumb_shared::case::Place;
 use crate::globe::Availability;
 use crate::globe::GlobeHandle;
 use crate::globe::Overlay;
-use crate::globe::Pin;
 use crate::globe::Position;
 use crate::globe::Scene;
+use crate::globe::Tone;
 use crate::globe::geometry;
 use crate::ui::sheet::Detent;
 
@@ -44,20 +44,24 @@ pub(super) fn scene(
 
 pub(super) fn add_pin(scene: &mut Scene, place: &Place) {
 	let position = position(place);
-	let overlap = scene
-		.pins
-		.iter()
-		.filter(|pin| pin.position == position)
-		.count();
-	scene.pins.push(Pin {
-		position,
-		offset: [overlap as f64 * 30.0, 0.0],
-	});
+	scene.pins.push(position);
 	scene.positions.push(position);
 }
 
 pub(super) fn add_finding(scene: &mut Scene, finding: &Finding) {
-	for labelled in geometry::overlays(&finding.geometry, finding.verdict) {
+	add_claim_finding(scene, finding, false);
+}
+
+pub(super) fn add_claim_finding(scene: &mut Scene, finding: &Finding, pushed: bool) {
+	for mut labelled in geometry::overlays(&finding.geometry, finding.verdict) {
+		if pushed && let Overlay::Path { tone, .. } = &mut labelled.overlay {
+			*tone = match *tone {
+				Tone::Holds => Tone::PushedHolds,
+				Tone::Strained => Tone::PushedStrained,
+				Tone::Breaks => Tone::PushedBreaks,
+				other => other,
+			};
+		}
 		match &labelled.overlay {
 			Overlay::Dot { position, .. } => scene.positions.push(*position),
 			Overlay::Ring {

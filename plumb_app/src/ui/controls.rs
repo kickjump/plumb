@@ -9,14 +9,17 @@ use std::sync::Arc;
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit_skribble::ButtonVariant;
+use leptoskit_skribble::WiredButton;
+use leptoskit_skribble::WiredDivider;
 
 use super::icon::Glyph;
 use super::icon::Icon;
+use super::ink;
 use super::theme::Radius;
 use super::theme::Step;
 use super::theme::Timing;
 use super::theme::Tone;
-use super::theme::Weight;
 use super::theme::classes;
 use super::theme::color;
 
@@ -41,28 +44,20 @@ pub fn ActionButton(
 	enabled: bool,
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
-	let (fill, outline, ink) = match kind {
-		ButtonKind::Primary => (color::INK, color::INK, Tone::OnInk),
-		ButtonKind::Secondary => (color::SURFACE, color::EDGE, Tone::Ink),
-		ButtonKind::Quiet => (color::SURFACE, color::LINE, Tone::Ink),
+	let variant = if kind == ButtonKind::Primary {
+		ButtonVariant::Primary
+	} else {
+		ButtonVariant::Secondary
 	};
-	Pressable(label.clone())
-		.class(classes(&[
-			"flex-row items-center justify-center min-h-11 px-4 border",
-			Radius::Xl.class(),
-			fill.bg,
-			outline.border,
-			Timing::Press.class(),
-			if enabled { "" } else { "opacity-40" },
-		]))
-		.enabled(enabled)
+	WiredButton::builder()
+		.seed(ink::seed(&label))
+		.label(label)
+		.variant(variant)
+		.disabled(!enabled)
+		.theme(ink::THEME)
 		.on_press(on_press)
-		.child(Text(label).class(classes(&[
-			Step::Base.class(),
-			Weight::Semibold.class(),
-			"text-center",
-			ink.class(),
-		])))
+		.build()
+		.class(Timing::Press.class())
 }
 
 /// A 44 × 44 round button that holds one icon, such as back, close or share.
@@ -91,20 +86,22 @@ pub fn Pill(label: String, selected: bool, on_press: impl Fn() + Send + Sync + '
 
 /// The pressable and the pill inside it, before any role or handler.
 fn pill_pressable(name: &str, shown: &str, selected: bool) -> Element {
-	let (fill, outline, ink) = if selected {
-		(color::INK, color::INK, Tone::OnInk)
+	let fill = if selected {
+		color::SURFACE_2
 	} else {
-		(color::SURFACE, color::LINE, Tone::Ink)
+		color::SURFACE
 	};
 	Pressable(name).class("justify-center min-h-11").child(
 		View()
-			.class(classes(&[
-				"flex-row items-center h-9 px-3 border",
-				&Radius::pill(36),
-				fill.bg,
-				outline.border,
-			]))
-			.child(Text(shown).class(classes(&[Step::Sm.class(), ink.class()]))),
+			.class("relative flex-row items-center h-9 px-3")
+			.child(ink::frame(
+				92.0,
+				36.0,
+				ink::CONTROL,
+				ink::seed(name),
+				Some(ink::tone(fill)),
+			))
+			.child(Text(shown).class(classes(&[Step::Sm.class(), Tone::Ink.class()]))),
 	)
 }
 
@@ -180,17 +177,14 @@ pub fn PillGroup(
 /// A 1 px rule in `line`. `inset` indents it from the left, to line up with text.
 #[component]
 pub fn Divider(inset: u32) -> Element {
-	View()
-		.class(classes(&[
-			"h-px",
-			color::LINE.bg,
-			&if inset == 0 {
-				String::new()
-			} else {
-				format!("ml-[{inset}px]")
-			},
-		]))
-		.role(Role::Separator)
+	WiredDivider::builder()
+		.seed(i64::from(inset) + 1)
+		.theme(leptoskit_skribble::Theme {
+			stroke_width: ink::NOTE,
+			..ink::THEME
+		})
+		.build()
+		.class(format!("ml-[{inset}px]"))
 }
 
 /// A placeholder bar for content that is loading: `surface-2`, rounded, `width_percent` of its
@@ -327,14 +321,14 @@ mod tests {
 	}
 
 	#[test]
-	fn dividers_and_skeletons_are_one_pixel_and_sized_boxes() {
+	fn dividers_and_skeletons_keep_their_insets_and_sizes() {
 		let tester = tester(|| {
 			View()
 				.child(Divider(56).test_id("rule"))
 				.child(Skeleton(60, 24).test_id("bar"))
 		});
 		let rule = tester.find(&Finder::test_id("rule")).expect("rule");
-		assert!((rule.frame.height - 1.0).abs() < 0.01 && (rule.frame.x - 56.0).abs() < 0.01);
+		assert!((rule.frame.height - 12.0).abs() < 0.01 && (rule.frame.x - 56.0).abs() < 0.01);
 		let bar = tester.find(&Finder::test_id("bar")).expect("bar");
 		assert!((bar.frame.height - 24.0).abs() < 0.01);
 		assert!((bar.frame.width - 234.0).abs() < 1.0, "{:?}", bar.frame);
