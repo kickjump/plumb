@@ -12,6 +12,9 @@
 //!   endpoints.
 
 pub mod elevation;
+#[cfg(feature = "service")]
+pub mod feature_tiles;
+pub mod feature_wire;
 pub mod gibs;
 #[cfg(feature = "service")]
 pub mod http_client;
