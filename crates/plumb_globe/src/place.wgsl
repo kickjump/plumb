@@ -53,9 +53,9 @@ fn geographic_angles(physical: vec3f) -> vec2f {
     let polar = frame.right.w;
     let eccentricity = 1.0 - polar * polar;
     let p = length(physical.xy);
-    let auxiliary = atan2(physical.z, polar * p);
-    let s = sin(auxiliary);
-    let c = cos(auxiliary);
+    let auxiliary = normalize(vec2f(polar * p, physical.z));
+    let c = auxiliary.x;
+    let s = auxiliary.y;
     let latitude = atan2(physical.z + eccentricity * RADIUS_M / polar * s * s * s,
         p - eccentricity * RADIUS_M * c * c * c);
     return vec2f(atan2(physical.y, physical.x), latitude);
