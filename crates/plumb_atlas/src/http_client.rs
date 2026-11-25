@@ -168,6 +168,9 @@ pub struct PoliteHttpClient {
 	client: Client,
 	config: HttpClientConfig,
 	host_semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+	host_min_intervals: Arc<Mutex<HashMap<String, Duration>>>,
+	host_last_attempt:
+		Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>>>>,
 	network_requests: Arc<AtomicU64>,
 }
 
@@ -195,17 +198,32 @@ impl PoliteHttpClient {
 			client,
 			config,
 			host_semaphores: Arc::new(Mutex::new(HashMap::new())),
+			host_min_intervals: Arc::new(Mutex::new(HashMap::new())),
+			host_last_attempt: Arc::new(Mutex::new(HashMap::new())),
 			network_requests: Arc::new(AtomicU64::new(0)),
 		})
 	}
 
-	/// Creates a client with default polite settings.
+	/// Creates a client with default polite settings, including GDELT's
+	/// documented 5-second request spacing.
 	///
 	/// # Errors
 	///
 	/// Returns an error if the cache directory or HTTP client cannot be initialized.
 	pub fn with_defaults() -> Result<Self, HttpError> {
-		Self::new(HttpClientConfig::default_config()?)
+		let client = Self::new(HttpClientConfig::default_config()?)?;
+		// GDELT DOC 2.0 asks callers to limit requests to at most one every 5 seconds.
+		client.set_host_min_interval("api.gdeltproject.org", Duration::from_millis(6_200));
+		Ok(client)
+	}
+
+	/// Configures a minimum delay between outbound network attempts to `host`.
+	pub fn set_host_min_interval(&self, host: impl Into<String>, interval: Duration) {
+		let mut guard = self
+			.host_min_intervals
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		guard.insert(host.into().to_ascii_lowercase(), interval);
 	}
 
 	/// Returns the configured raw-response cache directory.
@@ -281,7 +299,7 @@ impl PoliteHttpClient {
 		}
 
 		let entry = self
-			.send_with_retries(&method, url, content_type, body)
+			.send_with_retries(&host, &method, url, content_type, body)
 			.await?;
 		write_cache_entry(
 			&body_path,
@@ -301,14 +319,17 @@ impl PoliteHttpClient {
 
 	async fn send_with_retries(
 		&self,
+		host: &str,
 		method: &Method,
 		url: &str,
 		content_type: Option<&str>,
 		body: Option<&[u8]>,
 	) -> Result<CachedHttpResponse, HttpError> {
 		let mut last_error: Option<HttpError> = None;
+		let min_interval = self.host_min_interval(host);
 
 		for attempt in 1..=self.config.max_attempts {
+			self.pace_host(host, min_interval).await;
 			self.network_requests.fetch_add(1, Ordering::Relaxed);
 			let mut req = self.client.request(method.clone(), url);
 
@@ -334,6 +355,7 @@ impl PoliteHttpClient {
 								message: error.to_string(),
 							}
 						})?;
+						self.record_host_completion(host, min_interval).await;
 						return Ok(CachedHttpResponse {
 							status: status.as_u16(),
 							body: bytes.to_vec(),
@@ -350,6 +372,7 @@ impl PoliteHttpClient {
 						.chars()
 						.take(240)
 						.collect::<String>();
+					self.record_host_completion(host, min_interval).await;
 
 					let err = HttpError::HttpStatus {
 						status: status.as_u16(),
@@ -362,7 +385,7 @@ impl PoliteHttpClient {
 					}
 
 					last_error = Some(err);
-					let delay = self.backoff_delay(attempt, retry_after);
+					let delay = self.retry_delay_for_host(attempt, retry_after, min_interval);
 					tokio::time::sleep(delay).await;
 				}
 				Err(error) => {
@@ -390,6 +413,72 @@ impl PoliteHttpClient {
 				message: "request failed without response".to_owned(),
 			}
 		}))
+	}
+
+	fn host_min_interval(&self, host: &str) -> Option<Duration> {
+		let guard = self
+			.host_min_intervals
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		guard.get(host).copied()
+	}
+
+	fn retry_delay_for_host(
+		&self,
+		attempt: u32,
+		retry_after: Option<Duration>,
+		min_interval: Option<Duration>,
+	) -> Duration {
+		let mut delay = self.backoff_delay(attempt, retry_after);
+		if let Some(interval) = min_interval {
+			let scaled = interval
+				.saturating_mul(1_u32 << attempt.saturating_sub(1).min(3))
+				.min(Duration::from_secs(30));
+			delay = delay.max(scaled);
+		}
+		delay
+	}
+
+	fn host_attempt_slot(
+		&self,
+		host: &str,
+	) -> Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>> {
+		let mut guard = self
+			.host_last_attempt
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		Arc::clone(
+			guard
+				.entry(host.to_owned())
+				.or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None))),
+		)
+	}
+
+	async fn pace_host(&self, host: &str, min_interval: Option<Duration>) {
+		let Some(interval) = min_interval else {
+			return;
+		};
+		if interval.is_zero() {
+			return;
+		}
+		let slot = self.host_attempt_slot(host);
+		let mut last = slot.lock().await;
+		if let Some(prev) = *last {
+			let elapsed = prev.elapsed();
+			if elapsed < interval {
+				tokio::time::sleep(interval - elapsed).await;
+			}
+		}
+		*last = Some(tokio::time::Instant::now());
+	}
+
+	async fn record_host_completion(&self, host: &str, min_interval: Option<Duration>) {
+		if min_interval.is_none_or(|d| d.is_zero()) {
+			return;
+		}
+		let slot = self.host_attempt_slot(host);
+		let mut last = slot.lock().await;
+		*last = Some(tokio::time::Instant::now());
 	}
 
 	fn host_semaphore(&self, host: &str) -> Arc<Semaphore> {

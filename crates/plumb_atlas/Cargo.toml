@@ -17,6 +17,10 @@ required-features = ["service"]
 name = "atlas_service"
 required-features = ["service"]
 
+[[test]]
+name = "atlas_events_and_news"
+required-features = ["service"]
+
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = { version = "1", optional = true }

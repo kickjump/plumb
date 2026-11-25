@@ -115,12 +115,19 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
+- **Dated world events:** `atlas_events` stores dated, spatially indexed events (`earthquake`, `storm`, `wildfire`, `volcanic_activity`, `launch`, `armed_conflict`, `protest`, `political_event`, `disaster`, `other`) with explicit timestamp precision, provenance, and source attribution from USGS Earthquake Catalogue (Public Domain), NASA EONET v3 (NASA Open Data), and Wikipedia `Portal:Current events` (CC BY-SA 4.0, kept separable by `source_slug` and geocoded via Wikipedia GeoData). Operations (`events_nearby`, `event_counts_by_day`) distinguish uncollected windows from collected windows with zero matches.
+- **News coverage & independence:** `atlas_news_items` stores links, headlines, publisher/country/language metadata, timestamps, and at most a short excerpt (never full article text) from the GDELT Project DOC 2.0 API (pull-through cached on first request, respecting GDELT's 1-request-per-5-seconds limit). Operations (`news_for_query`, `news_summary`) report daily counts, distinct publishers, and heuristic near-copy story groups alongside raw counts, explicitly noting that a news item is evidence that something was published, not that it happened.
 - **Raw response cache:** External HTTP responses are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`.
 
 ```bash
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
+cargo xtask atlas collect-events --from 2023-10-05 --to 2023-10-09 --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas events --from 2023-10-05 --to 2023-10-09 --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas event-timeline --from 2023-10-05 --to 2023-10-09 --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas collect-news --query Starship --from 2026-11-12 --to 2026-11-16
+cargo xtask atlas news-summary --query Starship --from 2026-11-12 --to 2026-11-16
 cargo xtask atlas coverage
 cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
 ```

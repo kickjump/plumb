@@ -115,9 +115,12 @@ pub async fn register_source(
 	cx: &rpc::MutationCx,
 	source: SourceRecord,
 ) -> rpc::Result<SourceRecord> {
-	if !matches!(source.kind.as_str(), "vector" | "terrain" | "imagery") {
+	if !matches!(
+		source.kind.as_str(),
+		"vector" | "terrain" | "imagery" | "events" | "news"
+	) {
 		return Err(rpc::Error::invalid(
-			"source kind must be one of `vector`, `terrain`, or `imagery`",
+			"source kind must be one of `vector`, `terrain`, `imagery`, `events`, or `news`",
 		));
 	}
 
@@ -152,6 +155,16 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 		.await?;
 
 	for row in features {
+		slugs.insert(row.source_slug);
+	}
+
+	let events = crate::schema::AtlasEvent::query()
+		.filter(|row| row.location.intersects(&poly))
+		.limit(MAX_PAGE_LIMIT.into())
+		.all(cx.db())
+		.await?;
+
+	for row in events {
 		slugs.insert(row.source_slug);
 	}
 
