@@ -1,0 +1,1719 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plumb prototype</title>
+<style>
+/* =====================================================================
+   Plumb design prototype.
+   Rules this file follows so that what you see is what native can ship:
+   - no gradients, shadows, blurs, filters, masks or clip paths inside #app
+   - one border-radius per box, full borders only (dividers are 1px boxes)
+   - system font only, no letter-spacing, no text-overflow tricks
+   - flexbox only, position:absolute only, no z-index (tree order layers)
+   - transforms are decoration only (bob swing), never layout
+   The globe is the exception: #globe stands in for the GPU globe, so it sits
+   OUTSIDE #app, behind it, and may use gradients and per-pixel shading.
+   The review bar (#review) is prototype chrome, not product.
+   ===================================================================== */
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #4a4740; color: #1B1A17; overflow: hidden; }
+
+/* ---------- tokens ---------- */
+#app {
+  --paper: #ECE8DE; --surface: #FBFAF6; --surface-2: #F2EEE5; --line: #CFC8B8; --edge: #8A8374; --rim: #8A8374;
+  --ink: #1B1A17; --ink-2: #57534A; --ink-3: #6B665C;
+  --holds: #1D5A77; --holds-wash: #DDE9EF;
+  --strained: #7D5200; --strained-wash: #F4E5C6;
+  --breaks: #AE3410; --breaks-wash: #F7DED4;
+  --unknown: #5A574F; --unknown-wash: #E7E4DD;
+  --zone-possible: #E2DCCD; --zone-beyond: #F1CDBF;
+  --on-ink: #FBFAF6; --on-globe: #F4F1E8;
+  --safe-top: 0px; --safe-bottom: 0px;
+}
+#app[data-theme="night"] {
+  color-scheme: dark;
+  --paper: #101213; --surface: #1A1C1E; --surface-2: #24272A; --line: #3A3E41; --edge: #7C8186; --rim: #6E7479;
+  --ink: #EEEAE0; --ink-2: #B5B0A5; --ink-3: #9C978C;
+  --holds: #86BDD9; --holds-wash: #1F3440;
+  --strained: #E3B35C; --strained-wash: #3A2E17;
+  --breaks: #F28F69; --breaks-wash: #40241A;
+  --unknown: #ADA99F; --unknown-wash: #2E2F30;
+  --zone-possible: #34383B; --zone-beyond: #4A2A1F;
+  --on-ink: #1A1C1E;
+}
+#app[data-device="phone"] { --safe-top: 47px; --safe-bottom: 34px; }
+
+/* ---------- review chrome (not product) ---------- */
+#review { position: absolute; left: 0; right: 0; top: 0; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #2a2925; color: #f3efe6; font-size: 13px; overflow-x: auto; white-space: nowrap; }
+#review select, #review button { font: inherit; color: #f3efe6; background: #3a3833; border: 1px solid #5a574f; border-radius: 8px; height: 32px; padding: 0 10px; cursor: pointer; }
+#review button[aria-pressed="true"] { background: #f3efe6; color: #1B1A17; }
+#review .tag { color: #e9c38a; }
+#review .grow { flex: 1; }
+#stage { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#frame { position: relative; flex: none; background: #000; overflow: hidden; }
+#stage.fit #frame { width: 100%; height: 100%; }
+
+/* ---------- app root ----------
+   #app is transparent over the globe. Screens with no globe (HarmonyOS, the extension page, the specimens)
+   set data-bg="paper" and get the paper ground back. */
+#app { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; color: var(--ink); font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; pointer-events: none; }
+#app[data-bg="paper"] { background: var(--paper); pointer-events: auto; }
+#globe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; }
+#overlay > * { pointer-events: auto; }
+
+/* ---------- primitives ---------- */
+.row { display: flex; flex-direction: row; align-items: center; }
+.col { display: flex; flex-direction: column; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.gap1 { gap: 4px; } .gap2 { gap: 8px; } .gap3 { gap: 12px; } .gap4 { gap: 16px; } .gap6 { gap: 24px; }
+.p4 { padding: 16px; } .px4 { padding-left: 16px; padding-right: 16px; } .pb4 { padding-bottom: 16px; } .pt2 { padding-top: 8px; } .pt4 { padding-top: 16px; }
+.hr { height: 1px; background: var(--line); flex: none; }
+.t-xs { font-size: 12px; line-height: 16px; } .t-sm { font-size: 14px; line-height: 20px; } .t-base { font-size: 16px; line-height: 24px; }
+.t-lg { font-size: 18px; line-height: 24px; } .t-xl { font-size: 20px; line-height: 28px; } .t-2xl { font-size: 24px; line-height: 32px; } .t-4xl { font-size: 36px; line-height: 40px; }
+.w5 { font-weight: 500; } .w6 { font-weight: 600; } .w7 { font-weight: 700; }
+.c2 { color: var(--ink-2); } .c3 { color: var(--ink-3); }
+.c-holds { color: var(--holds); } .c-strained { color: var(--strained); } .c-breaks { color: var(--breaks); } .c-unknown { color: var(--unknown); }
+.tnum { font-variant-numeric: tabular-nums; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; font-weight: 700; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.btn { min-height: 44px; padding: 0 16px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: 16px; border: 1px solid var(--edge); background: var(--surface); text-align: center; }
+.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.btn.quiet { border-color: var(--line); }
+.btn.small { min-height: 44px; font-size: 14px; padding: 0 12px; }
+.iconbtn { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none; }
+.pill { min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.pill.on { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.hit { min-height: 44px; display: flex; align-items: center; } /* pills sit inside a 44px tall pressable */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.inset { background: var(--surface-2); border-radius: 12px; }
+.scroll { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.hscroll { overflow-x: auto; overflow-y: hidden; }
+
+/* verdict chip */
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 4px; border-radius: 14px; font-size: 13px; font-weight: 600; flex: none; }
+.chip.holds { background: var(--holds-wash); color: var(--holds); }
+.chip.strained { background: var(--strained-wash); color: var(--strained); }
+.chip.breaks { background: var(--breaks-wash); color: var(--breaks); }
+.chip.unknown { background: var(--unknown-wash); color: var(--unknown); }
+
+/* floating surfaces: phone */
+.omni { position: absolute; left: 12px; right: 12px; top: calc(var(--safe-top) + 8px); min-height: 56px; background: var(--surface); border: 1px solid var(--rim); border-radius: 16px; display: flex; align-items: center; padding: 0 4px; gap: 4px; }
+.omni input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); padding: 0 4px; }
+.omni input::placeholder { color: var(--ink-3); }
+.omni .title { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; padding: 0 4px; }
+.omni .title.q { font-weight: 400; color: var(--ink-2); }
+.hscroll > .hit { flex: none; }
+.sheet { position: absolute; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 8px); background: var(--surface); border: 1px solid var(--rim); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; transition: height 320ms cubic-bezier(.2,.8,.2,1); }
+.sheet[data-detent="peek"] { height: 196px; }
+.sheet[data-detent="half"] { height: 54%; }
+.sheet[data-detent="tall"] { height: 64%; }
+.sheet[data-detent="full"] { height: calc(100% - var(--safe-top) - var(--safe-bottom) - 84px); }
+.handle { height: 24px; flex: none; display: flex; align-items: center; justify-content: center; width: 100%; }
+.handle .grab { width: 40px; height: 4px; border-radius: 2px; background: var(--edge); }
+.handle-hit { position: absolute; left: 50%; top: 0; width: 88px; height: 44px; margin-left: -44px; }
+.sheet-head { flex: none; padding: 0 16px 12px; }
+.sheet-body { flex: 1 1 auto; min-height: 0; }
+/* floating surfaces: wide */
+.panel { position: absolute; left: 16px; top: 16px; bottom: 16px; width: 440px; background: var(--surface); border: 1px solid var(--rim); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; }
+.panel.widepanel { width: 620px; }
+.panel .omni { position: relative; left: 0; right: 0; top: 0; margin: 12px;  border-color: var(--line); }
+.panel .sheet-head { padding-top: 4px; }
+.mapctl { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
+.mapctl button { background: var(--surface); border: 1px solid var(--rim); }
+
+/* claim card */
+.claim { display: flex; gap: 12px; padding: 12px 16px; min-height: 64px; align-items: flex-start; width: 100%; }
+.claim:active { background: var(--surface-2); }
+
+/* dial */
+.dial { padding: 12px 16px 8px; }
+.track { flex: 1; display: flex; flex-direction: row; height: 44px; position: relative; align-items: center; touch-action: none; }
+.seg { flex: 1 1 0; height: 20px; margin-right: 1px; display: flex; align-self: center; }
+.seg:last-child { margin-right: 0; }
+.seg.possible { background: var(--zone-possible); }
+.seg.beyond { background: var(--zone-beyond); height: 10px; } /* shape, not only hue: zones are 1.1:1 apart in contrast */
+.thumb { position: absolute; top: 9px; width: 26px; height: 26px; margin-left: -13px; border-radius: 13px; background: var(--ink); border: 3px solid var(--surface); transition: left 200ms ease-out; pointer-events: none; }
+.reported { position: absolute; top: 4px; width: 2px; height: 36px; margin-left: -1px; background: var(--ink-2); pointer-events: none; }
+.steps { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 20px; flex: none; background: var(--surface); }
+.zone-legend { display: flex; gap: 12px; flex-wrap: wrap; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+
+/* matrix */
+.mx-cell { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; }
+.mx-head { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 12px; font-weight: 700; font-size: 16px; }
+.mx-head.on { background: var(--ink); color: var(--on-ink); }
+.mx-col-on { background: var(--surface-2); }
+.dim { opacity: 0.55; }
+
+/* toast */
+.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--safe-top) + 76px); background: var(--ink); color: var(--on-ink); border-radius: 14px; border: 1px solid var(--rim); padding: 12px 16px; font-weight: 600; transition: opacity 200ms; }
+[data-layout="wide"] .toast { left: auto; right: 24px; top: 24px; width: 360px; }
+
+/* bob swing: decoration only. Native uses a Rive state machine; on Windows/Linux the arc carries the meaning. */
+@keyframes swing { 0% { transform: rotate(calc(var(--sw) * -1)); } 50% { transform: rotate(var(--sw)); } 100% { transform: rotate(calc(var(--sw) * -1)); } }
+.swing { animation: swing var(--period, 2200ms) ease-in-out infinite; transform-box: view-box; }
+#app[data-motion="reduce"] .swing { animation: none; }
+#app[data-motion="reduce"] * { transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .swing { animation: none; } #app * { transition: none !important; } }
+
+/* field */
+.viewfinder { position: relative; height: 260px; border-radius: 16px; background: #22272A; overflow: hidden; }
+.bigtap { min-height: 160px; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 20px; font-weight: 700; width: 100%; text-align: center; }
+
+/* status bar mock for phone frame */
+.statusbar { position: absolute; left: 0; right: 0; top: 0; height: 47px; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; font-weight: 600; font-size: 15px; pointer-events: none; color: var(--on-globe); }
+#app[data-bg="paper"] .statusbar { color: var(--ink); }
+#app[data-bg="paper"] .homebar { background: var(--ink); }
+.homebar { position: absolute; left: 50%; bottom: 8px; width: 134px; margin-left: -67px; height: 5px; border-radius: 3px; background: var(--on-globe); pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="review" aria-label="Prototype review controls (not product UI)">
+  <strong>Plumb</strong><span class="tag">prototype · all numbers are illustrative sample data</span>
+  <button id="prev" aria-label="Previous screen">◀</button>
+  <select id="screens" aria-label="Jump to screen"></select>
+  <button id="next" aria-label="Next screen">▶</button>
+  <span class="grow"></span>
+  <button data-size="fit" aria-pressed="true">Fit</button>
+  <button data-size="phone">390×844</button>
+  <button data-size="desktop">1440×900</button>
+  <button id="sun" title="The sun is computed from the date and time. Flight = 14 May, 7:25 am solar time at Starbase (stable for review). Now = this moment.">Sun: flight</button>
+  <button id="theme">Night</button>
+  <button id="motion">Reduce motion</button>
+</div>
+<div id="stage" class="fit"><div id="frame">
+  <canvas id="globe" aria-label="Globe (stand-in for the 3D view)"></canvas>
+  <div id="app" data-theme="paper" data-layout="phone" data-bg="globe"><div id="overlay"></div></div>
+</div></div>
+
+<script>
+"use strict";
+/* ===================================================================
+   Sample data. EVERY NUMBER HERE IS ILLUSTRATIVE, not a verified fact.
+   =================================================================== */
+const VERDICT = { holds: "Holds", strained: "Strained", breaks: "Breaks", unknown: "Can't tell" };
+const PAD = [-97.157, 25.997];
+const fmt = (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const CLAIMS = [
+  {
+    id: "c1", n: 1, title: "33 engines lifted the full stack off the pad", where: "Starbase, Texas",
+    goal: "breaks", hard: "The hard part is thrust against weight. 33 engines have to out-push about 5,000 t of rocket and propellant before it moves at all.",
+    assume: ["Sea-level thrust per engine", "Full propellant load at ignition", "No wind, no ground effect"],
+    settle: "a static-fire thrust log for these engines",
+    sources: 3,
+    dials: [
+      { k: "thrust", name: "Thrust per engine", short: "Thrust", unit: "MN", min: 1.0, max: 3.0, step: 0.05, d: 2, rep: 2.3, poss: [1.8, 2.6], edge: "measured range",
+        say: (v, r) => `the engines made ${fmt(Math.abs(1 - v / r) * 100)}% ${v < r ? "less" : "more"} thrust than reported` },
+      { k: "mass", name: "Liftoff mass", short: "Mass", unit: "t", min: 3500, max: 7000, step: 50, d: 0, rep: 5000, poss: [4400, 5400], edge: "possible with this tank volume",
+        say: (v, r) => `the stack weighed ${fmt(Math.abs(v / r - 1) * 100)}% ${v > r ? "more" : "less"} than reported` },
+      { k: "engines", name: "Engines running", short: "Engines", unit: "", min: 20, max: 36, step: 1, d: 0, rep: 33, poss: [31, 33], edge: "engines seen lit on video",
+        say: (v, r) => `only ${v} of ${r} engines were running` },
+    ],
+    score: v => v.engines * v.thrust / (v.mass * 0.00981) - 1, H: 0.15,
+    metric: v => ({ big: fmt(v.engines * v.thrust / (v.mass * 0.00981), 2), unit: "thrust ÷ weight", note: "Above 1.00 it climbs." }),
+  },
+  {
+    id: "c2", n: 2, title: "The booster came back and was caught by the tower arms", where: "Starbase, Texas",
+    goal: "breaks", hard: "The hard part is the last 30 seconds. The booster has to hover into a gap a few metres wide while the wind pushes it sideways.",
+    assume: ["Reported crosswind held steady", "Arms close in 3 s", "Booster mass at catch from reported propellant"],
+    settle: "the tower's wind log for the minute of the catch",
+    sources: 4,
+    dials: [
+      { k: "wind", name: "Crosswind at the tower", short: "Wind", unit: "km/h", min: 0, max: 80, step: 1, d: 0, rep: 30, poss: [0, 55], edge: "strongest gust logged nearby that hour",
+        say: (v, r) => `the crosswind was ${fmt(Math.abs(v - r))} km/h ${v > r ? "stronger" : "weaker"} than reported` },
+      { k: "reserve", name: "Propellant left for landing", short: "Propellant", unit: "t", min: 0, max: 40, step: 1, d: 0, rep: 18, poss: [10, 30], edge: "range for this profile",
+        say: (v, r) => `only ${fmt(v)} t of propellant was left for landing (reported ${fmt(r)} t)` },
+      { k: "engines", name: "Landing engines lit", short: "Engines", unit: "", min: 0, max: 16, step: 1, d: 0, rep: 13, poss: [12, 13], edge: "engines seen lit on video",
+        say: (v, r) => `only ${v} of ${r} landing engines lit` },
+    ],
+    score: v => v.engines < 3 ? -1 : 3 - (0.055 * v.wind + Math.max(0, 20 - v.reserve) * 0.15 + (13 - v.engines) * 0.35), H: 1.2,
+    metric: v => { const s = v.engines < 3 ? -1 : 3 - (0.055 * v.wind + Math.max(0, 20 - v.reserve) * 0.15 + (13 - v.engines) * 0.35); return { big: s < 0 ? "−" + fmt(Math.max(0.1, -s), 1) + " m" : fmt(s, 1) + " m", unit: "catch margin", note: "How far off-centre it could drift and still meet the arms." }; },
+  },
+  {
+    id: "c3", n: 3, title: "The ship reached space on a near-orbital path", where: "Over the Atlantic",
+    goal: "breaks", hard: "The hard part is speed, not height. Reaching space is easy; staying up needs about 7.8 km/s sideways, and the ship has to find most of it after separation.",
+    assume: ["Separation at 2.2 km/s", "6.4 km/s needed after separation, losses included", "Average engine efficiency over the burn"],
+    settle: "the ship's propellant load at separation",
+    sources: 3,
+    dials: [
+      { k: "isp", name: "Engine efficiency (Isp)", short: "Efficiency", unit: "s", min: 300, max: 400, step: 1, d: 0, rep: 365, poss: [330, 380], edge: "measured for this engine family",
+        say: (v, r) => `engine efficiency was ${fmt(Math.abs(1 - v / r) * 100)}% ${v < r ? "lower" : "higher"} than reported` },
+      { k: "prop", name: "Propellant loaded in the ship", short: "Propellant", unit: "t", min: 700, max: 1700, step: 25, d: 0, rep: 1200, poss: [900, 1500], edge: "tank capacity",
+        say: (v, r) => `the ship carried ${fmt(Math.abs(1 - v / r) * 100)}% ${v < r ? "less" : "more"} propellant than reported` },
+      { k: "dry", name: "Ship dry mass with cargo", short: "Dry mass", unit: "t", min: 100, max: 320, step: 5, d: 0, rep: 175, poss: [140, 240], edge: "plausible for this build",
+        say: (v, r) => `the ship and cargo weighed ${fmt(Math.abs(v / r - 1) * 100)}% ${v > r ? "more" : "less"} than reported` },
+    ],
+    score: v => v.isp * 9.81 * Math.log((v.prop + v.dry) / v.dry) - 6400, H: 300,
+    metric: v => { const m = v.isp * 9.81 * Math.log((v.prop + v.dry) / v.dry) - 6400; return { big: (m >= 0 ? "+" : "−") + fmt(Math.abs(m)) + " m/s", unit: "speed to spare", note: "Above zero, it reaches a near-orbital path." }; },
+  },
+  {
+    id: "c4", n: 4, title: "The cargo was released into orbit", where: "Off West Africa",
+    goal: "holds", hard: "The hard part is the word “orbit”. The tracked path dips back into the air before one lap is done, so anything released from it comes down too. The release itself fits; staying up does not.",
+    assume: ["Release on the tracked path", "Below 120 km at the lowest point, objects re-enter within a lap", "No separate burn by the cargo"],
+    settle: "independent radar tracking of the ship at release",
+    sources: 2,
+    dials: [
+      { k: "speed", name: "Speed at release", short: "Speed", unit: "m/s", min: 7100, max: 7800, step: 5, d: 0, rep: 7350, poss: [7200, 7700], edge: "what the ship could reach",
+        say: (v, r) => `the ship was going ${fmt(Math.abs(v - r))} m/s ${v > r ? "faster" : "slower"} than tracked (${fmt(Math.abs(v / r - 1) * 100, 1)}%)` },
+      { k: "angle", name: "Climb angle at release", short: "Angle", unit: "°", min: -3, max: 3, step: 0.1, d: 1, rep: 0.4, poss: [-2, 2], edge: "consistent with tracking",
+        say: (v, r) => `the climb angle was ${fmt(v, 1)}° instead of ${fmt(r, 1)}°` },
+      { k: "alt", name: "Release altitude", short: "Altitude", unit: "km", min: 120, max: 260, step: 5, d: 0, rep: 190, poss: [150, 230], edge: "consistent with tracking",
+        say: (v, r) => `the release happened at ${fmt(v)} km instead of ${fmt(r)} km` },
+    ],
+    score: v => (-40 + 1.9 * (v.speed - 7350) + 0.5 * (v.alt - 190) - 25 * (Math.abs(v.angle) - 0.4)) - 80, H: 40,
+    metric: v => { const p = -40 + 1.9 * (v.speed - 7350) + 0.5 * (v.alt - 190) - 25 * (Math.abs(v.angle) - 0.4); return { big: (p < 0 ? "−" : "") + fmt(Math.abs(p)) + " km", unit: "lowest point of the path", note: "Below about 120 km, the cargo falls back within one lap." }; },
+  },
+  {
+    id: "c5", n: 5, title: "The ship exploded during re-entry off the coast", where: "Indian Ocean",
+    goal: null, hard: "There is no physics to push here. A ship can break up on re-entry; the question is whether this one did, where, and why. That is about evidence, not possibility.",
+    assume: ["Telemetry ends at about 70 km altitude", "Debris area from the reported track"],
+    settle: "recovered debris, or flap telemetry from the last minute",
+    sources: 5, dials: [], score: () => 0, H: 1,
+  },
+];
+const ASKED = "orbitledger.example/starship-flight";
+const VERDICT_REPORTED = { c1: "holds", c2: "strained", c3: "holds", c4: "breaks", c5: "unknown" };
+
+const HYP = [
+  { k: "A", name: "Heat shield burn-through", note: "Tiles lost on ascent let plasma reach the structure." },
+  { k: "B", name: "Flap hinge failure", note: "A control flap failed and the ship tumbled." },
+  { k: "C", name: "Commanded self-destruct", note: "The flight safety system was triggered on purpose." },
+  { k: "D", name: "Engine-bay fire", note: "A propellant leak caused a fire before re-entry." },
+];
+// f = fits, x = doesn't fit, n = says nothing
+const EVID = [
+  { t: "Video shows the forward flap glowing and bending at T+44 min", src: "Livestream", m: "ffnn" },
+  { t: "Engine-bay temperature normal until the signal was lost", src: "Livestream graphic", m: "ffnx" },
+  { t: "No flight-safety command was announced", src: "Company statement", m: "nnxn" },
+  { t: "Signal lost at about 70 km altitude", src: "Livestream", m: "ffff" },
+  { t: "Debris spread along about 200 km of track", src: "Two shipping reports", m: "fffn" },
+  { t: "Statement says the ship was “lost during re-entry”", src: "Company statement", m: "ffff" },
+];
+
+const UNKNOWNS = [
+  { q: "The ship's exact speed when the cargo was released", claims: ["c4"], settle: "Independent radar or optical tracking; the company's trajectory file.", who: "Amateur trackers, space surveillance networks" },
+  { q: "Wind at the tower during the catch", claims: ["c2"], settle: "The tower's anemometer log, or minute data from the nearest weather station.", who: "Local weather network, the operator" },
+  { q: "Why the ship broke up", claims: ["c5"], settle: "Recovered debris, or telemetry from the flaps in the last minute.", who: "Investigators, the operator" },
+  { q: "Whether every clip used is from this flight", claims: ["c1", "c2", "c5"], settle: "Original files with capture time and location metadata.", who: "Whoever filmed them" },
+];
+
+const CLIPS = [
+  { id: "k1", kind: "Article", src: "orbitledger.example", t: "Starship flight: booster caught, ship lost over the Indian Ocean, cargo deployed", when: "2 h", via: "Extension", n: 5 },
+  { id: "k2", kind: "Post", src: "a video post", t: "“The tower catch was CGI. Look at the shadows, they point the wrong way for 7:25 am.”", when: "Yesterday", via: "Share sheet", n: 3 },
+  { id: "k3", kind: "Article", src: "gridwatch.example", t: "Regional power outage blamed on a cyberattack", when: "3 d", via: "Extension", n: 4 },
+  { id: "k4", kind: "Question", src: "you, near the river", t: "How long would it take to walk the length of the bridge?", when: "5 d", via: "Field mode", n: 1 },
+];
+
+const NEARBY = [
+  { id: "q1", q: "How tall is the crane by the river?", d: "300 m", answers: 4, pin: [0.76, 0.28] },
+  { id: "q2", q: "Was the bright streak last night a meteor or a satellite coming down?", d: "1.2 km", answers: 2, pin: [0.22, 0.24] },
+  { id: "q3", q: "How long does the crossing light on King St stay green?", d: "120 m", answers: 0, pin: [0.24, 0.8] },
+];
+
+/* ===================================================================
+   State
+   =================================================================== */
+const S = {
+  dialFocus: {}, screen: "home", claim: "c1", detent: null, matrixFocus: null, layout: "phone",
+  values: {}, saved: 0, toast: null, ask: "", askStep: 0, askTimer: null,
+  flash: { phase: "idle", t0: 0, dt: 0, temp: 20 }, tilt: { d: 40, a: 31, locked: false },
+  ext: { done: false, pick: [true, true, false, true], coll: "Inbox" }, signedIn: true, units: "metric",
+  clipPick: [true, true, true],
+};
+CLAIMS.forEach(c => { S.values[c.id] = Object.fromEntries(c.dials.map(d => [d.k, d.rep])); });
+const claimById = id => CLAIMS.find(c => c.id === id);
+
+/* ===================================================================
+   Physics helpers for the dials
+   =================================================================== */
+function verdictOf(c, v) {
+  if (!c.dials.length) return "unknown";
+  const s = c.score(v);
+  return s < 0 ? "breaks" : s < c.H ? "strained" : "holds";
+}
+function hits(c, v) { return c.goal === "breaks" ? verdictOf(c, v) === "breaks" : verdictOf(c, v) === "holds"; }
+function bobAngle(c, v) {
+  if (!c.dials.length) return { a: 0, sw: 22 };
+  const s = c.score(v), H = c.H;
+  if (s < 0) return { a: 38, sw: 12 };
+  if (s < H) return { a: 10 + 18 * (1 - s / H), sw: 4 };
+  return { a: 7 * clamp(1 - (s - H) / (H * 2), 0, 1), sw: 0 };
+}
+function inPoss(d, x) { return x >= d.poss[0] - 1e-9 && x <= d.poss[1] + 1e-9; }
+// Nearest value of one dial (others held) that flips the claim to its goal.
+function flipPoint(c, base, d) {
+  let best = null;
+  const n = Math.round((d.max - d.min) / d.step);
+  for (let i = 0; i <= n; i++) {
+    const x = +(d.min + i * d.step).toFixed(4);
+    const v = { ...base, [d.k]: x };
+    if (hits(c, v) && (best === null || Math.abs(x - base[d.k]) < Math.abs(best - base[d.k]))) best = x;
+  }
+  return best;
+}
+function easiestFlip(c, base) {
+  let pick = null;
+  for (const d of c.dials) {
+    const x = flipPoint(c, base, d);
+    if (x === null) continue;
+    const span = (d.poss[1] - d.poss[0]) || (d.max - d.min);
+    const cost = Math.abs(x - base[d.k]) / span + (inPoss(d, x) ? 0 : 10);
+    if (!pick || cost < pick.cost) pick = { d, x, cost, inside: inPoss(d, x) };
+  }
+  return pick;
+}
+function readout(c) {
+  const v = S.values[c.id];
+  const ver = verdictOf(c, v);
+  const moved = c.dials.filter(d => Math.abs(v[d.k] - d.rep) > 1e-9);
+  const flipped = hits(c, v);
+  const word = c.goal === "breaks" ? "break" : "save";
+  if (moved.length && flipped) {
+    const outside = moved.filter(d => !inPoss(d, v[d.k]));
+    if (!outside.length) return { tone: "found", title: c.goal === "breaks" ? "You broke it inside what's possible." : "You made it hold inside what's possible.", body: `That is real uncertainty, not a mistake in the report. ${cap(moved.map(d => d.say(v[d.k], d.rep)).join(", and "))}. What would settle it: ${c.settle}.`, save: true };
+    return { tone: "past", title: c.goal === "breaks" ? "You broke it, but only past the edge." : "It holds, but only past the edge.", body: `${outside.map(d => d.name).join(" and ")} ${outside.length > 1 ? "are" : "is"} beyond the ${outside[0].edge}. Under known physics, the reported account ${c.goal === "breaks" ? "holds" : "still breaks"}.`, save: false };
+  }
+  const f = easiestFlip(c, v);
+  const lead = moved.length ? `Still ${VERDICT[ver].toLowerCase()}. ` : "";
+  if (!f) return { tone: "idle", title: lead + `Nothing on these dials ${word}s it.`, body: `Every setting inside their range keeps it ${VERDICT[ver].toLowerCase()}.` };
+  const verb = c.goal === "breaks" ? "breaks" : "holds";
+  const leaning = moved.filter(d => !inPoss(d, v[d.k]));
+  if (leaning.length) return { tone: "idle", title: lead + `It only ${c.goal === "breaks" ? "breaks" : "holds"} if ${f.d.say(f.x, v[f.d.k])}, and that leans on ${leaning.map(d => d.name.toLowerCase()).join(" and ")} already being past the edge.`, body: "" };
+  const tail = f.inside ? (c.goal === "breaks" ? ". That is still possible, so the uncertainty is real." : ". Possible, but not what was tracked.") : `, beyond the ${f.d.edge}.`;
+  return { tone: "idle", title: lead + `It only ${verb} if ${f.d.say(f.x, v[f.d.k])}${tail}`, body: "" , flip: f };
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+/* ===================================================================
+   The plumb bob. Geometry is computed for each angle (no rotate
+   transform), so it draws the same on platforms that ignore transforms.
+   Only the optional swing uses a rotate, and it is pure decoration.
+   =================================================================== */
+const VCOL = { holds: "var(--holds)", strained: "var(--strained)", breaks: "var(--breaks)", unknown: "var(--unknown)" };
+const VWASH = { holds: "var(--holds-wash)", strained: "var(--strained-wash)", breaks: "var(--breaks-wash)", unknown: "var(--unknown-wash)" };
+const SMALL_ANGLE = { holds: 0, strained: 20, breaks: 42, unknown: 0 };
+function bob(verdict, size, o = {}) {
+  const small = size <= 48;
+  const angle = o.a !== undefined && !small ? o.a : (small ? SMALL_ANGLE[verdict] : { holds: 0, strained: 18, breaks: 38, unknown: 0 }[verdict]);
+  const sw = o.sw !== undefined ? o.sw : (verdict === "unknown" ? 22 : verdict === "breaks" ? 12 : 0);
+  const r = angle * Math.PI / 180, s = Math.sin(r), c = Math.cos(r);
+  const px = 12 - 0.45 * 18 * s; // small glyph: shift the pivot so a leaning bob stays inside its 24 px box
+  const G = small
+    ? { vb: 24, P: [px, 3], L: 8, hang: [px - 5, px + 5], hw: 2, lw: 1.5, body: [[-4.5, 0], [4.5, 0], [4.5, 2.5], [0, 10], [-4.5, 2.5]], knob: null, mark: [px - 6, px + 6, 22.5], mw: 1.5, arcR: 18, arcW: 1.5 }
+    : { vb: 100, P: [50, 8], L: 46, hang: [36, 64], hw: 4, lw: 2.5, body: [[-10, 4], [10, 4], [10, 10], [0, 34], [-10, 10]], knob: [[-3, 0], [3, 0], [3, 4], [-3, 4]], mark: [36, 64, 95], mw: 2, arcR: 80, arcW: 5 };
+  const pt = ([x, y]) => [G.P[0] + (G.L + y) * s + x * c, G.P[1] + (G.L + y) * c - x * s];
+  const poly = pts => pts.map(pt).map(p => p.map(n => n.toFixed(2)).join(",")).join(" ");
+  const end = pt([0, 0]);
+  const col = VCOL[verdict];
+  const hollow = verdict === "unknown";
+  let arc = "";
+  const spread = small ? (verdict === "unknown" ? 30 : 0) : sw;
+  if (spread > 0) {
+    const a0 = (angle - spread) * Math.PI / 180, a1 = (angle + spread) * Math.PI / 180, R = G.arcR;
+    const p0 = [G.P[0] + R * Math.sin(a0), G.P[1] + R * Math.cos(a0)], p1 = [G.P[0] + R * Math.sin(a1), G.P[1] + R * Math.cos(a1)];
+    arc = `<path d="M${p0[0].toFixed(2)} ${p0[1].toFixed(2)} A${R} ${R} 0 0 0 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}" fill="none" style="stroke:${col}" stroke-opacity="${small ? 1 : 0.3}" stroke-width="${G.arcW}" stroke-linecap="round"/>`;
+  }
+  const animate = !small && sw > 0 && o.animate !== false;
+  const body = `<line x1="${G.P[0]}" y1="${G.P[1]}" x2="${end[0].toFixed(2)}" y2="${end[1].toFixed(2)}" style="stroke:var(--ink-2)" stroke-width="${G.lw}" stroke-linecap="round"/>`
+    + (G.knob ? `<polygon points="${poly(G.knob)}" style="fill:var(--ink-2)"/>` : "")
+    + `<polygon points="${poly(G.body)}" style="fill:${hollow ? "var(--surface)" : col};stroke:${col}" stroke-width="${hollow ? (small ? 1.5 : 3) : 0}" stroke-linejoin="round"/>`;
+  const markNotch = small ? "" : `<line x1="50" y1="91" x2="50" y2="98" style="stroke:var(--ink-3)" stroke-width="2"/>`;
+  return `<svg ${o.id ? `id="${o.id}"` : ""} width="${size}" height="${size}" viewBox="0 0 ${G.vb} ${G.vb}" aria-hidden="true" style="flex:none;overflow:visible">`
+    + arc
+    + `<line x1="${G.mark[0]}" y1="${G.mark[2]}" x2="${G.mark[1]}" y2="${G.mark[2]}" style="stroke:var(--ink-3)" stroke-width="${G.mw}" stroke-linecap="round"/>` + markNotch
+    + `<line x1="${G.hang[0]}" y1="${G.P[1]}" x2="${G.hang[1]}" y2="${G.P[1]}" style="stroke:var(--ink)" stroke-width="${G.hw}" stroke-linecap="round"/>`
+    + (animate ? `<g class="swing" style="--sw:${sw}deg;--period:${verdict === "unknown" ? 3200 : 1600}ms;transform-origin:${G.P[0]}px ${G.P[1]}px">${body}</g>` : body)
+    + `</svg>`;
+}
+const chip = v => `<span class="chip ${v}">${bob(v, 24)}${VERDICT[v]}</span>`;
+
+/* ===================================================================
+   Icons (vector paths; native draws them with the vector primitive)
+   =================================================================== */
+const ICON = {
+  back: '<path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  go: '<path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  clip: '<path d="M7 4h10v16l-5-4-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  locate: '<circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" stroke-width="2"/>',
+  plus: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  minus: '<path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  chev: '<path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  check: '<path d="M5 12l4 4 10-10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  tilt: '<path d="M4 20L20 6M4 20h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 20a8 8 0 0 0-2-5" fill="none" stroke="currentColor" stroke-width="2"/>',
+  bolt: '<path d="M13 2L5 14h6l-1 8 8-12h-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  sun: '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2" stroke="currentColor" stroke-width="2"/>',
+  walk: '<circle cx="13" cy="4" r="2" fill="currentColor"/><path d="M10 22l2-7 3 3v6M12 15l1-6-4 2-1 4M13 9l3 3h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  share: '<path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const icon = (k, s = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true" style="flex:none">${ICON[k]}</svg>`;
+
+/* ===================================================================
+   Screens
+   =================================================================== */
+const SCREENS = [
+  ["first", "First run", "Start"], ["home", "Home", "Start"],
+  ["asking", "Asking — working", "Ask"], ["askError", "Asking — couldn't read the link", "Ask"],
+  ["caseLoading", "Case — loading", "Case"], ["case", "Case — claims", "Case"],
+  ["claim:c1", "Claim — try to break it (holds)", "Case"], ["claim:c2", "Claim — strained (the catch)", "Case"],
+  ["claim:c4", "Claim — try to save it (breaks)", "Case"], ["claim:c5", "Claim — can't tell", "Case"],
+  ["explain", "Other explanations", "Case"], ["unknowns", "Unknowns", "Case"],
+  ["clips", "Clips — inbox", "Clips"], ["clipsEmpty", "Clips — empty", "Clips"], ["clip", "Clip detail", "Clips"],
+  ["around", "Field — around me", "Field"], ["flash", "Field — flash to bang", "Field"], ["height", "Field — tilt to measure height", "Field"], ["nearby", "Field — a nearby question", "Field"],
+  ["profile", "Profile", "You"], ["signin", "Sign in", "You"],
+  ["extension", "Browser extension popup (360 px)", "Elsewhere"], ["harmony", "HarmonyOS text-first case", "Elsewhere"],
+  ["specimen", "System — plumb bob at every size", "System"], ["overlays", "System — globe overlays on any imagery", "System"],
+];
+const PARENT = { case: "home", caseLoading: "home", asking: "home", askError: "home", explain: "case", unknowns: "case", clips: "home", clipsEmpty: "home", clip: "clips", around: "home", flash: "around", height: "around", nearby: "around", profile: "home", signin: "profile", specimen: "home", overlays: "home", claim: "case" };
+
+function go(id, opts = {}) {
+  if (id.startsWith("claim:")) { S.claim = id.slice(6); id = "claim"; }
+  S.screen = id; S.detent = opts.detent || null; S.matrixFocus = null;
+  if (id !== "asking" && S.askTimer) { clearInterval(S.askTimer); S.askTimer = null; }
+  if (id === "asking") startAsking();
+  if (id === "flash" && !opts.keep) S.flash = { phase: "idle", t0: 0, dt: 0, temp: S.flash.temp };
+  render();
+  const key = id === "claim" ? "claim:" + S.claim : id;
+  const sel = document.getElementById("screens"); if (sel.value !== key && [...sel.options].some(o => o.value === key)) sel.value = key;
+  try { history.replaceState(null, "", "#" + key + (SIZE !== "fit" ? "&" + SIZE : "")); } catch (e) {}
+}
+function back() { const p = PARENT[S.screen] || "home"; go(p); }
+
+function omni(kind, title) {
+  const avatar = `<button class="iconbtn" data-go="profile" aria-label="Profile"><span style="width:32px;height:32px;border-radius:16px;background:var(--ink);color:var(--on-ink);display:flex;align-items:center;justify-content:center;font-weight:700">A</span></button>`;
+  if (kind === "input") return `<div class="omni" role="search">
+      <div class="iconbtn" aria-hidden="true">${bob("holds", 28)}</div>
+      <input id="ask" type="text" autocomplete="off" placeholder="${S.layout === "wide" ? "Ask the world anything, or paste a link" : "Ask the world, or paste a link"}" value="${esc(S.ask)}" aria-label="Ask the world anything, or paste a link">
+      ${S.ask ? `<button class="iconbtn" data-action="submit" aria-label="Check it">${icon("go")}</button>` : avatar}
+    </div>`;
+  return `<div class="omni"><button class="iconbtn" data-action="back" aria-label="Back">${icon("back")}</button><div class="title ${kind === "case" ? "q" : ""}">${title}</div>${kind === "case" ? `<button class="iconbtn" data-action="share" aria-label="Share case">${icon("share")}</button>` : avatar}</div>`;
+}
+const esc = s => String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+function caseHeader(tab) {
+  const counts = { holds: 0, strained: 0, breaks: 0, unknown: 0 };
+  CLAIMS.forEach(c => counts[VERDICT_REPORTED[c.id]]++);
+  return `<div class="col gap2">
+    <div class="row gap3" style="align-items:flex-start">
+      <div class="grow col gap1"><h1 class="t-xl">Starship flight</h1><p class="t-sm c2">Liftoff, tower catch, cargo release, ship lost on re-entry · from 5 reports</p></div>
+      <div class="row" aria-label="Claims at a glance">${CLAIMS.map(c => bob(VERDICT_REPORTED[c.id], 24)).join("")}</div>
+    </div>
+    <div class="row gap2 wrap t-xs c2"><span>2 hold</span><span>·</span><span>1 strained</span><span>·</span><span>1 breaks</span><span>·</span><span>1 can't tell</span><span>·</span><span class="c3">sample data, illustrative</span></div>
+    <div class="row gap2 hscroll" role="tablist">
+      ${[["case", "Claims", "5"], ["explain", "Other explanations", ""], ["unknowns", "Unknowns", "4"]].map(([id, l, n]) => `<button class="hit" role="tab" aria-selected="${tab === id}" data-go="${id}"><span class="pill ${tab === id ? "on" : ""}">${l}${n ? ` <span class="${tab === id ? "" : "c3"}">${n}</span>` : ""}</span></button>`).join("")}
+    </div>
+  </div>`;
+}
+
+function claimRow(c, i) {
+  const v = VERDICT_REPORTED[c.id];
+  const f = c.dials.length ? easiestFlip(c, Object.fromEntries(c.dials.map(d => [d.k, d.rep]))) : null;
+  const sub = !c.dials.length ? "No physics to push. Evidence decides this one." : f ? (f.inside ? (c.goal === "breaks" ? "Real uncertainty: " : "Possible if ") + f.d.name.toLowerCase() + (c.goal === "breaks" ? " decides it" : " was off") : (c.goal === "breaks" ? "Only breaks past what's been measured" : "Doesn't hold anywhere possible")) : "";
+  return `${i ? '<div class="hr" style="margin-left:56px"></div>' : ""}<button class="claim" data-go="claim:${c.id}">
+    <div style="width:28px;height:28px;border-radius:14px;border:2px solid ${VCOL[v]};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;margin-top:2px" class="c-${v}">${c.n}</div>
+    <div class="grow col gap1"><span class="t-base w6">${c.title}</span><span class="t-sm c2">${sub}</span><span class="row gap2 t-xs c3">${c.where} · ${c.sources} sources</span></div>
+    <div class="col" style="align-items:flex-end;gap:6px;flex:none">${chip(v)}<span class="c3">${icon("chev", 20)}</span></div>
+  </button>`;
+}
+
+function dialHTML(c, d) {
+  const v = S.values[c.id][d.k];
+  const N = 24, segs = [];
+  for (let i = 0; i < N; i++) {
+    const x = d.min + (i + 0.5) * (d.max - d.min) / N;
+    segs.push(`<button class="seg ${inPoss(d, x) ? "possible" : "beyond"}" data-seg="${i}" data-claim="${c.id}" data-dial="${d.k}" aria-label="Set ${d.name} to ${fmt(x, d.d)} ${d.unit}" tabindex="-1"></button>`);
+  }
+  const pos = x => ((x - d.min) / (d.max - d.min) * 100).toFixed(2) + "%";
+  const flip = flipPoint(c, S.values[c.id], d);
+  const edgeVal = c.goal === "breaks" ? (flip !== null && flip < v ? d.poss[0] : d.poss[1]) : (flip !== null && flip < v ? d.poss[0] : d.poss[1]);
+  const presets = [["Reported", d.rep], ["Limit", edgeVal]];
+  if (flip !== null) presets.push([c.goal === "breaks" ? "Breaks here" : "Holds here", flip]);
+  const outside = !inPoss(d, v);
+  return `<div class="dial" id="dial-${c.id}-${d.k}">
+    <div class="row gap2" style="align-items:baseline"><span class="grow t-sm w6">${d.name}</span><span class="t-lg w7 tnum" id="val-${c.id}-${d.k}">${fmt(v, d.d)}${d.unit ? " " + d.unit : ""}</span></div>
+    <div class="t-xs ${outside ? "c-breaks w6" : "c3"}" id="note-${c.id}-${d.k}">${outside ? "Beyond the " + d.edge : Math.abs(v - d.rep) < 1e-9 ? "As reported" : (v > d.rep ? "+" : "−") + fmt(Math.abs(v - d.rep), d.d) + (d.unit ? " " + d.unit : "") + " from reported"}</div>
+    <div class="row gap2" style="margin-top:4px">
+      <button class="steps" data-step="-1" data-claim="${c.id}" data-dial="${d.k}" aria-label="Decrease ${d.name}">${icon("minus", 20)}</button>
+      <div class="track" data-track="${c.id}:${d.k}" role="slider" tabindex="0" aria-label="${d.name}" aria-valuemin="${d.min}" aria-valuemax="${d.max}" aria-valuenow="${v}" aria-valuetext="${fmt(v, d.d)} ${d.unit}">
+        ${segs.join("")}
+        <div class="reported" style="left:${pos(d.rep)}"></div>
+        <div class="thumb" id="thumb-${c.id}-${d.k}" style="left:${pos(v)}"></div>
+      </div>
+      <button class="steps" data-step="1" data-claim="${c.id}" data-dial="${d.k}" aria-label="Increase ${d.name}">${icon("plus", 20)}</button>
+    </div>
+    <div class="row gap2 hscroll" id="presets-${c.id}-${d.k}">${presets.map(([l, x]) => `<button class="hit" data-set="${x}" data-claim="${c.id}" data-dial="${d.k}"><span class="pill${Math.abs(x - v) < 1e-9 ? " on" : ""}">${l}</span></button>`).join("")}</div>
+  </div>`;
+}
+
+function readoutHTML(c) {
+  const v = S.values[c.id], ver = verdictOf(c, v), m = c.metric(v), b = bobAngle(c, v), r = readout(c);
+  return `<div class="row gap3" style="align-items:flex-start" aria-live="polite">
+      ${bob(ver, 64, { a: b.a, sw: b.sw })}
+      <div class="grow col gap1">
+        <div class="row gap2 wrap" style="align-items:center">${chip(ver)}<span class="t-2xl w7 tnum">${m.big}</span><span class="t-xs c2">${m.unit}</span></div>
+        <p class="t-sm ${r.tone === "found" ? "w6" : ""}">${r.title}</p>
+        ${r.body ? `<p class="t-sm c2">${r.body}</p>` : ""}
+      </div>
+    </div>
+    ${r.save ? `<div class="row gap2 pt2"><button class="btn primary small grow" data-action="saveBreak">Save this ${c.goal === "breaks" ? "break" : "fix"} to the case</button><button class="btn small" data-action="resetDials">Reset</button></div>` : (c.dials.some(d => Math.abs(v[d.k] - d.rep) > 1e-9) ? `<div class="row pt2"><button class="btn small quiet" data-action="resetDials">Back to reported</button></div>` : "")}`;
+}
+
+function claimScreen() {
+  const c = claimById(S.claim);
+  const rv = VERDICT_REPORTED[c.id];
+  if (!c.dials.length) {
+    return {
+      omni: omni("back", "Claim " + c.n + " of 5"), detent: "tall", globe: { claim: c.id },
+      head: `<div class="row gap3" style="align-items:flex-start">${bob("unknown", 88, { sw: 22 })}<div class="grow col gap2">${chip("unknown")}<h2 class="t-lg">${c.title}</h2></div></div>`,
+      body: `<div class="col gap4 px4 pb4">
+        <p class="t-base">${c.hard}</p>
+        <div class="inset p4 col gap2"><span class="t-sm w6">What would settle it</span><p class="t-sm c2">Recovered debris, or flap telemetry from the last minute. Until then, four explanations fit some of the evidence.</p></div>
+        <button class="btn primary" data-go="explain">Compare the explanations</button>
+        <button class="btn" data-go="unknowns">See what can't be verified</button>
+        ${assumeHTML(c)}
+      </div>`,
+    };
+  }
+  const v = S.values[c.id];
+  return {
+    omni: omni("back", "Claim " + c.n + " of 5"), detent: "tall", globe: { claim: c.id },
+    head: `<div class="col gap2"><h2 class="t-base w6">${c.title}</h2><div id="readout">${readoutHTML(c)}</div></div>`,
+    body: `<div class="col">
+      <div class="px4 pt2 col gap2">
+        <div class="row gap2"><span class="t-sm w7 grow">${c.goal === "breaks" ? "Try to break it" : "Try to save it"}</span><span class="t-xs c3">illustrative numbers</span></div>
+        <p class="t-sm c2">${c.goal === "breaks" ? "Push the dials until the claim fails. The globe follows." : "As reported, it breaks. Find what would have to be true for it to hold."}</p>
+        <div class="zone-legend t-xs c2"><span class="row gap1"><span class="sw" style="background:var(--ink-2);width:3px"></span>reported</span><span class="row gap1"><span class="sw" style="background:var(--zone-possible)"></span>possible</span><span class="row gap1"><span class="sw" style="background:var(--zone-beyond)"></span>beyond</span></div>
+      </div>
+      ${S.layout === "wide" ? c.dials.map(d => dialHTML(c, d)).join('<div class="hr" style="margin:0 16px"></div>') : dialPicker(c) + dialHTML(c, c.dials.find(d => d.k === (S.dialFocus[c.id] || c.dials[0].k)))}
+      <div class="px4 pt4 pb4 col gap4">
+        <div class="col gap1"><span class="t-sm w7">Where the difficulty is</span><p class="t-sm">${c.hard}</p></div>
+        ${assumeHTML(c)}
+        <div class="row gap2 t-sm c2">${c.sources} sources · ${2 + c.n % 3} people found breaks here</div>
+      </div>
+    </div>`,
+  };
+}
+function dialPicker(c) {
+  const cur = S.dialFocus[c.id] || c.dials[0].k, v = S.values[c.id];
+  return `<div class="row gap2 hscroll px4" role="tablist" aria-label="Dials">${c.dials.map(d => { const moved = Math.abs(v[d.k] - d.rep) > 1e-9; return `<button class="hit" role="tab" aria-selected="${cur === d.k}" data-dialfocus="${d.k}"><span class="pill ${cur === d.k ? "on" : ""}">${d.short}${moved ? " •" : ""}</span></button>`; }).join("")}</div>`;
+}
+const assumeHTML = c => `<div class="col gap1"><span class="t-sm w7">Under these assumptions</span>${c.assume.map(a => `<span class="t-sm c2">· ${a}</span>`).join("")}</div>`;
+
+function matrixHTML(wide) {
+  const f = S.matrixFocus;
+  const glyph = m => m === "f" ? `<svg width="18" height="18" viewBox="0 0 18 18" aria-label="fits"><circle cx="9" cy="9" r="7" style="fill:var(--holds)"/></svg>`
+    : m === "x" ? `<svg width="18" height="18" viewBox="0 0 18 18" aria-label="doesn't fit"><path d="M3 3l12 12M15 3L3 15" style="stroke:var(--breaks)" stroke-width="3" stroke-linecap="round"/></svg>`
+    : `<svg width="18" height="18" viewBox="0 0 18 18" aria-label="says nothing"><path d="M4 9h10" style="stroke:var(--ink-3)" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+  const rows = EVID.map((e, i) => {
+    const same = new Set(e.m.split("")).size === 1;
+    return `${i ? '<div class="hr"></div>' : ""}<div class="row ${same ? "dim" : ""}" style="align-items:stretch">
+      <div class="grow col" style="padding:10px 8px 10px 16px"><span class="t-sm">${e.t}</span><span class="t-xs c3">${e.src}${same ? " · doesn't tell them apart" : ""}</span></div>
+      ${e.m.split("").map((m, j) => `<div class="mx-cell ${f === j ? "mx-col-on" : ""}" style="height:auto;min-height:44px">${glyph(m)}</div>`).join("")}
+      <div style="width:8px;flex:none"></div>
+    </div>`;
+  }).join("");
+  const tally = HYP.map((h, j) => ({ h, x: EVID.filter(e => e.m[j] === "x").length, fit: EVID.filter(e => e.m[j] === "f").length }));
+  const focusCard = f === null ? `<p class="t-sm c2">Tap a letter to read that explanation.</p>` : `<div class="inset p4 col gap1"><span class="t-sm w7">${HYP[f].k} · ${HYP[f].name}</span><span class="t-sm c2">${HYP[f].note}</span><span class="t-sm">${tally[f].fit} pieces fit · ${tally[f].x ? tally[f].x + " against it" : "nothing against it"}</span></div>`;
+  return `<div class="col">
+    <div class="px4 col gap2 pb4">
+      <p class="t-sm">Four explanations for why the ship broke up, against six pieces of evidence. Rows that don't separate them are faded.</p>
+      <div class="row gap3 wrap t-xs c2">
+        <span class="row gap1">${glyph("f")} fits</span><span class="row gap1">${glyph("x")} doesn't fit</span><span class="row gap1">${glyph("n")} says nothing</span>
+      </div>
+    </div>
+    <div class="hr"></div><div class="row">
+      <div class="grow t-xs c3" style="padding:0 8px 0 16px;align-self:center">Evidence</div>
+      ${HYP.map((h, j) => `<button class="mx-head ${f === j ? "on" : ""}" data-focus="${j}" aria-label="${h.k}: ${h.name}" aria-pressed="${f === j}">${h.k}</button>`).join("")}
+      <div style="width:8px;flex:none"></div>
+    </div><div class="hr"></div>
+    ${rows}
+    <div class="hr"></div>
+    <div class="p4 col gap3">
+      ${focusCard}
+      <div class="col gap2">
+        <span class="t-sm w7">What the evidence separates</span>
+        <p class="t-sm">C and D each have one piece of evidence against them. <b>Nothing here tells A from B.</b></p>
+        <p class="t-sm c2">What would: the flap hinge, if recovered, or the flap actuator log from the last minute.</p>
+      </div>
+      <div class="col gap1">${HYP.map((h, j) => `<div class="row gap2 t-sm"><span class="w7" style="width:16px">${h.k}</span><span class="grow">${h.name}</span><span class="c2 tnum">${tally[j].fit} fit · ${tally[j].x} against</span></div>`).join("")}</div>
+      <button class="btn">Suggest another explanation</button>
+    </div>
+  </div>`;
+}
+
+function stepList(step) {
+  const steps = [
+    ["Reading 5 reports", "orbitledger.example and 4 more"],
+    ["Found 19 statements", "5 can be checked against physics or evidence"],
+    ["Placing them on the globe", "Starbase → Atlantic → Indian Ocean"],
+    ["Checking each claim", ""],
+  ];
+  return steps.map((s, i) => `<div class="row gap3" style="min-height:44px">
+    <div style="width:24px;height:24px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;${i < step ? "background:var(--ink);color:var(--on-ink)" : "border:2px solid var(--line)"}">${i < step ? icon("check", 16) : ""}</div>
+    <div class="grow col"><span class="t-sm ${i < step ? "w6" : "c3"}">${s[0]}</span>${s[1] && i < step ? `<span class="t-xs c2">${s[1]}</span>` : ""}</div></div>`).join("");
+}
+function startAsking() {
+  S.askStep = 0;
+  if (S.askTimer) clearInterval(S.askTimer);
+  S.askTimer = setInterval(() => {
+    S.askStep++;
+    if (S.screen !== "asking") { clearInterval(S.askTimer); S.askTimer = null; return; }
+    if (S.askStep >= 9) { clearInterval(S.askTimer); S.askTimer = null; }
+    const el = document.getElementById("askbody"); if (el) el.innerHTML = askingBody();
+  }, 650);
+}
+function askingBody() {
+  const st = S.askStep, checked = Math.max(0, st - 4);
+  return `<div class="col gap1 px4">${stepList(Math.min(st, 4))}</div>
+    <div class="hr" style="margin:8px 16px"></div>
+    <div class="col">${CLAIMS.map((c, i) => {
+      const done = i < checked, v = VERDICT_REPORTED[c.id];
+      return st < 3 ? "" : `<div class="row gap3" style="padding:8px 16px;min-height:56px">${done ? bob(v, 24) : bob("unknown", 24)}<span class="grow t-sm ${done ? "" : "c3"}">${c.title}</span>${done ? chip(v) : `<span class="t-xs c3">checking</span>`}</div>`;
+    }).join("")}</div>
+    <div class="p4 row gap2">${checked >= 5 ? `<button class="btn primary grow" data-go="case">Open the case</button>` : `<button class="btn grow" data-go="home">Stop</button>`}</div>`;
+}
+
+function fieldTabs(cur) {
+  return `<div class="row gap2 hscroll">${[["flash", "bolt", "Flash to bang"], ["height", "tilt", "Height"], ["shadow", "sun", "Shadow clock"], ["walk", "walk", "Walk & time"]].map(([id, ic, l]) => `<button class="hit" ${["flash", "height"].includes(id) ? `data-go="${id}"` : `data-action="soon"`}><span class="pill ${cur === id ? "on" : ""}">${icon(ic, 18)}${l}</span></button>`).join("")}</div>`;
+}
+
+function screenDef() {
+  const id = S.screen;
+  if (id === "first") return {
+    hideOmni: true, detent: "half", globe: { lon: -80, lat: 18, z: 1, hang: true },
+    head: "",
+    body: `<div class="col gap4 p4" style="align-items:flex-start">
+      <h1 class="t-2xl">Hang any story on the world and see if it hangs true.</h1>
+      <p class="t-base c2">Plumb checks what's reported against physics and evidence. It never tells you what to believe. It shows you where a story holds, and hands you the dials to try to break it.</p>
+      <div class="row gap2 wrap" style="width:100%"><button class="btn primary grow" data-go="home">Ask something</button><button class="btn grow" data-go="case">Open a sample case</button></div>
+      <p class="t-xs c3">No account needed to check things.</p>
+    </div>`,
+  };
+  if (id === "home") return {
+    omni: omni("input"), detent: "half", globe: { lon: -92, lat: 20, z: 1, pins: true },
+    head: `<div class="row gap2"><span class="grow t-sm w7">Continue</span><button class="hit t-sm c2" data-go="clips">Clips 4</button></div>`,
+    body: `<div class="col gap4 px4 pb4">
+      <button class="card p4 col gap2" data-go="case" style="width:100%">
+        <div class="row gap3"><span class="grow t-base w6">Starship flight</span><span class="row">${CLAIMS.map(c => bob(VERDICT_REPORTED[c.id], 24)).join("")}</span></div>
+        <span class="t-sm c2">5 claims · 1 strained, 1 breaks, 1 can't tell · you saved ${S.saved || 1} break</span>
+      </button>
+      <div class="col gap2"><span class="t-sm w7">Try asking</span>
+        ${["Could the booster be caught in a 50 km/h wind?", "Could a person outrun a tsunami on this beach?", "How long is the ISS visible from here tonight?", "https://paywalled.example/starship-story"].map(q => `<button class="row gap3" style="min-height:48px;width:100%" data-ask="${esc(q)}"><span class="c3">${icon(q.startsWith("http") ? "clip" : "go", 20)}</span><span class="grow t-sm">${q}</span></button>`).join('<div class="hr"></div>')}
+      </div>
+      <div class="col gap2"><span class="t-sm w7">Near you</span><button class="card p4 row gap3" data-go="around" style="width:100%">${icon("locate")}<span class="grow t-sm">3 questions asked near you. One has no answer yet.</span>${icon("chev", 20)}</button></div>
+    </div>`,
+  };
+  if (id === "asking") return {
+    omni: `<div class="omni"><button class="iconbtn" data-go="home" aria-label="Cancel">${icon("close")}</button><div class="title">${esc(S.ask || "https://orbitledger.example/starship-flight")}</div></div>`,
+    detent: "half", globe: { lon: -80, lat: 24, z: 1.3, path: "partial" },
+    head: `<div class="row gap3">${bob("unknown", 40, { sw: 18 })}<div class="col"><span class="t-base w6">Building the case</span><span class="t-sm c2">Claims settle as each check finishes</span></div></div>`,
+    body: `<div id="askbody">${askingBody()}</div>`,
+  };
+  if (id === "askError") return {
+    omni: omni("input"), detent: "half", globe: { lon: -92, lat: 20, z: 1 },
+    head: `<div class="row gap3">${bob("unknown", 40, { sw: 0 })}<div class="col"><span class="t-base w6">Plumb couldn't read that page</span><span class="t-sm c2">paywalled.example asks for a sign-in</span></div></div>`,
+    body: `<div class="col gap3 p4" style="padding-top:0"><p class="t-sm">Nothing was checked yet. You can paste the text of the article instead, or clip it with the browser extension while you're signed in to the site.</p>
+      <button class="btn primary" data-action="paste">Paste the text instead</button><button class="btn" data-go="asking">Try the link again</button><button class="btn quiet" data-go="extension">How the extension works</button></div>`,
+  };
+  if (id === "caseLoading") return {
+    omni: omni("case", ASKED), detent: "half", globe: { lon: -92, lat: 18, z: 1 },
+    head: `<div class="col gap2"><div class="inset" style="height:24px;width:60%"></div><div class="inset" style="height:16px;width:85%"></div></div>`,
+    body: `<div class="col">${[0, 1, 2, 3, 4].map(i => `<div class="row gap3" style="padding:12px 16px;min-height:64px">${bob("unknown", 24)}<div class="grow col gap1"><div class="inset" style="height:16px;width:${80 - i * 9}%"></div><div class="inset" style="height:12px;width:40%"></div></div></div>`).join("")}<p class="t-xs c3 px4">Opening your case…</p></div>`,
+  };
+  if (id === "case") return {
+    omni: omni("case", ASKED), detent: "half", globe: { lon: -30, lat: 14, z: 1, pins: true, path: "full" },
+    head: caseHeader("case"),
+    body: `<div class="col">${CLAIMS.map(claimRow).join("")}<p class="t-xs c3 p4">Each verdict means “under these assumptions”. Open a claim to see them, and to push them.</p></div>`,
+  };
+  if (id === "claim") return claimScreen();
+  if (id === "explain") return { omni: omni("case", ASKED), detent: "full", wide: true, globe: { claim: "c5" }, head: caseHeader("explain"), body: matrixHTML() };
+  if (id === "unknowns") return {
+    omni: omni("case", ASKED), detent: "full", globe: { lon: -30, lat: 14, z: 1, pins: true, path: "full" },
+    head: caseHeader("unknowns"),
+    body: `<div class="col gap3 px4 pb4"><p class="t-sm c2">What can't be verified from what's public, and what would settle each one.</p>${UNKNOWNS.map(u => `<div class="card p4 col gap2">
+      <span class="t-base w6">${u.q}</span>
+      <div class="row gap2 wrap">${u.claims.map(id => `<button class="hit" data-go="claim:${id}"><span class="pill">${bob(VERDICT_REPORTED[id], 24)}Claim ${claimById(id).n}</span></button>`).join("")}</div>
+      <div class="col"><span class="t-xs w6 c2">Would settle it</span><span class="t-sm">${u.settle}</span></div>
+      <div class="col"><span class="t-xs w6 c2">Who might have it</span><span class="t-sm">${u.who}</span></div>
+      <button class="btn small" data-action="evidence">I have this</button></div>`).join("")}</div>`,
+  };
+  if (id === "clips" || id === "clipsEmpty") return {
+    omni: omni("back", "Clips"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
+    head: `<div class="row gap2"><span class="grow t-sm c2">${id === "clips" ? "4 waiting to become cases" : "Nothing waiting"}</span><button class="hit t-sm w6" data-action="paste">Paste a link</button></div>`,
+    body: id === "clipsEmpty" ? `<div class="col gap3 p4" style="align-items:flex-start">${bob("holds", 64)}<h2 class="t-lg">Save things to check later</h2><p class="t-sm c2">Share any article, post or video to Plumb from your phone, or use the browser extension. Each clip waits here until you turn it into a case.</p><button class="btn primary" data-go="extension">Get the browser extension</button></div>`
+      : `<div class="col">${CLIPS.map((k, i) => `${i ? '<div class="hr" style="margin-left:16px"></div>' : ""}<button class="claim" data-go="clip">
+        <div class="grow col gap1"><span class="t-xs c3">${k.kind} · ${k.src} · ${k.via} · ${k.when}</span><span class="t-base w6">${k.t}</span><span class="t-sm c2">${k.n} checkable ${k.n === 1 ? "claim" : "claims"}</span></div><span class="c3">${icon("chev", 20)}</span></button>`).join("")}</div>`,
+  };
+  if (id === "clip") return {
+    omni: omni("back", "Clip"), detent: "full", globe: { lon: -97, lat: 26, z: 3 },
+    head: `<div class="col gap1"><span class="t-xs c3">Post · saved from the share sheet · yesterday</span><span class="t-base w6">“The tower catch was CGI. Look at the shadows, they point the wrong way for 7:25 am. And the flame bends against the wind.”</span></div>`,
+    body: `<div class="col gap3 px4 pb4">
+      <p class="t-sm c2">Plumb found three things in this post it can check. Choose which to put in the case.</p>
+      ${[["Shadows point the wrong way for 7:25 am local time", "Physics: sun position at Starbase on that date"], ["The flame bends against the wind", "Physics: plume drift against reported wind"], ["The catch footage was computer-generated", "Evidence: compared with other explanations for the footage"]].map((c, i) => `<button class="card p4 row gap3" data-pick="${i}" aria-pressed="${S.clipPick[i]}" style="width:100%;align-items:flex-start">
+        <span style="width:24px;height:24px;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;${S.clipPick[i] ? "background:var(--ink);color:var(--on-ink)" : "border:2px solid var(--edge)"}">${S.clipPick[i] ? icon("check", 16) : ""}</span>
+        <span class="grow col gap1"><span class="t-sm w6">${c[0]}</span><span class="t-xs c2">${c[1]}</span></span></button>`).join("")}
+      <button class="btn primary" data-go="asking">Check ${S.clipPick.filter(Boolean).length} ${S.clipPick.filter(Boolean).length === 1 ? "claim" : "claims"}</button>
+      <button class="btn quiet" data-go="clips">Keep for later</button></div>`,
+  };
+  if (id === "around") return {
+    omni: omni("back", "Around you"), detent: "half", globe: { local: true },
+    head: `<div class="col gap2"><span class="t-sm c2">Your phone is the instrument. Pick one, or answer a question asked nearby.</span>${fieldTabs("")}</div>`,
+    body: `<div class="col"><div class="px4 pt2 t-sm w7">Asked near you</div>${NEARBY.map((q, i) => `${i ? '<div class="hr" style="margin-left:16px"></div>' : ""}<button class="claim" data-go="nearby"><div class="grow col gap1"><span class="t-base w6">${q.q}</span><span class="t-sm c2">${q.d} away · ${q.answers ? q.answers + " answers" : "No answer yet. Be the first."}</span></div><span class="c3">${icon("chev", 20)}</span></button>`).join("")}
+      <div class="p4"><button class="btn" style="width:100%" data-action="askHere">Ask about something here</button></div></div>`,
+  };
+  if (id === "flash") {
+    const F = S.flash, c = 331.3 + 0.606 * F.temp;
+    const dist = F.dt * c;
+    return {
+      omni: omni("back", "Flash to bang"), detent: "full", globe: { local: true, ring: F.phase === "done" ? dist : 0 },
+      head: fieldTabs("flash"),
+      body: `<div class="col gap4 px4 pb4">
+        <p class="t-sm c2">Tap when you see the flash, then again when you hear it. Sound is slow; light is not. The gap gives the distance.</p>
+        <button class="bigtap ${F.phase === "timing" ? "" : ""}" data-action="flash" style="background:${F.phase === "timing" ? "var(--strained-wash)" : "var(--surface-2)"};border:1px solid var(--line)">
+          <span id="flashbig" class="t-4xl tnum">${F.phase === "idle" ? "Tap at the flash" : F.phase === "timing" ? fmt((performance.now() - F.t0) / 1000, 1) + " s" : fmt(dist / 1000, 2) + " km"}</span>
+          <span class="t-sm c2">${F.phase === "idle" ? "Ready" : F.phase === "timing" ? "Now tap when you hear the bang" : fmt(F.dt, 1) + " s between flash and bang · tap to time again"}</span>
+        </button>
+        <div class="dial" style="padding:0"><div class="row gap2"><span class="grow t-sm w6">Air temperature</span><button class="steps" data-action="temp" data-d="-5" aria-label="Colder">${icon("minus", 20)}</button><span class="t-lg w7 tnum" style="width:72px;text-align:center">${F.temp} °C</span><button class="steps" data-action="temp" data-d="5" aria-label="Warmer">${icon("plus", 20)}</button></div><span class="t-xs c3">Sound travels ${fmt(c)} m/s at this temperature.</span></div>
+        ${F.phase === "done" ? `<div class="inset p4 col gap1"><span class="t-sm w6">About ${fmt(dist / 1000, 2)} km away, give or take ${fmt(dist * 0.12 / 1000, 2)} km</span><span class="t-xs c2">Most of the error is your reaction time, about 0.2 s per tap.</span></div><div class="row gap2"><button class="btn primary grow" data-action="record">Record what I saw</button><button class="btn grow" data-action="pinring">Show on the map</button></div>` : ""}
+      </div>`,
+    };
+  }
+  if (id === "height") {
+    const T = S.tilt, h = 1.5 + T.d * Math.tan(T.a * Math.PI / 180), err = T.d * (Math.tan((T.a + 1) * Math.PI / 180) - Math.tan(T.a * Math.PI / 180)) + T.d * 0.03 * Math.tan(T.a * Math.PI / 180);
+    const crossTop = 130 - (T.a - 31) * 6;
+    return {
+      omni: omni("back", "Measure height"), detent: "full", globe: { local: true },
+      head: fieldTabs("height"),
+      body: `<div class="col gap4 px4 pb4">
+        <div class="viewfinder" aria-label="Camera view (mock)">
+          <svg width="100%" height="260" viewBox="0 0 340 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="340" height="260" fill="#2B3236"/><rect x="0" y="200" width="340" height="60" fill="#3A4247"/><path d="M150 200V70h10V40h4v30h40v130z" fill="#55616A"/><path d="M164 40h80" stroke="#7B8A93" stroke-width="3"/><path d="M240 40v40" stroke="#7B8A93" stroke-width="2"/></svg>
+          <div style="position:absolute;left:0;right:0;top:${clamp(crossTop, 10, 240)}px;height:2px;background:#F2B04A"></div>
+          <div style="position:absolute;left:12px;top:12px;padding:4px 8px;border-radius:8px;background:#11151A;color:#F3EFE6" class="t-xs">Tilt ${fmt(T.a, 1)}° ${T.locked ? "· locked" : ""}</div>
+        </div>
+        <div class="row gap2"><span class="grow t-sm w6">1 · Distance to the base</span><button class="steps" data-action="tiltd" data-d="-5" aria-label="Closer">${icon("minus", 20)}</button><span class="t-lg w7 tnum" style="width:72px;text-align:center">${T.d} m</span><button class="steps" data-action="tiltd" data-d="5" aria-label="Further">${icon("plus", 20)}</button></div>
+        <span class="t-xs c3" style="margin-top:-12px">Walk it: Plumb counts your steps if you start at the base.</span>
+        <div class="row gap2"><span class="grow t-sm w6">2 · Tilt to the top</span><button class="steps" data-action="tilta" data-d="-1" aria-label="Tilt down">${icon("minus", 20)}</button><span class="t-lg w7 tnum" style="width:72px;text-align:center">${fmt(T.a, 0)}°</span><button class="steps" data-action="tilta" data-d="1" aria-label="Tilt up">${icon("plus", 20)}</button></div>
+        <span class="t-xs c3" style="margin-top:-12px">On a phone you just tilt it; the buttons stand in for the sensor here.</span>
+        <div class="row gap3" style="align-items:baseline"><span class="t-4xl w7 tnum">${fmt(h)} m</span><span class="t-sm c2">± ${fmt(err)} m</span></div>
+        <div class="row gap2"><button class="btn primary grow" data-go="nearby" data-action="answer">Use as an answer</button><button class="btn grow" data-action="lock">${T.locked ? "Unlock" : "Lock angle"}</button></div>
+      </div>`,
+    };
+  }
+  if (id === "nearby") return {
+    omni: omni("back", "Asked near you"), detent: "full", globe: { local: true, focusPin: 0 },
+    head: `<div class="col gap1"><span class="t-lg w7">How tall is the crane by the river?</span><span class="t-sm c2">Asked 2 days ago · 300 m from you</span></div>`,
+    body: `<div class="col gap4 px4 pb4">
+      <div class="card p4 row gap3">${bob("holds", 64, { a: 2, sw: 4 })}<div class="grow col gap1"><span class="t-2xl w7 tnum">46 m</span><span class="t-sm c2">4 measurements agree within 4 m. The swing is their spread.</span></div></div>
+      <div class="col">${[["47 m", "Tilt", "2 days ago", "From the riverside path, 60 m out"], ["44 m", "Counted floors of the building beside it", "2 days ago", "14 floors × about 3.1 m"], ["46 m", "Shadow length at noon", "Yesterday", "Shadow 38 m, sun at 50°"], ["48 m", "Planning document", "Yesterday", "Listed height for the crane permit (linked)"]].map((a, i) => `${i ? '<div class="hr"></div>' : ""}<div class="row gap3" style="padding:12px 0;align-items:flex-start"><span class="t-lg w7 tnum" style="width:64px">${a[0]}</span><div class="grow col"><span class="t-sm w6">${a[1]}</span><span class="t-xs c2">${a[3]} · ${a[2]}</span></div></div>`).join("")}</div>
+      <button class="btn primary" data-go="height">Answer with a measurement</button>
+      <button class="btn quiet" data-action="evidence">Answer with a document or photo</button></div>`,
+  };
+  if (id === "profile") return {
+    omni: omni("back", "You"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
+    head: S.signedIn ? `<div class="row gap3"><span style="width:56px;height:56px;border-radius:28px;background:var(--ink);color:var(--on-ink);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:24px">A</span><div class="grow col"><span class="t-lg w7">Ada</span><span class="t-sm c2">12 cases · 3 breaks found · 7 answers nearby</span></div></div>` : `<div class="t-sm c2">Not signed in</div>`,
+    body: `<div class="col">${[
+      ["Units", ["Metric", "Imperial"], S.units === "metric" ? 0 : 1, "units"],
+      ["Appearance", ["Paper", "Night"], document.getElementById("app").dataset.theme === "night" ? 1 : 0, "theme"],
+      ["Motion", ["Full", "Reduced"], document.getElementById("app").dataset.motion === "reduce" ? 1 : 0, "motion"],
+      ["Share my location for nearby questions", ["Off", "Rough", "Exact"], 1, "loc"],
+    ].map(([l, opts, on, k]) => `<div class="col gap2 px4" style="padding-top:12px;padding-bottom:12px"><span class="t-sm w6">${l}</span><div class="row gap2 wrap">${opts.map((o, i) => `<button class="hit" data-setting="${k}" data-i="${i}" aria-pressed="${i === on}"><span class="pill ${i === on ? "on" : ""}">${o}</span></button>`).join("")}</div></div><div class="hr" style="margin:0 16px"></div>`).join("")}
+      <div class="p4 col gap2"><button class="btn" data-go="clips">Clips</button>${S.signedIn ? `<button class="btn quiet" data-action="signout">Sign out</button>` : `<button class="btn primary" data-go="signin">Sign in</button>`}</div></div>`,
+  };
+  if (id === "signin") return {
+    omni: omni("back", "Sign in"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
+    head: "",
+    body: `<div class="col gap4 p4" style="align-items:stretch">${bob("holds", 64)}
+      <h1 class="t-xl">Keep your cases and measurements</h1>
+      <p class="t-sm c2">Sign in to save cases, record what you measured, and answer questions near you. Checking things never needs an account.</p>
+      <button class="btn primary" data-action="signin">Continue with Apple</button><button class="btn" data-action="signin">Continue with Google</button>
+      <div class="row gap2" style="border:1px solid var(--edge);border-radius:12px;padding:0 4px 0 12px"><input type="email" placeholder="Email for a sign-in link" aria-label="Email" style="flex:1;min-width:0;height:44px;border:0;background:none;font:inherit;font-size:16px;color:var(--ink)"><button class="btn small primary" data-action="signin">Send link</button></div>
+      <p class="t-xs c3">We never show your name next to a measurement unless you choose to.</p></div>`,
+  };
+  return null;
+}
+
+/* ---------- special full-screen surfaces ---------- */
+function extensionScreen() {
+  const E = S.ext;
+  const items = ["The booster was caught by the tower arms", "The cargo was released into orbit", "The company called the flight a success", "The ship exploded during re-entry off the coast"];
+  return `<div style="position:absolute;left:0;top:0;right:0;bottom:0;background:var(--surface-2)">
+    <div class="row gap2" style="height:44px;padding:0 12px;background:var(--surface)"><span class="t-xs c3 grow">orbitledger.example/starship-flight</span><span style="width:28px;height:28px;border-radius:8px;background:var(--ink);display:flex;align-items:center;justify-content:center">${bob("holds", 24)}</span></div><div class="hr"></div>
+    <div class="col gap3" style="padding:24px;max-width:720px">${[90, 70, 95, 88, 60, 92, 80, 40].map((w, i) => `<div class="inset" style="height:${i ? 12 : 28}px;width:${w}%;background:var(--line)"></div>`).join("")}</div>
+    <div class="card col" style="position:absolute;top:52px;right:12px;width:360px;max-width:calc(100% - 24px);border-color:var(--edge)">
+      ${E.done ? `<div class="col gap3 p4">${bob("holds", 48)}<span class="t-lg w7">Clipped to ${E.coll}</span><p class="t-sm c2">${E.pick.filter(Boolean).length} claims will be waiting in Plumb on every device you're signed in on.</p><div class="row gap2"><button class="btn primary grow" data-go="clip">Check now</button><button class="btn grow" data-action="extReset">Done</button></div></div>`
+      : `<div class="row gap2" style="padding:12px 12px 8px 16px">${bob("holds", 24)}<span class="grow t-sm w7">Clip to Plumb</span><button class="iconbtn" aria-label="Close">${icon("close", 20)}</button></div>
+      <div class="px4 col gap1"><span class="t-xs c3">orbitledger.example</span><span class="t-sm w6">Starship flight: booster caught, ship lost over the Indian Ocean, cargo deployed</span></div>
+      <div class="px4 pt4 t-xs c2">Plumb found ${items.length} things it can check</div>
+      <div class="col" style="padding:4px 0">${items.map((t, i) => `<button class="row gap3" style="min-height:44px;padding:6px 16px;width:100%" data-extpick="${i}" aria-pressed="${E.pick[i]}"><span style="width:22px;height:22px;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;${E.pick[i] ? "background:var(--ink);color:var(--on-ink)" : "border:2px solid var(--edge)"}">${E.pick[i] ? icon("check", 14) : ""}</span><span class="grow t-sm">${t}</span></button>`).join("")}</div>
+      <div class="hr"></div>
+      <div class="px4 pt2 t-xs c2">Save to</div>
+      <div class="row gap2 wrap px4">${["Inbox", "Starship", "New collection"].map(c => `<button class="hit" data-coll="${c}"><span class="pill ${E.coll === c ? "on" : ""}">${c}</span></button>`).join("")}</div>
+      <div class="p4 row gap2"><button class="btn primary grow" data-action="extClip">Clip ${E.pick.filter(Boolean).length} claims</button></div>
+      <p class="t-xs c3 px4 pb4" style="margin-top:-8px">Select text on the page first to clip it as a quote.</p>`}
+    </div></div>`;
+}
+
+function harmonyScreen() {
+  // Only box, text, button, input, vertical scroll, image and Rive are available. No vector, no globe.
+  const c = claimById("c1"), v = S.values.c1, ver = verdictOf(c, v), m = c.metric(v);
+  const vbox = (vv, big) => `<div style="flex:none;border-radius:8px;padding:${big ? "8px 12px" : "4px 8px"};background:${VWASH[vv]};color:${VCOL[vv]};font-weight:700;font-size:${big ? 16 : 13}px">${VERDICT[vv]}</div>`;
+  return `<div class="col" style="position:absolute;left:0;top:0;right:0;bottom:0;background:var(--surface);padding-top:var(--safe-top);max-width:520px">
+    <div class="row gap2" style="min-height:56px;padding:0 8px"><button class="btn quiet small" data-go="case">Back</button><span class="grow t-base w6">Starship flight</span></div>
+    <div class="hr"></div>
+    <div class="scroll grow col" style="padding-bottom:var(--safe-bottom)">
+      <div class="p4 col gap2">
+        <div class="inset p4 col gap1" style="min-height:120px;justify-content:center;align-items:center"><span class="t-sm w6">Static map image</span><span class="t-xs c2">Server-rendered PNG of the track: Starbase → Indian Ocean</span></div>
+        <span class="t-xs c3">HarmonyOS: text-first. No globe, no vector drawing. Verdicts are boxes with words; the bob, where shown, is the Rive file.</span>
+      </div>
+      ${CLAIMS.map(cl => `<div class="hr"></div><button class="row gap3" style="padding:12px 16px;min-height:56px;width:100%"><span class="grow t-sm">${cl.n}. ${cl.title}</span>${vbox(VERDICT_REPORTED[cl.id])}</button>`).join("")}
+      <div class="hr"></div>
+      <div class="p4 col gap3">
+        <span class="t-base w7">Claim 1 · try to break it</span>
+        <div class="row gap3">${vbox(ver, true)}<span class="t-2xl w7 tnum">${m.big}</span><span class="t-sm c2">${m.unit}</span></div>
+        <p class="t-sm" id="hm-read">${readout(c).title}</p>
+        ${c.dials.map(d => {
+          const N = 12, val = v[d.k];
+          return `<div class="col gap1"><div class="row"><span class="grow t-sm w6">${d.name}</span><span class="t-base w7 tnum">${fmt(val, d.d)} ${d.unit}</span></div>
+          <div class="row gap2"><button class="steps" data-step="-1" data-claim="c1" data-dial="${d.k}" aria-label="Decrease">−</button>
+          <div class="row grow" style="height:44px;align-items:center">${Array.from({ length: N }, (_, i) => { const x = d.min + (i + 0.5) * (d.max - d.min) / N, on = Math.abs(x - val) <= (d.max - d.min) / N / 2 + 1e-9; return `<button data-hset="${x}" data-claim="c1" data-dial="${d.k}" style="flex:1;height:${on ? 28 : inPoss(d, x) ? 16 : 8}px;margin-right:2px;border-radius:3px;background:${on ? "var(--ink)" : inPoss(d, x) ? "var(--zone-possible)" : "var(--zone-beyond)"}" aria-label="${fmt(x, d.d)}"></button>`; }).join("")}</div>
+          <button class="steps" data-step="1" data-claim="c1" data-dial="${d.k}" aria-label="Increase">+</button></div></div>`;
+        }).join("")}
+      </div>
+    </div></div>`;
+}
+
+function specimenScreen() {
+  const vs = ["holds", "strained", "breaks", "unknown"];
+  const sw = (n, varName, hex) => `<div class="row gap2" style="width:180px"><span style="width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(${varName});flex:none"></span><span class="col"><span class="t-xs w6">${n}</span><span class="t-xs c3">${hex}</span></span></div>`;
+  return `<div class="scroll" style="position:absolute;left:0;top:0;right:0;bottom:0;background:var(--surface);padding:calc(var(--safe-top) + 16px) 16px 48px">
+    <div class="row gap2 pb4"><button class="btn small" data-go="home">Back</button><h1 class="t-xl grow">The plumb bob, at every size</h1></div>
+    <p class="t-sm c2 pb4" style="max-width:640px">Geometry is computed per angle, so the same path draws on every platform. Above 48 px the lean is continuous and the swing arc shows uncertainty. At 48 px and below the bob snaps to four fixed silhouettes: true, leaning, fallen wide, and hollow with an arc.</p>
+    <div class="row gap6 wrap" style="align-items:flex-end">${vs.map(v => `<div class="col gap2" style="align-items:center">${bob(v, S.layout === "wide" ? 200 : 120)}<span class="t-sm w6 c-${v}">${VERDICT[v]}</span></div>`).join("")}</div>
+    <div class="row gap6 wrap pt4" style="align-items:flex-end">${[96, 48, 32, 24, 16].map(s => `<div class="col gap2"><span class="t-xs c3">${s} px</span><div class="row gap2">${vs.map(v => bob(v, s)).join("")}</div></div>`).join("")}</div>
+    <div class="pt4 col gap2"><span class="t-sm w7">In a sentence at 24 px</span><div class="row gap2 wrap">${vs.map(chip).join("")}</div></div>
+    <div class="pt4 col gap2"><span class="t-sm w7">Colour tokens (current theme)</span><div class="row gap3 wrap">
+      ${sw("paper", "--paper", "#ECE8DE / #101213")}${sw("rim", "--rim", "#8A8374 / #6E7479")}${sw("surface", "--surface", "#FBFAF6 / #1A1C1E")}${sw("surface-2", "--surface-2", "#F2EEE5 / #24272A")}${sw("line", "--line", "#CFC8B8 / #3A3E41")}${sw("edge", "--edge", "#8A8374 / #7C8186")}${sw("ink", "--ink", "#1B1A17 / #EEEAE0")}${sw("ink-2", "--ink-2", "#57534A / #B5B0A5")}${sw("ink-3", "--ink-3", "#6B665C / #9C978C")}
+      ${sw("holds", "--holds", "#1D5A77 / #86BDD9")}${sw("strained", "--strained", "#7D5200 / #E3B35C")}${sw("breaks", "--breaks", "#AE3410 / #F28F69")}${sw("unknown", "--unknown", "#5A574F / #ADA99F")}
+      ${sw("zone-possible", "--zone-possible", "#E2DCCD / #34383B")}${sw("zone-beyond", "--zone-beyond", "#F1CDBF / #4A2A1F")}
+    </div></div></div>`;
+}
+
+/* ---------- overlay specimen: the globe overlay language drawn over every kind of imagery, with live contrast ratios ---------- */
+const lum = hex => { const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const IMAGERY = [
+  ["Sun glint", "#A9C2D8"], ["Snow and ice", "#E8EEF2"], ["Desert", "#C2A27A"], ["Forest", "#2F4A2E"], ["Night ocean", "#050B16"], ["Space", "#000000"], ["Dusk asphalt (worst case)", "#5F646C"], ["Busy aerial (worst tile #6E7F8C)", null],
+];
+function svgCased(d, color, w, dash) {
+  const cw = 1.75, cap = dash ? "butt" : "round";
+  return `<path d="${d}" fill="none" stroke="${OV.casing}" stroke-width="${w + 2 * cw}" stroke-linecap="${cap}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash[0] + 2 * cw} ${Math.max(1, dash[1] - 2 * cw)}" stroke-dashoffset="${cw}"` : ""}/>`
+    + `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="${cap}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash[0]} ${dash[1]}"` : ""}/>`;
+}
+function svgPin(x, y, col, t) { return `<circle cx="${x}" cy="${y}" r="17" fill="${OV.casing}"/><circle cx="${x}" cy="${y}" r="14.5" fill="${col}"/><circle cx="${x}" cy="${y}" r="11.5" fill="${OV.label}"/><text x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="13" font-weight="700" fill="${col}" font-family="system-ui,sans-serif">${t}</text>`; }
+const weakest = bg => Math.min(...["holds", "strained", "breaks", "unknown", "reported", "context"].map(k => Math.max(ratio(OV[k], bg), ratio(OV.casing, bg))));
+function overlaySwatch(name, bg) {
+  const aerial = bg === null;
+  const back = aerial ? [["#8F8A7E", 0, 0, 60, 46], ["#3E5538", 60, 0, 60, 46], ["#C9C4B8", 120, 0, 80, 46], ["#56575A", 0, 46, 90, 40], ["#B07E64", 90, 46, 50, 40], ["#6E7F8C", 140, 46, 60, 40], ["#D8D4CA", 0, 86, 70, 46], ["#34383C", 70, 86, 70, 46], ["#6F8A5A", 140, 86, 60, 46]].map(([c, x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join("") : `<rect width="200" height="132" fill="${bg}"/>`;
+  const lines = [["reported", 0, "M10 14 L88 14", null, 2], ["holds", 0, "M10 27 L88 27", null, 3.5], ["strained", 0, "M10 40 L88 40", null, 3.5], ["breaks", 0, "M10 53 L88 53", null, 3.5], ["unknown", 0, "M10 66 L88 66", [6, 6], 2.5], ["context", 0, "M10 79 L88 79", [3, 7], 2]];
+  return `<div class="col gap2" style="width:200px;flex:none"><svg width="200" height="132" viewBox="0 0 200 132" role="img" aria-label="Overlay language over ${name}" style="border-radius:8px;display:block">${back}
+    ${lines.map(([k, , d, dash, w]) => svgCased(d, OV[k], w, dash)).join("")}
+    ${svgCased("M150 42 m-25 0 a25 25 0 1 0 50 0 a25 25 0 1 0 -50 0", OV.breaks, 3, [6, 6])}
+    <rect x="112" y="96" width="64" height="24" rx="6" fill="${OV.label}" stroke="${OV.rim}"/><text x="119" y="112" font-size="12" font-weight="600" fill="${OV.ink}" font-family="system-ui,sans-serif">Label</text>
+    ${svgPin(26, 108, OV.holds, "1")}${svgPin(66, 108, OV.strained, "2")}${svgPin(150, 42, OV.breaks, "3")}
+  </svg><span class="t-sm w6">${name}</span><span class="t-xs c3">${aerial ? "mixed roofs, trees, asphalt" : bg} · weakest line ${fmt(weakest(bg || "#6E7F8C"), 1)}:1</span></div>`;
+}
+function overlaysScreen() {
+  const VK = ["holds", "strained", "breaks", "unknown", "reported", "context"];
+  const NAMES = { holds: "Holds", strained: "Strained", breaks: "Breaks", unknown: "Can't tell", reported: "As reported", context: "Context" };
+  const row = k => `<tr><td style="padding:6px 8px 6px 0"><span class="row gap2"><span class="sw" style="background:${OV[k]};border:1px solid #0000"></span>${NAMES[k]}</span></td><td class="tnum">${OV[k]}</td><td class="tnum">${fmt(ratio(OV[k], OV.casing), 1)}</td><td class="tnum">${fmt(ratio(OV[k], "#050B16"), 1)}</td><td class="tnum">${fmt(ratio(OV[k], "#000000"), 1)}</td><td class="tnum">${fmt(ratio(OV[k], OV.label), 1)}</td></tr>`;
+  const mid = "#5F646C", worstCore = Math.min(...VK.map(k => Math.max(ratio(OV[k], mid), ratio(OV.casing, mid))));
+  return `<div class="scroll" style="position:absolute;left:0;top:0;right:0;bottom:0;background:var(--surface);padding:calc(var(--safe-top) + 16px) 16px 48px">
+    <div class="row gap2 pb4"><button class="btn small" data-go="home">Back</button><h1 class="t-xl grow">Globe overlays, on any imagery</h1></div>
+    <p class="t-sm c2 pb4" style="max-width:680px">The globe layer draws everything lit-on-dark: a bright core inside a near-black casing, as cartographers case roads. The casing carries the line over snow, glint and sand. The core carries it over night ocean and space. The colours are the same in both app themes because the imagery behind them is.</p>
+    <div class="row gap4 wrap" style="align-items:flex-start">${IMAGERY.map(([n, b]) => overlaySwatch(n, b)).join("")}</div>
+    <div class="pt4 col gap2" style="max-width:680px"><span class="t-sm w7">Contrast ratios (WCAG 2.x)</span>
+      <div class="hscroll"><table class="t-sm" style="border-collapse:collapse;min-width:520px"><thead><tr class="t-xs c3" style="text-align:left"><th style="font-weight:600;padding-right:8px">Core</th><th style="font-weight:600">Hex</th><th style="font-weight:600">on casing</th><th style="font-weight:600">on night ocean</th><th style="font-weight:600">on space</th><th style="font-weight:600">on label</th></tr></thead><tbody>${VK.map(row).join("")}</tbody></table></div>
+      <p class="t-sm c2">Casing ${OV.casing} against the bright backgrounds: snow ${fmt(ratio(OV.casing, "#E8EEF2"), 1)}:1, glint ${fmt(ratio(OV.casing, "#A9C2D8"), 1)}:1, desert ${fmt(ratio(OV.casing, "#C2A27A"), 1)}:1. Label text ${OV.ink} on ${OV.label}: ${fmt(ratio(OV.ink, OV.label), 1)}:1.</p>
+      <p class="t-sm c2"><b>Worst case.</b> A cased line is only weakest where the background is neither bright nor dark. Over dusk asphalt (${mid}) the weakest line still has ${fmt(worstCore, 1)}:1, at the floor of the 3:1 non-text requirement. Pins carry a number inside, so they never rely on the ring alone.</p>
+    </div></div>`;
+}
+
+/* ===================================================================
+   Render
+   =================================================================== */
+function render() {
+  const app = document.getElementById("app"), ov = document.getElementById("overlay");
+  const wide = app.clientWidth >= 760;
+  S.layout = wide ? "wide" : "phone"; app.dataset.layout = S.layout;
+  const id = S.screen;
+  const phoneChrome = app.dataset.device === "phone" && id !== "extension" ? `<div class="statusbar"><span>9:41</span><span>●●● ▮</span></div><div class="homebar"></div>` : "";
+  let html = "";
+  GLOBE.visible = !["extension", "harmony", "specimen", "overlays"].includes(id);
+  app.dataset.bg = GLOBE.visible ? "globe" : "paper";
+  if (id === "extension") html = extensionScreen();
+  else if (id === "harmony") html = harmonyScreen();
+  else if (id === "specimen") html = specimenScreen();
+  else if (id === "overlays") html = overlaysScreen();
+  else {
+    const d = screenDef();
+    const detent = S.detent || d.detent || "half";
+    if (!wide) {
+      html = (d.hideOmni ? "" : d.omni || "")
+        + `<div class="sheet" data-detent="${detent}" id="sheet">
+            <div class="handle"><div class="grab"></div></div><button class="handle-hit" data-action="detent" aria-label="Resize sheet (${detent})"></button>
+            ${d.head ? `<div class="sheet-head">${d.head}</div><div class="hr"></div>` : ""}
+            <div class="sheet-body scroll" id="sheetbody">${d.body}</div></div>`;
+    } else {
+      html = `<div class="panel ${d.wide ? "widepanel" : ""}">${d.hideOmni ? "" : d.omni || ""}${d.head ? `<div class="sheet-head" style="padding-top:${d.hideOmni ? 16 : 4}px">${d.head}</div><div class="hr"></div>` : ""}<div class="sheet-body scroll" id="sheetbody">${d.body}</div></div>`
+        + `<div class="mapctl"><button class="iconbtn" data-go="around" aria-label="Around me">${icon("locate")}</button><button class="iconbtn" data-action="soon" aria-label="Map layers">${icon("layers")}</button></div>`;
+    }
+    GLOBE.cfg = d.globe || {};
+    GLOBE.detent = detent;
+  }
+  if (S.toast) html += `<div class="toast" role="status">${S.toast}</div>`;
+  ov.innerHTML = html + phoneChrome;
+  GLOBE.retarget();
+}
+
+function updateDials(cid) {
+  const c = claimById(cid);
+  if (S.screen === "harmony") { render(); return; }
+  const ro = document.getElementById("readout"); if (ro) ro.innerHTML = readoutHTML(c);
+  c.dials.forEach(d => {
+    const v = S.values[cid][d.k];
+    const el = document.getElementById(`dial-${cid}-${d.k}`);
+    if (!el) return;
+    const tmp = document.createElement("div"); tmp.innerHTML = dialHTML(c, d);
+    const fresh = tmp.firstElementChild;
+    document.getElementById(`val-${cid}-${d.k}`).textContent = fresh.querySelector(`#val-${cid}-${d.k}`).textContent;
+    const note = document.getElementById(`note-${cid}-${d.k}`); const fn = fresh.querySelector(`#note-${cid}-${d.k}`); note.className = fn.className; note.textContent = fn.textContent;
+    document.getElementById(`thumb-${cid}-${d.k}`).style.left = ((v - d.min) / (d.max - d.min) * 100).toFixed(2) + "%";
+    document.getElementById(`presets-${cid}-${d.k}`).innerHTML = fresh.querySelector(`#presets-${cid}-${d.k}`).innerHTML;
+    const tr = el.querySelector(".track"); tr.setAttribute("aria-valuenow", v); tr.setAttribute("aria-valuetext", `${fmt(v, d.d)} ${d.unit}`);
+  });
+  GLOBE.draw();
+}
+function setDial(cid, k, x) {
+  const d = claimById(cid).dials.find(d => d.k === k);
+  x = clamp(Math.round((x - d.min) / d.step) * d.step + d.min, d.min, d.max);
+  S.values[cid][k] = +x.toFixed(4);
+  updateDials(cid);
+}
+
+/* ===================================================================
+   Stand-in globe: orthographic projection on a canvas.
+   The real globe is a 3D view; this only shows the overlay language.
+   =================================================================== */
+const LAND = [
+  [[-166,68],[-156,71],[-140,70],[-128,70],[-115,68],[-95,70],[-82,69],[-80,63],[-90,57],[-82,53],[-78,58],[-73,61],[-64,60],[-60,55],[-56,51],[-60,47],[-66,44],[-70,42],[-74,40],[-76,36],[-81,31],[-80,26],[-82,26],[-83,29],[-89,30],[-94,29.4],[-96.5,28.2],[-97.0,27.0],[-96.95,26.0],[-97.4,24.5],[-97.8,22.5],[-95,19],[-91,19],[-87,21],[-88,16],[-84,15],[-83,11],[-80,9],[-78,8],[-83,8],[-86,11],[-91,14],[-96,16],[-105,20],[-106,23],[-112,29],[-115,30],[-117,33],[-121,35],[-124,40],[-124,46],[-125,49],[-130,54],[-135,58],[-142,60],[-150,60],[-154,58],[-160,56],[-165,55],[-158,58],[-162,60],[-165,62],[-166,65]],
+  [[-50,60],[-43,60],[-38,65],[-22,70],[-20,77],[-30,83],[-55,82],[-68,77],[-58,75],[-53,70]],
+  [[-77,8],[-72,12],[-63,11],[-60,8],[-52,5],[-50,0],[-44,-2],[-35,-6],[-35,-9],[-39,-14],[-40,-21],[-48,-26],[-53,-34],[-58,-38],[-62,-41],[-65,-45],[-68,-51],[-70,-55],[-74,-52],[-75,-46],[-73,-38],[-71,-30],[-70,-18],[-76,-14],[-81,-6],[-80,-1],[-78,3]],
+  [[-10,36],[-9,43],[-2,44],[-5,48],[2,51],[8,54],[10,57],[5,58],[5,62],[14,67],[24,71],[40,68],[44,66],[60,69],[70,73],[80,73],[100,77],[115,74],[130,72],[140,72],[160,70],[170,70],[180,68],[180,65],[170,60],[163,58],[160,53],[156,51],[150,59],[142,59],[136,54],[140,48],[135,43],[130,42],[128,35],[126,37],[122,40],[118,39],[121,32],[122,30],[119,25],[110,21],[106,17],[109,12],[105,9],[100,13],[100,7],[104,1],[100,4],[98,8],[98,16],[94,17],[91,22],[87,21],[80,15],[78,8],[73,17],[72,21],[67,25],[62,25],[57,26],[56,24],[59,22],[52,17],[44,12],[43,15],[39,21],[35,28],[34,31],[36,36],[30,36],[27,37],[26,41],[23,40],[23,36],[20,40],[19,42],[13,45],[12,44],[18,40],[16,38],[12,38],[15,40],[10,44],[3,43],[0,39],[-2,37],[-6,36],[-9,37]],
+  [[-17,21],[-17,15],[-15,11],[-8,4],[-2,5],[5,6],[9,4],[10,0],[13,-6],[12,-13],[14,-22],[18,-34],[20,-35],[26,-34],[33,-28],[35,-24],[40,-15],[40,-10],[42,-1],[51,11],[44,11],[43,13],[39,18],[37,21],[35,24],[33,28],[32,31],[25,32],[20,31],[11,33],[10,37],[3,37],[-2,35],[-6,36],[-10,30],[-14,26]],
+  [[114,-22],[114,-27],[115,-34],[123,-34],[131,-31],[138,-35],[141,-38],[146,-39],[150,-37],[153,-31],[153,-25],[146,-19],[143,-11],[141,-13],[136,-12],[132,-11],[129,-15],[125,-14],[122,-18]],
+  [[-5,50],[1,51],[-2,56],[-5,58],[-6,55],[-3,54]], [[130,31],[135,34],[140,36],[142,40],[141,45],[139,38],[133,34]],
+  [[44,-25],[47,-25],[50,-15],[49,-12],[44,-17]], [[95,5.5],[98,4],[103,-1],[106,-5.8],[104,-5.8],[100,-2],[96,2.5]], [[109,1],[118,7],[119,0],[116,-4],[110,-3]],
+  [[131,-1],[141,-3],[150,-10],[141,-9],[138,-8]], [[172,-34],[178,-38],[174,-41],[167,-46],[172,-41]], [[-24,65],[-14,66],[-14,64],[-22,63]],
+];
+// Ship ground track (illustrative): Starbase east to the Indian Ocean. Altitude is exaggerated for legibility.
+function trackPt(t) { return [PAD[0] + t * 205, 26 * Math.cos(Math.PI * t * 0.9) - 0.003, altAt(t)]; }
+function altAt(t) { return t < 0.06 ? 0.035 * Math.sin(t / 0.06 * Math.PI / 2) : t > 0.93 ? 0.035 * (1 - (t - 0.93) / 0.07) : 0.035; }
+
+/* ===================================================================
+   The Earth. Procedural stand-in for the GPU globe: black space, a
+   sunlit sphere with ocean, land and relief, a soft terminator, city
+   lights on the night side, a scattering atmosphere and a thin blue
+   limb. It lives outside #app, so gradients and per-pixel shading are
+   allowed here and only here. No network, no image files: everything
+   below is computed from the coarse coastlines above plus noise.
+   =================================================================== */
+const D2R = Math.PI / 180;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const NOISE = (() => {
+  const N = 32, M = N - 1, t = new Float32Array(N * N * N);
+  let s = 90210; const rnd = () => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < t.length; i++) t[i] = rnd();
+  function n3(x, y, z) {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    let fx = x - xi, fy = y - yi, fz = z - zi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const x0 = xi & M, x1 = (xi + 1) & M, y0 = (yi & M) * N, y1 = ((yi + 1) & M) * N, z0 = (zi & M) * N * N, z1 = ((zi + 1) & M) * N * N;
+    const a = t[x0 + y0 + z0], b = t[x1 + y0 + z0], c = t[x0 + y1 + z0], d = t[x1 + y1 + z0];
+    const e = t[x0 + y0 + z1], f = t[x1 + y0 + z1], g = t[x0 + y1 + z1], h = t[x1 + y1 + z1];
+    const ab = a + (b - a) * fx, cd = c + (d - c) * fx, ef = e + (f - e) * fx, gh = g + (h - g) * fx;
+    const l0 = ab + (cd - ab) * fy, l1 = ef + (gh - ef) * fy;
+    return l0 + (l1 - l0) * fz;
+  }
+  return { n3, rnd };
+})();
+const n3 = NOISE.n3;
+function fbm(x, y, z, oct) { let v = 0, a = 0.5, f = 1, norm = 0; for (let o = 0; o < oct; o++) { v += a * n3(x * f + o * 17.3, y * f + o * 9.1, z * f + o * 5.7); norm += a; a *= 0.5; f *= 2.03; } return v / norm; }
+function mulberry(seed) { let s = seed | 0; return () => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+
+// The sun is the real formula (declination from the date, subsolar longitude from the UTC time; the equation of time, at most 4°, is ignored).
+// The prototype evaluates it at a fixed instant so screenshots are stable: 14 May, 13:53 UTC = 7:25 am solar time at Starbase.
+const FLIGHT_INSTANT = Date.UTC(2026, 4, 14, 13, 53);
+function sunAt(ms) {
+  const d = new Date(ms), N = (ms - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5;
+  const lat = -23.44 * Math.cos(2 * Math.PI / 365 * (N + 10)), utc = d.getUTCHours() + d.getUTCMinutes() / 60;
+  return { lon: ((((12 - utc) * 15) + 540) % 360) - 180, lat };
+}
+const blob = (list, lon, lat) => { let s = 0; for (const [cl, ca, rx, ry, k] of list) { let dl = lon - cl; dl = ((dl + 540) % 360) - 180; if (dl > 3.2 * rx || dl < -3.2 * rx) continue; const dy = (lat - ca) / ry; if (dy > 3.2 || dy < -3.2) continue; const dx = dl / rx; s += k * Math.exp(-(dx * dx + dy * dy)); } return s > 1 ? 1 : s; };
+const DESERT = [[12, 24, 30, 8, 1], [-8, 22, 14, 6, 1], [26, 26, 12, 6, 1], [47, 23, 12, 9, 1], [58, 32, 10, 6, 0.7], [71, 27, 5, 4, 0.8], [95, 41, 22, 6, 0.8], [20, -23, 8, 7, 0.9], [134, -26, 16, 9, 1], [-112, 33, 8, 6, 0.9], [-105, 29, 6, 5, 0.7], [-70, -23, 2.5, 7, 1], [-69, -44, 6, 8, 0.6], [-115, 40, 6, 5, 0.6], [44, 6, 6, 6, 0.6], [0, 15, 25, 4, 0.5]];
+const WET = [[-62, -5, 14, 9, 1], [23, -1, 10, 7, 1], [102, 10, 12, 10, 0.9], [113, -1, 12, 5, 1], [141, -5, 8, 4, 1], [-85, 12, 6, 6, 0.8], [-5, 6, 10, 3, 0.8], [85, 24, 8, 5, 0.7], [49, -18, 2, 6, 0.8], [-74, 5, 5, 6, 0.9], [112, 28, 8, 7, 0.6], [-85, 35, 8, 8, 0.6], [15, 48, 18, 7, 0.6], [138, 37, 4, 5, 0.8], [-122, 47, 3, 5, 0.9], [-48, -22, 5, 8, 0.7], [-60, -33, 6, 5, 0.5], [30, -28, 6, 5, 0.4]];
+const RUST = [[134, -26, 14, 9, 1], [47, 23, 8, 6, 0.6], [-112, 33, 6, 5, 0.6], [20, -23, 6, 6, 0.7], [-105, 29, 5, 4, 0.5], [44, 6, 5, 5, 0.8], [12, 24, 8, 4, 0.4]];
+const MOUNT = [[-110, 45, 7, 18, 1], [-72, -20, 4, 28, 1], [88, 32, 16, 6, 1], [10, 46, 6, 2.5, 0.8], [38, 9, 5, 5, 0.6], [-104, 24, 3, 9, 0.6], [-3, 32, 7, 2, 0.6], [80, 42, 8, 3, 0.8], [12, 63, 5, 7, 0.5], [52, 32, 7, 4, 0.6], [68, 35, 5, 3, 0.8], [100, 28, 4, 5, 0.7], [-80, 38, 4, 6, 0.35], [148, -30, 3, 9, 0.3], [29, -28, 3, 4, 0.5], [-150, 62, 10, 5, 0.7], [60, 58, 3, 10, 0.4], [-122, 40, 3, 8, 0.5], [105, 50, 10, 4, 0.4], [-70, -45, 3, 8, 0.7]];
+const GLOW = [[-80, 38, 10, 6, 0.5], [10, 49, 14, 6, 0.5], [80, 23, 10, 7, 0.4], [114, 32, 7, 6, 0.55], [137, 36, 3, 3, 0.5], [110, -7, 6, 1.5, 0.6], [6, 8, 4, 3, 0.4], [31, 28, 1.2, 4, 0.7], [-47, -23, 5, 4, 0.5], [-100, 20, 5, 3, 0.4], [-120, 36, 3, 6, 0.4], [127, 36, 2, 3, 0.5], [-98, 32, 5, 5, 0.25], [37, 55, 6, 3, 0.3]];
+const CITIES = [[40.7, -74, 1], [34, -118.2, 1], [41.9, -87.6, .8], [29.8, -95.4, .7], [32.8, -96.8, .7], [25.8, -80.2, .6], [33.7, -84.4, .6], [38.9, -77, .6], [42.4, -71, .5], [40, -75.2, .5], [43.7, -79.4, .6], [45.5, -73.6, .4], [49.3, -123.1, .4], [37.8, -122.4, .6], [47.6, -122.3, .4], [39.7, -105, .4], [33.4, -112, .4], [36.2, -115.1, .3], [42.3, -83, .4], [45, -93.3, .35], [38.6, -90.2, .3], [19.4, -99.1, .9], [20.7, -103.3, .4], [25.7, -100.3, .4], [25.9, -97.5, .22], [29.4, -98.5, .35], [23.1, -82.4, .3], [14.6, -90.5, .3], [4.7, -74.1, .6], [6.2, -75.6, .3], [-12, -77, .6], [-33.4, -70.7, .5], [-34.6, -58.4, .9], [-23.5, -46.6, 1], [-22.9, -43.2, .8], [-15.8, -47.9, .3], [-13, -38.5, .3], [-8, -34.9, .3], [10.5, -66.9, .4], [-0.2, -78.5, .25],
+  [51.5, -0.1, 1], [48.9, 2.3, .9], [40.4, -3.7, .5], [41.4, 2.2, .4], [38.7, -9.1, .3], [41.9, 12.5, .5], [45.5, 9.2, .5], [52.5, 13.4, .6], [50.5, 7.5, .7], [52.4, 4.9, .5], [50.8, 4.4, .4], [48.2, 16.4, .4], [52.2, 21, .4], [50, 14.4, .3], [47.5, 19, .3], [38, 23.7, .35], [41, 29, .8], [50.4, 30.5, .4], [55.8, 37.6, 1], [59.9, 30.3, .5], [59.3, 18, .3], [59.9, 10.7, .25], [60.2, 25, .25], [53.3, -6.3, .25], [53.5, -2.2, .4],
+  [30, 31.2, .9], [31.2, 29.9, .3], [6.5, 3.4, .9], [5.6, -0.2, .3], [5.3, -4, .3], [14.7, -17.5, .25], [33.6, -7.6, .4], [36.7, 3, .35], [36.8, 10.2, .2], [32.9, 13.2, .2], [15.5, 32.5, .3], [9, 38.7, .3], [-1.3, 36.8, .35], [-4.3, 15.3, .4], [-8.8, 13.2, .25], [-26.2, 28, .7], [-33.9, 18.4, .4], [-29.9, 31, .3], [-6.8, 39.3, .3], [0.3, 32.6, .2],
+  [35.7, 51.4, .6], [33.3, 44.4, .4], [24.7, 46.7, .5], [21.5, 39.2, .3], [25.2, 55.3, .5], [29.4, 48, .3], [32, 34.8, .3], [24.9, 67, .6], [31.5, 74.3, .5], [28.6, 77.2, 1], [19.1, 72.9, .9], [22.6, 88.4, .7], [23.8, 90.4, .7], [13.1, 80.3, .5], [13, 77.6, .5], [17.4, 78.5, .4], [23, 72.6, .3], [26.8, 80.9, .4], [6.9, 79.9, .2], [34.5, 69.2, .2], [41.3, 69.2, .3], [43.2, 76.9, .2],
+  [39.9, 116.4, 1], [39.1, 117.2, .5], [31.2, 121.5, 1], [23.1, 113.3, 1], [22.3, 114.2, .7], [29.6, 106.5, .5], [30.7, 104, .5], [30.6, 114.3, .6], [34.3, 108.9, .4], [32, 118.8, .5], [30.3, 120.2, .5], [41.8, 123.4, .4], [45.8, 126.5, .3], [34.7, 113.6, .4], [36, 120.4, .3], [25, 121.5, .6], [37.6, 127, 1], [35.1, 129, .4], [35.7, 139.7, 1], [34.7, 135.5, .8], [35.2, 136.9, .5], [33.6, 130.4, .3], [43.1, 141.4, .3], [14.6, 121, .7], [13.8, 100.5, .7], [21, 105.8, .4], [10.8, 106.7, .6], [-6.2, 106.8, .9], [-7.3, 112.7, .4], [-6.9, 107.6, .4], [1.35, 103.8, .6], [3.1, 101.7, .5], [16.8, 96.2, .3],
+  [-33.9, 151.2, .6], [-37.8, 145, .5], [-27.5, 153, .35], [-32, 115.9, .3], [-34.9, 138.6, .25], [-36.8, 174.8, .3], [21.3, -157.9, .2]];
+
+const EARTH = {
+  W: 1024, H: 512, ready: false, sun: [1, 0, 0], sunPos: { lon: 0, lat: 0 }, rgb: null, rgbS: null, land: null, lights: null, gx: null, gy: null,
+  setSun(ms) { const s = sunAt(ms); this.sunPos = s; const l = s.lon * D2R, p = s.lat * D2R; this.sun = [Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p)]; },
+  blur(src, r) {
+    const W = this.W, H = this.H, tmp = new Float32Array(W * H), out = new Float32Array(W * H), n = 2 * r + 1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += src[y * W + ((x + k + W) % W)]; tmp[y * W + x] = s / n; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += tmp[clamp(y + k, 0, H - 1) * W + x]; out[y * W + x] = s / n; }
+    return out;
+  },
+  bake() {
+    const W = this.W, H = this.H, N = W * H;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const c = cv.getContext("2d", { willReadFrequently: true });
+    c.fillStyle = "#000"; c.fillRect(0, 0, W, H); c.fillStyle = "#fff";
+    for (const poly of LAND) { c.beginPath(); poly.forEach(([lo, la], i) => { const x = (lo + 180) / 360 * W, y = (90 - la) / 180 * H; i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fill(); }
+    const id = c.getImageData(0, 0, W, H).data, m = new Float32Array(N);
+    for (let i = 0; i < N; i++) m[i] = id[i * 4] / 255;
+    const mb = this.blur(this.blur(m, 2), 2), shelf = this.blur(this.blur(m, 6), 6);
+    const rgb = new Uint8Array(N * 3), rgbS = new Uint8Array(N * 3), land = new Uint8Array(N), elev = new Float32Array(N), lights = new Float32Array(N);
+    const DEEP = [7, 28, 76], SHALLOW = [24, 100, 128], SAVANNA = [152, 130, 62], TEMPERATE = [50, 104, 40], JUNGLE = [14, 66, 32], BOREAL = [34, 66, 46], TUNDRA = [126, 122, 102], SAND = [224, 184, 126], RUSTC = [178, 100, 58], ROCK = [138, 112, 88], SNOW = [241, 244, 247];
+    for (let j = 0; j < H; j++) {
+      const lat = 90 - (j + 0.5) / H * 180, cl = Math.cos(lat * D2R), pz = Math.sin(lat * D2R), alat = Math.abs(lat);
+      for (let i = 0; i < W; i++) {
+        const lon = (i + 0.5) / W * 360 - 180, px = cl * Math.cos(lon * D2R), py = cl * Math.sin(lon * D2R), idx = j * W + i;
+        const nc = fbm(px * 3 + 11, py * 3, pz * 3, 4);
+        let L = sstep(0.40, 0.60, mb[idx] + (nc - 0.5) * 1.0);
+        L = Math.max(L, 1 - sstep(-71, -65, lat + (nc - 0.5) * 10));
+        land[idx] = Math.round(L * 255);
+        let r, g, b;
+        const n2 = fbm(px * 6 + 3, py * 6 + 7, pz * 6, 3), n4 = fbm(px * 40, py * 40 + 4, pz * 40, 3);
+        {
+          const sh = Math.pow(clamp(shelf[idx] * 1.7, 0, 1), 1.9);
+          let c0 = mixc(DEEP, SHALLOW, sh * 0.55);
+          const tint = 0.9 + 0.22 * n2; c0 = [c0[0] * tint, c0[1] * tint, c0[2] * (0.95 + 0.1 * n2)];
+          const ice = sstep(70, 80, alat + (n2 - 0.5) * 9) * 0.95;
+          c0 = mixc(c0, SNOW, ice);
+          rgbS[idx * 3] = clamp(c0[0], 0, 255); rgbS[idx * 3 + 1] = clamp(c0[1], 0, 255); rgbS[idx * 3 + 2] = clamp(c0[2], 0, 255);
+        }
+        if (L >= 0.003 || mb[idx] > 0.004) {
+          const ne = fbm(px * 5 + 3, py * 5, pz * 5 + 9, 4), ridge = 1 - Math.abs(2 * fbm(px * 9, py * 9 + 2, pz * 9, 3) - 1);
+          // domain warp so biome blobs never read as ellipses
+          const wl = lon + (fbm(px * 4 + 21, py * 4, pz * 4, 3) - 0.5) * 34, wa = lat + (fbm(px * 4, py * 4 + 33, pz * 4, 3) - 0.5) * 20;
+          const M = blob(MOUNT, wl, wa);
+          const e = clamp(L * (0.12 + 0.28 * ne * ne * 2 + M * (0.2 + 0.7 * ridge)), 0, 1);
+          elev[idx] = (e + L * (0.09 * fbm(px * 22, py * 22 + 5, pz * 22, 3) + 0.05 * fbm(px * 60, py * 60, pz * 60 + 2, 2) + 0.3 * M * ridge * ridge)) * sstep(0.5, 0.97, mb[idx]);
+          const wet = clamp(blob(WET, wl, wa) + (n2 - 0.5) * 0.5, 0, 1);
+          const sub = sstep(12, 22, alat) * (1 - sstep(34, 42, alat));
+          const dry = clamp(blob(DESERT, wl, wa) + 0.22 * sub - 0.7 * wet + (n2 - 0.5) * 0.45, 0, 1);
+          let col = mixc(SAVANNA, TEMPERATE, sstep(22, 40, alat));
+          col = mixc(col, JUNGLE, sstep(0.15, 0.8, wet));
+          col = mixc(col, BOREAL, sstep(46, 58, alat));
+          col = mixc(col, TUNDRA, sstep(62, 72, alat));
+          const rust = clamp(blob(RUST, wl, wa) + (n4 - 0.5) * 0.8, 0, 1);
+          col = mixc(col, mixc(SAND, RUSTC, rust), sstep(0.2, 0.72, dry));
+          col = mixc(col, ROCK, sstep(0.30, 0.62, e) * 0.85);
+          const cold = sstep(55, 75, alat);
+          const ice = Math.max(sstep(0.86, 1.02, e - 0.12 + cold * 0.3), sstep(68, 76, alat + (n2 - 0.5) * 8), blob([[-42, 72, 14, 10, 1.3]], lon, lat));
+          col = mixc(col, SNOW, clamp(ice, 0, 1));
+          const v = 0.66 + 0.68 * n4;
+          r = col[0] * v; g = col[1] * v; b = col[2] * v;
+        }
+        else { r = g = b = 0; }
+        rgb[idx * 3] = clamp(r, 0, 255); rgb[idx * 3 + 1] = clamp(g, 0, 255); rgb[idx * 3 + 2] = clamp(b, 0, 255);
+      }
+    }
+    // relief gradients (east and north), for the hillshade
+    const gx = new Float32Array(N), gy = new Float32Array(N);
+    for (let j = 1; j < H - 1; j++) for (let i = 0; i < W; i++) { const idx = j * W + i, k = sstep(0.9, 1.0, mb[idx]); gx[idx] = (elev[j * W + (i + 1) % W] - elev[j * W + (i - 1 + W) % W]) * 0.5 * k; gy[idx] = (elev[(j - 1) * W + i] - elev[(j + 1) * W + i]) * 0.5 * k; }
+    // city lights
+    const rnd = mulberry(4242);
+    const splat = (lat, lon, k) => { const x = Math.round((lon + 180) / 360 * W - 0.5), y = Math.round((90 - lat) / 180 * H - 0.5); if (x < 0 || y < 0 || x >= W || y >= H) return; lights[y * W + x] = Math.min(1.2, lights[y * W + x] + k); };
+    const gauss = () => { let s = 0; for (let k = 0; k < 4; k++) s += rnd(); return (s - 2) * 1.7; };
+    for (const [la, lo, s] of CITIES) {
+      const n = Math.round(7 + s * 34), sp = 0.22 + 0.7 * s;
+      for (let k = 0; k < n; k++) { const dla = gauss() * sp, dlo = gauss() * sp / Math.max(0.3, Math.cos(la * D2R)); const lx = Math.round((lo + dlo + 180) / 360 * W - 0.5), ly = Math.round((90 - la - dla) / 180 * H - 0.5); if (lx >= 0 && ly >= 0 && lx < W && ly < H && land[ly * W + lx] > 90) splat(la + dla, lo + dlo, 0.3 + 0.5 * rnd()); }
+    }
+    for (let j = 0; j < H; j++) { const lat = 90 - (j + 0.5) / H * 180, cl = Math.cos(lat * D2R); for (let i = 0; i < W; i++) { const idx = j * W + i; if (land[idx] < 120 || Math.abs(lat) > 66) continue; const lon = (i + 0.5) / W * 360 - 180; const gl = blob(GLOW, lon, lat); if (gl < 0.05) continue; const px = cl * Math.cos(lon * D2R), py = cl * Math.sin(lon * D2R), pz = Math.sin(lat * D2R); lights[idx] = Math.min(1, lights[idx] + gl * 0.05); } }
+    const lb = this.blur(this.blur(lights, 1), 2); for (let i = 0; i < N; i++) lights[i] = Math.min(1, lb[i] * 5.5);
+    this.rgb = rgb; this.rgbS = rgbS; this.land = land; this.lights = new Uint8Array(N); for (let i = 0; i < N; i++) this.lights[i] = Math.round(clamp(lights[i], 0, 1) * 255);
+    this.gx = gx; this.gy = gy; this.ready = true;
+  },
+  // Renders the sphere into an ImageData covering its bounding box, at scale q (buffer px per CSS px).
+  render(cx, cy, R, W, H, q) {
+    const tw = this.W, th = this.H, rgbT = this.rgb, seaT = this.rgbS, landT = this.land, litT = this.lights, gxT = this.gx, gyT = this.gy;
+    const x0 = Math.max(0, Math.floor(cx - R * 1.1)), x1 = Math.min(W, Math.ceil(cx + R * 1.1)), y0 = Math.max(0, Math.floor(cy - R * 1.1)), y1 = Math.min(H, Math.ceil(cy + R * 1.1));
+    const bw = Math.max(1, Math.round((x1 - x0) * q)), bh = Math.max(1, Math.round((y1 - y0) * q)), dx = (x1 - x0) / bw, dy = (y1 - y0) / bh;
+    if (!this.cv) { this.cv = document.createElement("canvas"); this.cx2 = this.cv.getContext("2d"); }
+    if (this.cv.width !== bw || this.cv.height !== bh) { this.cv.width = bw; this.cv.height = bh; this.img = this.cx2.createImageData(bw, bh); }
+    const out = this.img.data;
+    const l0 = GLOBE.lon * D2R, p0 = GLOBE.lat * D2R, sl = Math.sin(l0), cl0 = Math.cos(l0), sp0 = Math.sin(p0), cp0 = Math.cos(p0);
+    const fx = cp0 * cl0, fy = cp0 * sl, fz = sp0, ex = -sl, ey = cl0, nx = -sp0 * cl0, ny = -sp0 * sl, nz = cp0;
+    const [sx, sy, sz] = this.sun;
+    let hx = sx + fx, hy = sy + fy, hz = sz + fz; const hl = Math.hypot(hx, hy, hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+    const detail = sstep(160, 700, R), pxpr = R * q;
+    for (let j = 0; j < bh; j++) {
+      const Y = (cy - (y0 + (j + 0.5) * dy)) / R;
+      for (let i = 0; i < bw; i++) {
+        const X = ((x0 + (i + 0.5) * dx) - cx) / R, r2 = X * X + Y * Y, o = (j * bw + i) * 4;
+        if (r2 > 1.2) { out[o + 3] = 0; continue; }
+        const rr = Math.sqrt(r2), inside = rr <= 1, Z = inside ? Math.sqrt(1 - r2) : 0, xx = inside ? X : X / rr, yy = inside ? Y : Y / rr;
+        const px = xx * ex + yy * nx + Z * fx, py = xx * ey + yy * ny + Z * fy, pz = yy * nz + Z * fz;
+        const sd = px * sx + py * sy + pz * sz;
+        const cov = inside ? clamp((1 - rr) * pxpr + 0.5, 0, 1) : 0;
+        // atmosphere outside the disc (and under the antialiased edge)
+        let ga = 0, gr = 0, gg = 0, gb = 0;
+        {
+          const h = inside ? 0 : rr - 1, dayA = sstep(-0.32, 0.5, sd);
+          const g = (0.95 * Math.exp(-h / 0.011) + 0.26 * Math.exp(-h / 0.036)) * (0.035 + 0.965 * dayA);
+          ga = Math.min(1, g); gr = 0.36 + 0.3 * (1 - dayA) * 0.0; gg = 0.62; gb = 1.0;
+          gr = gr * (0.55 + 0.45 * dayA); gg = gg * (0.6 + 0.4 * dayA);
+        }
+        let R_ = 0, G_ = 0, B_ = 0;
+        if (inside) {
+          const rho = Math.hypot(px, py) || 1e-6, cLon = px / rho, sLon = py / rho, sLat = pz, cLat = rho;
+          let u = (Math.atan2(py, px) + Math.PI) / (2 * Math.PI) * tw - 0.5, v = (Math.PI / 2 - Math.asin(pz > 1 ? 1 : pz < -1 ? -1 : pz)) / Math.PI * th - 0.5;
+          let iu = Math.floor(u), iv = Math.floor(v); const fu = u - iu, fv = v - iv;
+          const i0 = ((iu % tw) + tw) % tw, i1 = (i0 + 1) % tw, j0 = iv < 0 ? 0 : iv >= th ? th - 1 : iv, j1 = iv + 1 < 0 ? 0 : iv + 1 >= th ? th - 1 : iv + 1;
+          const w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv;
+          const k00 = j0 * tw + i0, k10 = j0 * tw + i1, k01 = j1 * tw + i0, k11 = j1 * tw + i1;
+          let cr = (rgbT[k00 * 3] * w00 + rgbT[k10 * 3] * w10 + rgbT[k01 * 3] * w01 + rgbT[k11 * 3] * w11);
+          let cg = (rgbT[k00 * 3 + 1] * w00 + rgbT[k10 * 3 + 1] * w10 + rgbT[k01 * 3 + 1] * w01 + rgbT[k11 * 3 + 1] * w11);
+          let cb = (rgbT[k00 * 3 + 2] * w00 + rgbT[k10 * 3 + 2] * w10 + rgbT[k01 * 3 + 2] * w01 + rgbT[k11 * 3 + 2] * w11);
+          let sr = (seaT[k00 * 3] * w00 + seaT[k10 * 3] * w10 + seaT[k01 * 3] * w01 + seaT[k11 * 3] * w11);
+          let sg = (seaT[k00 * 3 + 1] * w00 + seaT[k10 * 3 + 1] * w10 + seaT[k01 * 3 + 1] * w01 + seaT[k11 * 3 + 1] * w11);
+          let sb = (seaT[k00 * 3 + 2] * w00 + seaT[k10 * 3 + 2] * w10 + seaT[k01 * 3 + 2] * w01 + seaT[k11 * 3 + 2] * w11);
+          let a = (landT[k00] * w00 + landT[k10] * w10 + landT[k01] * w01 + landT[k11] * w11) / 255;
+          const lit = (litT[k00] * w00 + litT[k10] * w10 + litT[k01] * w01 + litT[k11] * w11) / 255;
+          const gxv = gxT[k00] * w00 + gxT[k10] * w10 + gxT[k01] * w01 + gxT[k11] * w11, gyv = gyT[k00] * w00 + gyT[k10] * w10 + gyT[k01] * w01 + gyT[k11] * w11;
+          let dn = 0.5, dn2 = 0.5;
+          dn = n3(px * 140, py * 140, pz * 140); dn2 = n3(px * 520 + 3, py * 520, pz * 520);
+          const hi = detail > 0.5 ? (detail - 0.5) * 2 : 0;
+          a = sstep(0.5 - 0.2 * (1 - detail) - 0.04, 0.5 + 0.2 * (1 - detail) + 0.04, a + (n3(px * 60, py * 60, pz * 60) - 0.5) * 0.22 * detail + (hi > 0 ? (n3(px * 380, py * 380, pz * 380) - 0.5) * 0.34 * hi + (n3(px * 1500, py * 1500, pz * 1500) - 0.5) * 0.16 * hi : 0));
+          { let dv = 1 + (0.45 + 0.55 * detail) * ((dn - 0.5) * 0.5 + (dn2 - 0.5) * 0.34); if (hi > 0) { const d3 = n3(px * 1800, py * 1800, pz * 1800), d4 = n3(px * 4200, py * 4200 + 1, pz * 4200); dv *= 1 + hi * ((d3 - 0.5) * 0.5 + (d4 - 0.5) * 0.3); const p2 = n3(px * 700, py * 700, pz * 700); cg *= 1 + hi * 0.12 * (p2 - 0.5); cb *= 1 - hi * 0.1 * (p2 - 0.5); } cr *= dv; cg *= dv; cb *= dv; }
+          cr = sr + (cr - sr) * a; cg = sg + (cg - sg) * a; cb = sb + (cb - sb) * a;
+          const ocean = 1 - a;
+          // sun on the surface, with relief
+          const se = -sLon * sx + cLon * sy, sn = -sLat * cLon * sx - sLat * sLon * sy + cLat * sz;
+          const sdh = sd - 15 * (gxv * se + gyv * sn) * a;
+          const dif = sdh > 0 ? Math.pow(sdh, 0.8) : 0, twil = sstep(-0.18, 0.03, sd) * 0.05;
+          const warm = Math.exp(-((sd - 0.05) * (sd - 0.05)) / 0.012);
+          const lr = 1, lg = 1 - 0.30 * warm, lb = 1 - 0.62 * warm, E = 1.5 * dif + twil + 0.07 * sstep(-0.1, 0.3, sd);
+          let ar = LIN[cr > 255 ? 255 : cr < 0 ? 0 : cr | 0], ag = LIN[cg > 255 ? 255 : cg < 0 ? 0 : cg | 0], ab = LIN[cb > 255 ? 255 : cb < 0 ? 0 : cb | 0];
+          R_ = ar * lr * E; G_ = ag * lg * E; B_ = ab * lb * E;
+          // night: faint ambient, then city lights
+          const night = 1 - sstep(-0.1, 0.12, sd);
+          R_ += 0.0009 * night; G_ += 0.0014 * night; B_ += 0.0028 * night;
+          if (lit > 0.02 && a > 0.5) { const sp1 = n3(px * 330 + 1, py * 330, pz * 330), sp2 = n3(px * 90, py * 90 + 3, pz * 90); const dots = sstep(0.58, 0.86, sp1) * (0.2 + 1.3 * sstep(0.45, 0.8, sp2)); const nl = sstep(0.12, -0.05, sd) * (Math.pow(lit, 1.25) * dots * 1.7 + lit * lit * lit * 0.06); R_ += 1.0 * nl; G_ += 0.56 * nl; B_ += 0.2 * nl; }
+          // sun glint on open water
+          const spc = px * hx + py * hy + pz * hz;
+          if (spc > 0.94 && sd > 0) { const gt = (spc - 0.94) / 0.06; const mask = ocean * (1 - sstep(0.05, 0.4, ar)), wav = 0.8 + 0.4 * dn2; const gl = (Math.pow(gt, 30) * 0.55 + Math.pow(gt, 6) * 0.07) * mask * wav * sstep(0, 0.25, sd); R_ += gl; G_ += gl * 0.96; B_ += gl * 0.9; }
+          // Rayleigh haze, thickest at the limb and on the lit side
+          const dayA = sstep(-0.22, 0.45, sd), limb = 1 - Z, hz_ = clamp(0.05 + 0.8 * Math.pow(limb, 2.4), 0, 0.96) * (0.12 + 0.88 * dayA);
+          const hr = 0.30 * (0.5 + 0.5 * dayA), hg = 0.55, hb = 1.0, hI = 0.55 + 0.9 * dayA;
+          R_ = R_ * (1 - hz_) + hr * hI * hz_; G_ = G_ * (1 - hz_) + hg * hI * hz_; B_ = B_ * (1 - hz_) + hb * hI * hz_;
+          // thin warm band of the terminator limb
+          R_ += 0.02 * warm * limb; G_ += 0.006 * warm * limb;
+        }
+        const ci = inside ? tone(R_, G_, B_) : null;
+        let A, rr_, gg_, bb_;
+        if (inside) {
+          const gl = ga * (1 - cov); A = cov + gl;
+          const dr = SRGB[ci[0]], dg = SRGB[ci[1]], db = SRGB[ci[2]];
+          const wg = gl / (A || 1);
+          rr_ = dr * (1 - wg) + SRGB[tone1(gr)] * wg; gg_ = dg * (1 - wg) + SRGB[tone1(gg)] * wg; bb_ = db * (1 - wg) + SRGB[tone1(gb)] * wg;
+        } else { A = ga; rr_ = SRGB[tone1(gr)]; gg_ = SRGB[tone1(gg)]; bb_ = SRGB[tone1(gb)]; }
+        out[o] = rr_; out[o + 1] = gg_; out[o + 2] = bb_; out[o + 3] = A * 255;
+      }
+    }
+    this.cx2.putImageData(this.img, 0, 0);
+    return { cv: this.cv, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  },
+};
+// sRGB <-> linear lookups and a gentle filmic curve
+const LIN = new Float32Array(256); for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+const SRGB = new Uint8Array(4096); for (let i = 0; i < 4096; i++) { const c = i / 4095; SRGB[i] = Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)); }
+const _tone = [0, 0, 0];
+function tone1(x) { x = x * (1 + x / 3.2) / (1 + x); return x < 0 ? 0 : x > 1 ? 4095 : (x * 4095) | 0; }
+function tone(r, g, b) { _tone[0] = tone1(r); _tone[1] = tone1(g); _tone[2] = tone1(b); return _tone; }
+
+/* Stars: very sparse, as in a photograph from orbit. Cached per canvas size. */
+const STARS = { key: "", cv: null, get(W, H, dpr) {
+  const key = W + "x" + H + "@" + dpr; if (key === this.key) return this.cv;
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); const c = cv.getContext("2d"); c.scale(dpr, dpr);
+  c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+  const rnd = mulberry(77), n = Math.round(W * H / 7000);
+  for (let i = 0; i < n; i++) { const x = rnd() * W, y = rnd() * H, b = Math.pow(rnd(), 3), tint = rnd(); const v = Math.round(70 + 185 * b); c.fillStyle = `rgb(${tint < 0.2 ? v : v - 8},${v - 3},${tint > 0.8 ? v : v - 12})`; c.globalAlpha = 0.25 + 0.75 * b; const s = b > 0.8 ? 1.5 : 1; c.fillRect(x, y, s, s); }
+  this.key = key; this.cv = cv; return cv;
+} };
+
+/* ===================================================================
+   Aerial stand-in for street-level imagery. At that zoom the real globe
+   shows satellite and aerial photographs; this draws a plausible city
+   from above: mottled ground, a river, blocks with long morning shadows,
+   roofs, trees, parking lots and cars. Seeded, so it never changes.
+   =================================================================== */
+const AERIAL = { key: "", cv: null, get(W, H, dpr) {
+  const sc = Math.min(dpr, 1.5), key = W + "x" + H + "@" + sc; if (key === this.key) return this.cv;
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * sc); cv.height = Math.round(H * sc);
+  const c = cv.getContext("2d", { willReadFrequently: true }); c.scale(sc, sc);
+  const rnd = mulberry(31337), pick = a => a[Math.floor(rnd() * a.length)], rr = (a, b) => a + rnd() * (b - a);
+  const rgb = (r, g, b, a) => a === undefined ? `rgb(${r | 0},${g | 0},${b | 0})` : `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+  // ground: dusty, mottled, with dry and green patches (never a flat fill)
+  { const id = c.createImageData(cv.width, cv.height), d = id.data;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) { const o = (y * cv.width + x) * 4, X = x / sc, Y = y / sc; const a = fbm(X / 120, Y / 120, 1.5, 3), b = fbm(X / 9, Y / 9, 7.5, 2), m = fbm(X / 28, Y / 28, 3.5, 2); const t = sstep(0.4, 0.62, a); d[o] = 104 + 10 * t + (b - 0.5) * 40 + (m - 0.5) * 24; d[o + 1] = 104 + 2 * (1 - t) + (b - 0.5) * 38 + (m - 0.5) * 22; d[o + 2] = 84 - 2 * t + (b - 0.5) * 28; d[o + 3] = 255; }
+    c.putImageData(id, 0, 0); }
+  // river
+  const ry = x => H * 0.62 + 52 * Math.sin(x / 290 + 0.9) + 16 * Math.sin(x / 105), rw = x => 70 + 14 * Math.sin(x / 190);
+  const inRiver = (x, y, pad) => Math.abs(y - ry(x)) < rw(x) / 2 + pad;
+  const band = (extra, fill) => { c.beginPath(); for (let x = -20; x <= W + 20; x += 8) { const y = ry(x) - rw(x) / 2 - extra; x === -20 ? c.moveTo(x, y) : c.lineTo(x, y); } for (let x = W + 20; x >= -20; x -= 8) c.lineTo(x, ry(x) + rw(x) / 2 + extra); c.closePath(); c.fillStyle = fill; c.fill(); };
+  band(22, rgb(78, 88, 62)); band(7, rgb(152, 142, 118)); band(0, rgb(52, 74, 82));
+  for (let k = 0; k < 160; k++) { const x = rnd() * W, y = ry(x) + (rnd() - 0.5) * rw(x) * 0.85; c.strokeStyle = rgb(rr(120, 200), rr(150, 220), rr(160, 230), rr(0.05, 0.16)); c.lineWidth = rr(1, 2.4); c.beginPath(); c.moveTo(x, y); c.lineTo(x + rr(10, 50), y + rr(-2, 2)); c.stroke(); }
+  // street grid, turned off the axes; irregular spacing
+  const ang = -0.2, ca = Math.cos(ang), sa = Math.sin(ang), T = (gx, gy) => [W / 2 + (gx - W * 0.75) * ca - (gy - H * 0.75) * sa, H / 2 + (gx - W * 0.75) * sa + (gy - H * 0.75) * ca];
+  const sun = [-1, 0.14]; // sun in the east at about 26°: shadows fall west, a little south
+  const shadow = document.createElement("canvas"); shadow.width = cv.width; shadow.height = cv.height; const sh = shadow.getContext("2d"); sh.scale(sc, sc); sh.fillStyle = "#000";
+  const poly = (ctx, pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); };
+  const quad = (x, y, w, h) => [T(x, y), T(x + w, y), T(x + w, y + h), T(x, y + h)];
+  const cols = [], rows = []; for (let x = -W * 0.2; x < W * 1.7; x += rr(230, 380)) cols.push(x); for (let y = -H * 0.2; y < H * 1.7; y += rr(190, 330)) rows.push(y);
+  const lots = [];
+  for (let i = 0; i < cols.length - 1; i++) for (let j = 0; j < rows.length - 1; j++) {
+    const x = cols[i] + 12, y = rows[j] + 12, w = cols[i + 1] - cols[i] - 24, h = rows[j + 1] - rows[j] - 24, ctr = T(x + w / 2, y + h / 2);
+    if (inRiver(ctr[0], ctr[1], 80) || ctr[0] < -160 || ctr[0] > W + 160 || ctr[1] < -160 || ctr[1] > H + 160) continue;
+    lots.push({ x, y, w, h, kind: pick(["dense", "dense", "houses", "houses", "houses", "park", "retail", "industrial", "dense", "houses"]) });
+  }
+  const roofs = [], trees = [], cars = [];
+  const roofCols = [[178, 174, 166], [150, 150, 152], [158, 112, 96], [208, 204, 196], [104, 106, 110], [186, 176, 150], [132, 124, 116], [226, 222, 214]];
+  const tree = (x, y, r) => trees.push([...T(x, y), r, rnd()]);
+  for (const L of lots) {
+    const { x, y, w, h } = L;
+    if (L.kind === "park") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(86, 104, 66); c.fill();
+      poly(c, quad(x + w * 0.1, y + h * 0.1, w * 0.45, h * 0.4)); c.fillStyle = rgb(104, 120, 78); c.fill();
+      for (let k = 0; k < w * h / 260; k++) tree(x + 6 + rnd() * (w - 12), y + 6 + rnd() * (h - 12), rr(4, 9));
+      poly(c, quad(x + w * 0.15, y + h * 0.55, w * 0.7, 4)); c.fillStyle = rgb(176, 168, 148); c.fill();
+      continue;
+    }
+    if (L.kind === "retail" || L.kind === "industrial") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(74, 76, 78); c.fill();
+      const bw = w * rr(0.45, 0.65), bh = h * rr(0.35, 0.5), bx = x + (rnd() < 0.5 ? 6 : w - bw - 6), by = y + 6;
+      roofs.push({ q: quad(bx, by, bw, bh), c: L.kind === "retail" ? pick([roofCols[3], roofCols[0]]) : pick([[168, 172, 176], [196, 198, 200]]), hgt: 14, det: 6 });
+      // parking stripes and cars
+      for (let sx = x + 10; sx < x + w - 10; sx += 11) { const a = T(sx, y + bh + 22), b = T(sx, y + h - 8); c.strokeStyle = "rgba(220,220,214,0.45)"; c.lineWidth = 0.8; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); if (rnd() < 0.55) cars.push([T(sx + 5.5, rr(y + bh + 26, y + h - 12)), pick(["#d8d6d0", "#262626", "#8a8d92", "#a33a2e", "#2c4f7c", "#bfb8a8"]), true]); }
+      continue;
+    }
+    if (L.kind === "houses") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(rr(92, 108), rr(104, 116), rr(76, 86)); c.fill();
+      for (let gy = y + 8; gy < y + h - 20; gy += 34) for (let gx = x + 6; gx < x + w - 26; gx += 28) if (rnd() < 0.88) { const hw = rr(13, 20), hh = rr(10, 16); roofs.push({ q: quad(gx, gy, hw, hh), c: pick([[150, 98, 82], [122, 100, 92], [176, 168, 156], [98, 98, 102], [160, 122, 96], [190, 182, 170]]), hgt: 7, det: 0 }); if (rnd() < 0.6) tree(gx + hw + rr(3, 7), gy + hh * rnd(), rr(3, 6)); if (rnd() < 0.08) { poly(c, quad(gx + hw + 2, gy + 2, 7, 5)); c.fillStyle = rgb(70, 130, 150); c.fill(); } }
+      continue;
+    }
+    poly(c, quad(x, y, w, h)); c.fillStyle = rgb(124, 120, 112); c.fill();
+    const nx = 1 + Math.floor(rnd() * 2.6), ny = 1 + Math.floor(rnd() * 2.6);
+    for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) { const cw = w / nx, ch = h / ny, m = rr(5, 11); roofs.push({ q: quad(x + a * cw + m, y + b * ch + m, cw - 2 * m, ch - 2 * m), c: pick(roofCols), hgt: 10 + rnd() * rnd() * 80, det: 5 }); }
+  }
+  // roads (drawn over the lot ground, under shadows and roofs). Vertical roads bridge the river; horizontal ones stop at it.
+  const road = (g0, g1, vertical, wd) => {
+    const seg = (s, len) => { const a = vertical ? T(wd.p, s) : T(s, wd.p), b = vertical ? T(wd.p, s + len) : T(s + len, wd.p); return [a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]]; };
+    c.lineCap = "butt";
+    for (let s = g0; s < g1; s += 24) { const [a, b, m] = seg(s, 25), inR = inRiver(m[0], m[1], 0); if (inR && !vertical) continue; const line = (col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); }; line(inR ? rgb(120, 118, 112) : rgb(164, 160, 150), wd.w + 5); line(inR ? rgb(136, 134, 128) : rgb(66, 68, 70), wd.w); }
+    for (let s = g0; s < g1; s += 24) { const [a, b, m] = seg(s, 11); if (inRiver(m[0], m[1], 0) && !vertical) continue; c.strokeStyle = "rgba(226,208,128,0.7)"; c.lineWidth = 1; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); }
+    // street trees along both kerbs
+    for (let s = g0 + 8; s < g1; s += rr(22, 34)) for (const side of [-1, 1]) { const [, , m] = seg(s, 0.01); if (inRiver(m[0], m[1], 12)) continue; if (rnd() < 0.55) { const gx = vertical ? wd.p + side * (wd.w / 2 + 6) : s, gy = vertical ? s : wd.p + side * (wd.w / 2 + 6); tree(gx, gy, rr(3, 5.5)); } }
+  };
+  for (const x of cols) road(rows[0], rows[rows.length - 1], true, { p: x, w: 17 });
+  for (const y of rows) road(cols[0], cols[cols.length - 1], false, { p: y, w: 15 });
+  for (let k = 0; k < 220; k++) { const vertical = rnd() < 0.5, gx = vertical ? pick(cols) + rr(-6, 6) : cols[0] + rnd() * (cols[cols.length - 1] - cols[0]), gy = vertical ? rows[0] + rnd() * (rows[rows.length - 1] - rows[0]) : pick(rows) + rr(-5, 5); const p = T(gx, gy); if (inRiver(p[0], p[1], 0) && !vertical) continue; cars.push([p, pick(["#d8d6d0", "#262626", "#8a8d92", "#a33a2e", "#2c4f7c", "#bfb8a8"]), vertical]); }
+  // shadows go into their own layer so overlaps do not darken twice
+  const sv = len => [sun[0] * len, sun[1] * len];
+  for (const r of roofs) { const d = sv(r.hgt * 2.0), q = r.q; poly(sh, q); sh.fill(); poly(sh, q.map(([x, y]) => [x + d[0], y + d[1]])); sh.fill(); for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4]; poly(sh, [a, b, [b[0] + d[0], b[1] + d[1]], [a[0] + d[0], a[1] + d[1]]]); sh.fill(); } }
+  for (const t of trees) { const d = sv(t[2] * 2.2); sh.beginPath(); sh.ellipse(t[0] + d[0] * 0.55, t[1] + d[1] * 0.55, t[2] + Math.abs(d[0]) * 0.45, t[2] * 0.95, 0, 0, 7); sh.fill(); }
+  c.globalAlpha = 0.5; c.drawImage(shadow, 0, 0, W, H); c.globalAlpha = 1;
+  // roofs: east edge catches the sun, west edge falls off; rooftop plant and skylights
+  for (const r of roofs) { const q = r.q; poly(c, q); c.fillStyle = rgb(...r.c); c.fill(); c.lineWidth = 1; c.strokeStyle = "rgba(255,255,255,0.22)"; c.beginPath(); c.moveTo(...q[1]); c.lineTo(...q[2]); c.stroke(); c.strokeStyle = "rgba(0,0,0,0.25)"; c.beginPath(); c.moveTo(...q[0]); c.lineTo(...q[3]); c.stroke();
+    for (let k = 0; k < r.det; k++) { const f = rnd(), g = rnd(), p = [q[0][0] + (q[2][0] - q[0][0]) * (0.12 + 0.7 * f), q[0][1] + (q[2][1] - q[0][1]) * (0.12 + 0.7 * g)]; c.fillStyle = rnd() < 0.5 ? "rgba(58,60,64,0.55)" : "rgba(236,236,230,0.55)"; c.fillRect(p[0], p[1], rr(4, 10), rr(3, 7)); } }
+  for (const [p, col, v] of cars) { c.fillStyle = col; c.fillRect(p[0] - (v ? 1.3 : 2.5), p[1] - (v ? 2.5 : 1.3), v ? 2.6 : 5, v ? 5 : 2.6); }
+  // canopies: dark olive, lit on the east side, with a speckled edge
+  for (const t of trees) { const [x, y, r, k] = t; c.fillStyle = rgb(36 + k * 18, 56 + k * 22, 34 + k * 10); c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.fillStyle = rgb(74 + k * 24, 98 + k * 20, 56 + k * 14); c.beginPath(); c.arc(x + r * 0.32, y - r * 0.1, r * 0.55, 0, 7); c.fill(); }
+  // sensor grain, haze and a slight grade, so it reads as a photograph and not a drawing
+  { const id = c.getImageData(0, 0, cv.width, cv.height), d = id.data; const gr = mulberry(5); for (let i = 0; i < d.length; i += 4) { const n = (gr() - 0.5) * 16, hz = 0.06; d[i] = d[i] * (1 - hz) + 170 * hz + n * 0.9; d[i + 1] = d[i + 1] * (1 - hz) + 178 * hz + n; d[i + 2] = d[i + 2] * (1 - hz) + 190 * hz + n * 1.1; } c.putImageData(id, 0, 0); }
+  this.key = key; this.cv = cv; return cv;
+} };
+
+/* ===================================================================
+   Overlay language. Everything the globe layer draws on top of the
+   imagery is "lit on dark": a bright core inside a near-black casing,
+   as cartographers case roads. The casing keeps a line readable on
+   bright glint, snow and sand; the bright core keeps it readable on
+   night ocean and black space. The colours are the same in both app
+   themes, because the imagery behind them does not change with the theme.
+   =================================================================== */
+const OV = { casing: "#06080A", label: "#101315", rim: "#6E7479", ink: "#EEEAE0", reported: "#F4F1E8", context: "#C9CDD0", holds: "#86BDD9", strained: "#E3B35C", breaks: "#F28F69", unknown: "#D2CEC3" };
+const CW = 1.75; // casing width on each side of a line
+
+const GLOBE = {
+  lon: -60, lat: 22, z: 1, from: null, to: null, t0: 0, cfg: {}, visible: true, detent: "half", pins: [], drag: null, fast: false,
+  canvas: null, ctx: null, w: 0, h: 0, dpr: 1, sunMode: "flight",
+  init() {
+    this.canvas = document.getElementById("globe"); this.ctx = this.canvas.getContext("2d");
+    EARTH.setSun(FLIGHT_INSTANT); EARTH.bake();
+    const c = this.canvas;
+    c.addEventListener("pointerdown", e => { this.drag = { x: e.clientX, y: e.clientY, lon: this.lon, lat: this.lat, moved: false }; c.setPointerCapture(e.pointerId); });
+    c.addEventListener("pointermove", e => { if (!this.drag) return; const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) this.drag.moved = true; if (this.cfg.local) return; const k = 0.3 / this.z; this.to = null; this.lon = this.drag.lon - dx * k; this.lat = clamp(this.drag.lat + dy * k, -80, 80); this.fast = true; this.draw(); });
+    c.addEventListener("pointerup", e => { const d = this.drag; this.drag = null; this.fast = false; this.draw(); if (d && !d.moved) this.tap(e); });
+  },
+  setSun(mode) { this.sunMode = mode; EARTH.setSun(mode === "now" ? Date.now() : FLIGHT_INSTANT); this.draw(); },
+  resize() {
+    const r = this.canvas.getBoundingClientRect(); this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * this.dpr); this.canvas.height = Math.round(r.height * this.dpr);
+    this.draw();
+  },
+  view() { // visible region not covered by floating surfaces ("globe padding")
+    const app = document.getElementById("app"), W = this.w, H = this.h;
+    if (S.layout === "wide") { const pw = (screenDef() || {}).wide ? 652 : 472; return { x: pw, y: 0, w: W - pw, h: H }; }
+    const st = parseFloat(getComputedStyle(app).getPropertyValue("--safe-top")) || 0, sb = parseFloat(getComputedStyle(app).getPropertyValue("--safe-bottom")) || 0;
+    const top = st + 72, sheetH = this.detent === "peek" ? 196 : this.detent === "full" ? H - st - sb - 84 : H * (this.detent === "tall" ? 0.64 : 0.54);
+    const bottom = H - sb - 8 - sheetH;
+    return { x: 0, y: top, w: W, h: Math.max(120, bottom - top) };
+  },
+  target() {
+    const g = this.cfg;
+    if (g.claim) {
+      return { c1: [PAD[0] + 5, PAD[1] - 1, 2.4], c2: [PAD[0] + 1, PAD[1], 2.8], c3: [-40, 8, 1.15], c4: [12, -10, 1.15], c5: [102, -22, 1.8] }[g.claim];
+    }
+    if (g.local) return [this.lon, this.lat, this.z];
+    return [g.lon ?? -60, g.lat ?? 20, g.z ?? 1];
+  },
+  retarget() {
+    if (!this.canvas) return;
+    this.canvas.style.display = this.visible ? "block" : "none";
+    if (!this.visible) return;
+    const t = this.target();
+    const reduce = document.getElementById("app").dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || this.cfg.local) { this.lon = t[0]; this.lat = t[1]; this.z = t[2]; this.to = null; this.fast = false; this.draw(); return; }
+    let dl = t[0] - this.lon; dl = ((dl + 540) % 360) - 180;
+    this.from = [this.lon, this.lat, this.z]; this.to = [this.lon + dl, t[1], t[2]]; this.t0 = performance.now(); this.fast = true;
+    const step = now => {
+      if (!this.to) return;
+      const k = clamp((now - this.t0) / 1400, 0, 1), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      const hop = Math.sin(k * Math.PI) * 0.35; // pull out mid-flight, like a camera hop
+      this.lon = this.from[0] + (this.to[0] - this.from[0]) * e; this.lat = this.from[1] + (this.to[1] - this.from[1]) * e;
+      this.z = (this.from[2] + (this.to[2] - this.from[2]) * e) * (1 - hop * Math.min(1, Math.abs(this.to[2] - this.from[2]) + Math.abs(dl) / 90));
+      this.draw();
+      if (k < 1) requestAnimationFrame(step); else { this.to = null; this.z = t[2]; this.fast = false; this.draw(); }
+    };
+    requestAnimationFrame(step);
+  },
+  proj(lon, lat, alt = 0) {
+    const l = (lon - this.lon) * Math.PI / 180, p = lat * Math.PI / 180, p0 = this.lat * Math.PI / 180;
+    const x = Math.cos(p) * Math.sin(l), y = Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(l), z = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(l);
+    const k = 1 + alt * 1.4, v = this._v;
+    const vis = z > 0 || Math.hypot(x, y) * k > 1;
+    return { x: v.cx + x * v.R * k, y: v.cy - y * v.R * k, z, vis, ux: x, uy: y };
+  },
+  col(name) { return getComputedStyle(document.getElementById("app")).getPropertyValue(name).trim(); },
+  draw() {
+    if (!this.ctx || !this.visible || !this.w) return;
+    const ctx = this.ctx, W = this.w, H = this.h, v = this.view();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    if (this.cfg.local) { ctx.drawImage(AERIAL.get(W, H, this.dpr), 0, 0, W, H); this.drawLocal(v); return; }
+    ctx.drawImage(STARS.get(W, H, this.dpr), 0, 0, W, H);
+    const R = (S.layout === "wide" ? Math.min(v.w, v.h) * 0.46 : Math.min(v.w * 0.44, v.h * 0.8)) * this.z;
+    this._v = { cx: v.x + v.w / 2, cy: v.y + v.h / 2, R };
+    const { cx, cy } = this._v;
+    const area = Math.min(W, 2.2 * R) * Math.min(H, 2.2 * R), cap = (this.fast ? 90000 : 420000) / (this.dpr > 1 ? 1 : 1.3), q = clamp(Math.sqrt(cap / area), 0.22, 1);
+    const g = EARTH.render(cx, cy, R, W, H, q);
+    ctx.drawImage(g.cv, g.x, g.y, g.w, g.h);
+    this.overlays();
+    if (this.cfg.hang) this.hang(cx, cy, R);
+  },
+  hang(cx, cy, R) {
+    const ctx = this.ctx, top = parseFloat(getComputedStyle(document.getElementById("app")).getPropertyValue("--safe-top")) || 0, tip = cy - R * 0.2, bt = tip - 46;
+    const line = new Path2D(); line.moveTo(cx, top + 6); line.lineTo(cx, bt);
+    this.cased(line, OV.reported, 1.5);
+    const hang = new Path2D(); hang.moveTo(cx - 14, top + 6); hang.lineTo(cx + 14, top + 6); this.cased(hang, OV.reported, 3);
+    const body = new Path2D(); body.moveTo(cx - 14, bt + 6); body.lineTo(cx + 14, bt + 6); body.lineTo(cx + 14, bt + 14); body.lineTo(cx, tip); body.lineTo(cx - 14, bt + 14); body.closePath();
+    const knob = new Path2D(); knob.rect(cx - 4, bt, 8, 6);
+    ctx.save(); ctx.lineJoin = "round"; ctx.strokeStyle = OV.casing; ctx.lineWidth = 2 * CW + 1; ctx.stroke(body); ctx.stroke(knob);
+    ctx.fillStyle = OV.holds; ctx.fill(body); ctx.fillStyle = OV.reported; ctx.fill(knob); ctx.restore();
+    const mark = new Path2D(); mark.moveTo(cx - 10, tip + 8); mark.lineTo(cx + 10, tip + 8); mark.moveTo(cx, tip + 4); mark.lineTo(cx, tip + 12);
+    this.cased(mark, OV.reported, 2);
+  },
+  // path through projected points; a gap wherever the line goes behind the globe
+  path(pts, alt) {
+    const p = new Path2D(); let pen = false;
+    for (const [lo, la, al] of pts) { const q = this.proj(lo, la, al ?? alt ?? 0); if (q.vis) { pen ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); pen = true; } else pen = false; }
+    return p;
+  },
+  // a cased line: dark casing first, bright core on top. Dashes keep a continuous dark track underneath.
+  cased(path, color, w, dash) {
+    const c = this.ctx; c.save(); c.lineJoin = "round";
+    if (dash) { c.lineCap = "butt"; c.setLineDash([dash[0] + 2 * CW, Math.max(1, dash[1] - 2 * CW)]); c.lineDashOffset = CW; }
+    else c.lineCap = "round";
+    c.strokeStyle = OV.casing; c.lineWidth = w + 2 * CW; c.stroke(path);
+    if (dash) { c.setLineDash(dash); c.lineDashOffset = 0; }
+    c.strokeStyle = color; c.lineWidth = w; c.stroke(path); c.restore();
+  },
+  track(t0, t1, color, width, dash, altFn) {
+    const pts = []; for (let i = 0; i <= 120; i++) { const t = t0 + (t1 - t0) * i / 120; const p = trackPt(t); if (altFn) p[2] = altFn(t); pts.push(p); }
+    this.cased(this.path(pts), color, width, dash);
+  },
+  // pin: a lit ring sandwiched between dark casing and a dark core, number inside. Readable on glint, snow, sand and night.
+  pin(lon, lat, alt, verdict, label, n, tag) {
+    const p = this.proj(lon, lat, alt); if (!p.vis) return;
+    let x = p.x, y = p.y;
+    // pins that would overlap are pushed apart, with a leader back to the true place
+    const near = this.pins.find(q => Math.hypot(q.x - x, q.y - y) < 38);
+    if (near) {
+      let dx = x - near.x, dy = y - near.y; const d = Math.hypot(dx, dy); if (d < 1) { dx = -0.6; dy = -0.8; } else { dx /= d; dy /= d; }
+      x = near.x + dx * 40; y = near.y + dy * 40;
+      const lead = new Path2D(); lead.moveTo(p.x, p.y); lead.lineTo(x, y); this.cased(lead, OV.reported, 1.5);
+      this.ctx.fillStyle = OV.casing; this.ctx.beginPath(); this.ctx.arc(p.x, p.y, 5.5, 0, 7); this.ctx.fill(); this.ctx.fillStyle = OV[verdict]; this.ctx.beginPath(); this.ctx.arc(p.x, p.y, 3.5, 0, 7); this.ctx.fill();
+    }
+    this.pinAt(x, y, OV[verdict], n);
+    if (label) this.label(x + 20, y, label);
+    this.pins.push({ x, y, tag });
+  },
+  pinAt(x, y, col, text) {
+    const ctx = this.ctx;
+    ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(x, y, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 14.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = OV.label; ctx.beginPath(); ctx.arc(x, y, 11.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.font = "700 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 0.5);
+  },
+  label(x, y, text, color) {
+    const ctx = this.ctx; ctx.font = "600 12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(text).width + 14;
+    if (x + w > this.w - 8) x = Math.max(8, x - w - 40); // keep labels on screen
+    ctx.fillStyle = OV.label; ctx.strokeStyle = OV.rim; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x, y - 12, w, 24, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color || OV.ink; ctx.fillText(text, x + 7, y + 0.5);
+  },
+  ringPx(lon, lat, px, color, dash, width) { this.ring(lon, lat, px / (this._v.R * D2R), color, dash, width); },
+  ring(lon, lat, rDeg, color, dash, width) {
+    const pts = []; for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2; pts.push([lon + rDeg * Math.cos(a) / Math.cos(lat * Math.PI / 180), lat + rDeg * Math.sin(a)]); }
+    this.cased(this.path(pts), color, width || 2, dash);
+  },
+  overlays() {
+    const g = this.cfg;
+    this.pins = [];
+    if (g.path === "partial") this.track(0, 0.5, OV.reported, 2, [5, 6]);
+    if (g.path === "full" || g.pins) {
+      if (g.path === "full") this.track(0, 1, OV.reported, 2);
+      if (g.pins && g.path === "full") {
+        const at = t => trackPt(t);
+        const P = [["c1", trackPt(0), "Liftoff"], ["c2", [PAD[0] - 9, PAD[1] + 7, 0], "Catch"], ["c3", at(0.25), "Near-orbital"], ["c4", at(0.45), "Cargo release"], ["c5", at(0.985), "Lost on re-entry"]];
+        P.forEach(([id, p, l]) => this.pin(p[0], p[1], p[2], VERDICT_REPORTED[id], this.z > 0.9 && S.layout === "wide" ? l : null, claimById(id).n, id));
+      } else if (g.pins) { const p = trackPt(0); this.pin(p[0], p[1], 0, "strained", "Starship flight", "5", "case"); }
+    }
+    if (g.claim) this.claimOverlay(g.claim);
+  },
+  claimOverlay(id) {
+    const c = claimById(id), v = S.values[id], ver = verdictOf(c, v), col = OV[ver], ink = OV.reported, ink3 = OV.context;
+    const pad = this.proj(PAD[0], PAD[1]);
+    if (id === "c1") {
+      const tw = v.engines * v.thrust / (v.mass * 0.00981);
+      if (tw < 1) { this.ringPx(PAD[0], PAD[1], 30, col, [6, 6], 3); this.label(pad.x + 24, pad.y - 4, "Doesn't leave the pad", col); }
+      else { const reach = clamp(0.02 + (tw - 1) * 0.12, 0.02, 0.08); this.track(0, reach, col, 4, null, t => altAt(t) * clamp((tw - 1) * 3, 0.15, 1)); const e = trackPt(reach), ep = this.proj(e[0], e[1], altAt(reach) * clamp((tw - 1) * 3, 0.15, 1)); this.ctx.fillStyle = OV.casing; this.ctx.beginPath(); this.ctx.arc(ep.x, ep.y, 7.5, 0, 7); this.ctx.fill(); this.ctx.fillStyle = col; this.ctx.beginPath(); this.ctx.arc(ep.x, ep.y, 5.5, 0, 7); this.ctx.fill(); this.label(pad.x + 24, pad.y + 18, `Climbs at ${fmt(tw, 2)} × its weight`, col); }
+      this.pin(PAD[0], PAD[1], 0, ver, null, "1", "c1");
+    }
+    if (id === "c2") {
+      const s = c.score(v); const drift = 3 - s;
+      const pts = []; for (let i = 0; i <= 60; i++) { const k = i / 60; pts.push([PAD[0] + Math.sin(k * Math.PI) * 1.2 + k * 0, PAD[1] + Math.sin(k * Math.PI * 2) * 0.25, 0.02 * Math.sin(k * Math.PI)]); }
+      this.cased(this.path(pts), ink3, 2, [4, 6]);
+      this.ringPx(PAD[0], PAD[1], 26 + 8 * Math.max(0, drift), col, [6, 6], 3);
+      this.ringPx(PAD[0], PAD[1], 52, ink, null, 1.5);
+      // Close-up of the catch, standing in for the 3D camera parked at the tower.
+      const vv = this.view(), c2 = this.ctx, bx = S.layout === "wide" ? pad.x + 40 : vv.x + 12, by = S.layout === "wide" ? pad.y + 40 : vv.y + 8, sc = 12;
+      c2.save(); if (S.layout !== "wide") { const k = clamp((vv.h - 16) / 150, 0.5, 1); c2.translate(bx, by); c2.scale(k, k); c2.translate(-bx, -by); }
+      c2.fillStyle = OV.label; c2.strokeStyle = OV.rim; c2.lineWidth = 1; c2.beginPath(); c2.roundRect(bx, by, 200, 150, 12); c2.fill(); c2.stroke();
+      const tx = bx + 100, base = by + 136;
+      c2.fillStyle = "#8D969B"; c2.fillRect(tx + 34, by + 24, 8, 112); c2.fillRect(tx - 3 * sc - 8, by + 72, tx + 34 - (tx - 3 * sc - 8), 4); // tower and arm
+      c2.fillStyle = OV.holds; c2.fillRect(tx - 3 * sc, by + 58, 2, 14); c2.fillRect(tx + 3 * sc, by + 58, 2, 14); // catch window ±3 m
+      const off = clamp(Math.max(0, drift), 0, 5) * sc;
+      c2.fillStyle = col; c2.strokeStyle = OV.casing; c2.lineWidth = 1.5; c2.fillRect(tx + off - 7, by + 26, 14, 88); c2.strokeRect(tx + off - 7, by + 26, 14, 88);
+      c2.strokeStyle = OV.context; c2.setLineDash([3, 3]); c2.lineWidth = 1; c2.beginPath(); c2.moveTo(tx, by + 22); c2.lineTo(tx, base); c2.stroke(); c2.setLineDash([]);
+      c2.fillStyle = OV.ink; c2.font = "600 12px system-ui"; c2.textAlign = "left"; c2.textBaseline = "alphabetic"; c2.fillText("At the tower, side view", bx + 10, by + 16);
+      c2.fillStyle = "#8D969B"; c2.fillRect(bx + 10, base, 180, 1);
+      c2.restore();
+      this.label(S.layout === "wide" ? pad.x + 26 : vv.x + 12, S.layout === "wide" ? pad.y - 26 : vv.y + vv.h - 10, `Drift ${fmt(Math.max(0, drift), 1)} m · arms reach 3.0 m`, col);
+      this.pin(PAD[0], PAD[1], 0, ver, null, "2", "c2");
+    }
+    if (id === "c3") {
+      const m = c.score(v), frac = m >= 0 ? 1 : clamp(0.15 + 0.85 * Math.pow((m + 6400) / 6400, 4), 0.15, 0.95);
+      this.track(0, frac, col, 3.5, null, t => t > frac - 0.07 && frac < 1 ? 0.035 * (frac - t) / 0.07 : altAt(t));
+      const e = trackPt(frac), p = this.proj(e[0], e[1], 0); if (p.vis) this.label(p.x + 14, p.y, frac >= 1 ? "Reaches the Indian Ocean" : "Falls short", col);
+      this.pin(trackPt(0.25)[0], trackPt(0.25)[1], altAt(0.25), ver, null, "3", "c3");
+    }
+    if (id === "c4") {
+      this.track(0, 1, ink3, 2, [3, 6]);
+      const per = c.score(v) + 80;
+      if (per >= 120) { const pts = []; for (let i = 0; i <= 200; i++) { const t = 0.45 + i / 200 * 1.76; const p = trackPt(t); pts.push([p[0], 26 * Math.cos(Math.PI * t * 0.9), 0.035]); } this.cased(this.path(pts), col, 3.5); }
+      else { const end = clamp(0.45 + 0.08 + (per + 200) / 320 * 0.4, 0.5, 0.97); this.track(0.45, end, col, 3.5, null, t => 0.035 * clamp((end - t) / (end - 0.45), 0, 1)); const e = trackPt(end), p = this.proj(e[0], e[1], 0); if (p.vis) this.label(p.x + 14, p.y, "Cargo falls back", col); }
+      const r = trackPt(0.45); this.pin(r[0], r[1], r[2], ver, null, "4", "c4");
+      const rp = this.proj(r[0], r[1], r[2]); if (rp.vis) this.label(rp.x + 22, rp.y - 24, `Lowest point ${fmt(per)} km`, col);
+    }
+    if (id === "c5") {
+      this.track(0.7, 1, ink3, 2, [3, 6]);
+      const e = trackPt(0.985);
+      this.ring(e[0], e[1], 2.2, OV.unknown, [6, 6], 2.5);
+      this.ring(e[0], e[1], 0.9, OV.unknown, null, 1.5);
+      const p = this.proj(e[0], e[1], 0); this.pin(e[0], e[1], 0, "unknown", null, "5", "c5");
+      if (p.vis) this.label(p.x + 22, p.y + 26, "Breakup area · unverified", OV.unknown);
+    }
+  },
+  drawLocal(v) {
+    const ctx = this.ctx, cx = v.x + v.w / 2, cy = v.y + v.h / 2;
+    this.pins = [];
+    NEARBY.forEach((q, i) => { const x = v.x + v.w * q.pin[0], y = v.y + v.h * q.pin[1]; this.pinAt(x, y, q.answers ? OV.holds : OV.strained, "?"); if (S.layout === "wide" || this.cfg.focusPin === i) this.label(x + 22, y, q.q.length > 34 ? q.q.slice(0, 32) + "…" : q.q); this.pins.push({ x, y, tag: "nearby" }); });
+    if (this.cfg.ring) { const r = clamp(this.cfg.ring / 30, 20, Math.min(v.w, v.h) * 0.45); const p = new Path2D(); p.arc(cx, cy, r, 0, Math.PI * 2); this.cased(p, OV.strained, 3, [6, 6]); this.label(cx + r * 0.7 + 6, cy - r * 0.7, `Flash about ${fmt(this.cfg.ring / 1000, 1)} km away`, OV.strained); }
+    // you: a cream dot (not a verdict colour) inside a dashed ring for the rough position
+    const rough = new Path2D(); rough.arc(cx, cy, 30, 0, Math.PI * 2); this.cased(rough, OV.reported, 1.5, [4, 5]);
+    ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(cx, cy, 11.5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = OV.reported; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
+    this.label(cx + 18, cy + 22, "You");
+  },
+  tap(e) {
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const hit = this.pins.find(p => Math.hypot(p.x - x, p.y - y) < 24);
+    if (!hit) return;
+    if (hit.tag === "case") go("case"); else if (hit.tag === "nearby") go("nearby"); else go("claim:" + hit.tag);
+  },
+};
+
+/* ===================================================================
+   Events
+   =================================================================== */
+let SIZE = "fit";
+document.addEventListener("click", e => {
+  const t = e.target.closest("button, [data-go]"); if (!t || t.closest("#review")) return;
+  const ds = t.dataset;
+  if (ds.seg !== undefined) { const c = claimById(ds.claim), d = c.dials.find(d => d.k === ds.dial); setDial(ds.claim, ds.dial, d.min + (+ds.seg + 0.5) * (d.max - d.min) / 24); return; }
+  if (ds.hset !== undefined) { setDial(ds.claim, ds.dial, +ds.hset); return; }
+  if (ds.step) { const d = claimById(ds.claim).dials.find(d => d.k === ds.dial); setDial(ds.claim, ds.dial, S.values[ds.claim][ds.dial] + d.step * +ds.step); return; }
+  if (ds.set !== undefined) { setDial(ds.claim, ds.dial, +ds.set); return; }
+  if (ds.dialfocus) { S.dialFocus[S.claim] = ds.dialfocus; rerenderKeepScroll(); return; }
+  if (ds.focus !== undefined) { S.matrixFocus = S.matrixFocus === +ds.focus ? null : +ds.focus; const b = document.getElementById("sheetbody"); const st = b.scrollTop; b.innerHTML = matrixHTML(); b.scrollTop = st; return; }
+  if (ds.ask) { S.ask = ds.ask; go(ds.ask.includes("paywalled") ? "askError" : "asking"); return; }
+  if (ds.pick !== undefined) { S.clipPick[+ds.pick] = !S.clipPick[+ds.pick]; rerenderKeepScroll(); return; }
+  if (ds.extpick !== undefined) { S.ext.pick[+ds.extpick] = !S.ext.pick[+ds.extpick]; render(); return; }
+  if (ds.coll) { S.ext.coll = ds.coll; render(); return; }
+  if (ds.setting) { setting(ds.setting, +ds.i); return; }
+  const a = ds.action;
+  if (a === "back") return back();
+  if (a === "submit") { S.ask = document.getElementById("ask").value; go("asking"); return; }
+  if (a === "detent") { const order = ["peek", "half", "full"]; const cur = document.getElementById("sheet").dataset.detent; S.detent = order[(Math.max(0, order.indexOf(cur === "tall" ? "half" : cur)) + 1) % 3]; document.getElementById("sheet").dataset.detent = S.detent; t.setAttribute("aria-label", `Resize sheet (${S.detent})`); GLOBE.detent = S.detent; setTimeout(() => GLOBE.draw(), 330); GLOBE.draw(); return; }
+  if (a === "resetDials") { const c = claimById(S.claim); c.dials.forEach(d => S.values[c.id][d.k] = d.rep); updateDials(c.id); return; }
+  if (a === "saveBreak") { S.saved++; toast("Saved to the case. Others who open this claim will see your settings."); return; }
+  if (a === "share") { toast("Link copied. It opens on this view, with your dial settings."); return; }
+  if (a === "flash") { flashTap(); return; }
+  if (a === "temp") { S.flash.temp = clamp(S.flash.temp + +ds.d, -20, 45); rerenderKeepScroll(); return; }
+  if (a === "tiltd") { S.tilt.d = clamp(S.tilt.d + +ds.d, 5, 300); rerenderKeepScroll(); return; }
+  if (a === "tilta") { if (!S.tilt.locked) S.tilt.a = clamp(S.tilt.a + +ds.d, 1, 80); rerenderKeepScroll(); return; }
+  if (a === "lock") { S.tilt.locked = !S.tilt.locked; rerenderKeepScroll(); return; }
+  if (a === "record") { toast("Recorded with time and rough location. Only you can see it until you share."); return; }
+  if (a === "pinring") { S.detent = "peek"; render(); return; }
+  if (a === "extClip") { S.ext.done = true; render(); return; }
+  if (a === "extReset") { S.ext.done = false; render(); return; }
+  if (a === "signin") { S.signedIn = true; go("profile"); return; }
+  if (a === "signout") { S.signedIn = false; go("signin"); return; }
+  if (a === "paste") { toast("Paste mode: the text becomes a case the same way a link does."); return; }
+  if (a === "evidence") { toast("Add a link, file or photo. Files are stored by their fingerprint so anyone can check they weren't changed."); return; }
+  if (a === "askHere") { S.ask = ""; go("home"); setTimeout(() => document.getElementById("ask")?.focus(), 50); return; }
+  if (a === "soon") { toast("Not in this prototype."); return; }
+  if (ds.go) go(ds.go);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && S.screen !== "home" && S.screen !== "first") { back(); return; }
+  if (e.target.id === "ask" && e.key === "Enter" && e.target.value.trim()) { S.ask = e.target.value; go(S.ask.includes("paywalled") ? "askError" : "asking"); }
+  const tr = e.target.closest && e.target.closest("[data-track]");
+  if (tr && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { const [cid, k] = tr.dataset.track.split(":"); const d = claimById(cid).dials.find(d => d.k === k); setDial(cid, k, S.values[cid][k] + d.step * (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); tr.focus(); }
+  if (e.target.tagName !== "INPUT" && !tr && (e.key === "]" || e.key === "[")) step(e.key === "]" ? 1 : -1);
+});
+document.addEventListener("input", e => { if (e.target.id === "ask") { const had = !!S.ask; S.ask = e.target.value; if (had !== !!S.ask) { const pos = e.target.selectionStart; render(); const i = document.getElementById("ask"); i.focus(); i.setSelectionRange(pos, pos); } } });
+// Web-only enhancement: drag along a dial track. Native uses the segments, steppers and presets.
+let trackDrag = null;
+document.addEventListener("pointerdown", e => { const tr = e.target.closest("[data-track]"); if (!tr) return; trackDrag = tr; dragTo(e); });
+document.addEventListener("pointermove", e => { if (trackDrag) dragTo(e); });
+document.addEventListener("pointerup", () => { trackDrag = null; });
+function dragTo(e) { const r = trackDrag.getBoundingClientRect(); const [cid, k] = trackDrag.dataset.track.split(":"); const d = claimById(cid).dials.find(d => d.k === k); setDial(cid, k, d.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (d.max - d.min)); }
+
+function rerenderKeepScroll() { const b = document.getElementById("sheetbody"); const st = b ? b.scrollTop : 0; render(); const n = document.getElementById("sheetbody"); if (n) n.scrollTop = st; }
+function toast(msg) { S.toast = msg; rerenderKeepScroll(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; const el = document.querySelector(".toast"); if (el) el.remove(); }, 3200); }
+function flashTap() {
+  const F = S.flash;
+  if (F.phase === "timing") { F.dt = (performance.now() - F.t0) / 1000; F.phase = "done"; clearInterval(F.iv); rerenderKeepScroll(); return; }
+  F.phase = "timing"; F.t0 = performance.now(); rerenderKeepScroll();
+  F.iv = setInterval(() => { const el = document.getElementById("flashbig"); if (el && S.flash.phase === "timing") el.textContent = fmt((performance.now() - F.t0) / 1000, 1) + " s"; else clearInterval(F.iv); }, 100);
+}
+function setting(k, i) {
+  const app = document.getElementById("app");
+  if (k === "units") S.units = i ? "imperial" : "metric";
+  if (k === "theme") { app.dataset.theme = i ? "night" : "paper"; syncChrome(); }
+  if (k === "motion") { if (i) app.dataset.motion = "reduce"; else delete app.dataset.motion; syncChrome(); }
+  rerenderKeepScroll(); GLOBE.draw();
+}
+
+/* ---------- review chrome ---------- */
+const sel = document.getElementById("screens");
+let lastGroup = null, og = null;
+SCREENS.forEach(([id, label, group]) => { if (group !== lastGroup) { og = document.createElement("optgroup"); og.label = group; sel.appendChild(og); lastGroup = group; } const o = document.createElement("option"); o.value = id; o.textContent = label; og.appendChild(o); });
+sel.addEventListener("change", () => go(sel.value));
+function step(dir) { const ids = SCREENS.map(s => s[0]); const cur = S.screen === "claim" ? "claim:" + S.claim : S.screen; const i = ids.indexOf(cur); go(ids[(i + dir + ids.length) % ids.length]); }
+document.getElementById("prev").onclick = () => step(-1);
+document.getElementById("next").onclick = () => step(1);
+document.querySelectorAll("[data-size]").forEach(b => b.onclick = () => setSize(b.dataset.size));
+document.getElementById("sun").onclick = e => { const now = GLOBE.sunMode !== "now"; GLOBE.setSun(now ? "now" : "flight"); e.target.textContent = now ? "Sun: now" : "Sun: flight"; };
+document.getElementById("theme").onclick = () => { const app = document.getElementById("app"); app.dataset.theme = app.dataset.theme === "night" ? "paper" : "night"; syncChrome(); rerenderKeepScroll(); GLOBE.draw(); };
+document.getElementById("motion").onclick = () => { const app = document.getElementById("app"); if (app.dataset.motion) delete app.dataset.motion; else app.dataset.motion = "reduce"; syncChrome(); rerenderKeepScroll(); };
+function syncChrome() { const app = document.getElementById("app"); document.getElementById("theme").setAttribute("aria-pressed", app.dataset.theme === "night"); document.getElementById("motion").setAttribute("aria-pressed", !!app.dataset.motion); }
+function setSize(s) {
+  SIZE = s;
+  document.querySelectorAll("[data-size]").forEach(b => b.setAttribute("aria-pressed", b.dataset.size === s));
+  const stage = document.getElementById("stage"), frame = document.getElementById("frame"), app = document.getElementById("app");
+  stage.className = s === "fit" ? "fit" : "";
+  const dims = { phone: [390, 844], desktop: [1440, 900] }[s];
+  if (dims) {
+    const sc = Math.min(1, (stage.clientWidth - 16) / dims[0], (stage.clientHeight - 16) / dims[1]);
+    frame.style.width = dims[0] + "px"; frame.style.height = dims[1] + "px"; frame.style.transform = sc < 1 ? `scale(${sc})` : ""; frame.style.flex = "none";
+    frame.style.margin = sc < 1 ? `${-(dims[1] * (1 - sc)) / 2}px ${-(dims[0] * (1 - sc)) / 2}px` : "";
+  } else { frame.style.width = frame.style.height = frame.style.transform = frame.style.margin = ""; }
+  if (s === "phone") app.dataset.device = "phone"; else delete app.dataset.device;
+  requestAnimationFrame(() => { GLOBE.resize(); render(); });
+  const key = S.screen === "claim" ? "claim:" + S.claim : S.screen;
+  try { history.replaceState(null, "", "#" + key + (s !== "fit" ? "&" + s : "")); } catch (e) {}
+}
+window.addEventListener("resize", () => { if (SIZE !== "fit") setSize(SIZE); else { GLOBE.resize(); render(); } });
+
+GLOBE.init();
+const [h0, h1] = (location.hash.slice(1) || "first").split("&");
+if (new URLSearchParams(location.search).get("theme") === "night") document.getElementById("app").dataset.theme = "night";
+syncChrome();
+setSize(h1 || "fit");
+go(h0 || "first");
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+[profile.globe-web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
