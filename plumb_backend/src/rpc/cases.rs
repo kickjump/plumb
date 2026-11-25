@@ -126,7 +126,7 @@ pub(super) async fn find(db: &impl Read, slug: &str) -> rpc::Result<Case> {
 }
 
 #[cfg(feature = "server")]
-fn case_read_error(error: DbError) -> rpc::Error {
+pub(super) fn case_read_error(error: DbError) -> rpc::Error {
 	if let DbError::Decode(detail) = &error
 		&& detail.to_string().contains("version: case format version")
 	{

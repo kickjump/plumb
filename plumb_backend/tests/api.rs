@@ -813,16 +813,21 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 		.await
 		.unwrap();
 
-	let result = server
-		.rejected(
-			"get_case",
-			None,
-			json!({"slug": "starship-flight-15"}),
-			StatusCode::CONFLICT,
-		)
-		.await;
-	assert_eq!(
-		FnError::from_wire(&result).code(),
-		Some("case_needs_newer_reader")
-	);
+	let token = server.sign_in("newer-reader-test").await;
+	let mut question = ask_input("How high was the stage?", 0.0, 0.0);
+	question["input"]["case_slug"] = json!("starship-flight-15");
+	for (operation, token, input) in [
+		("get_case", None, json!({"slug": "starship-flight-15"})),
+		("list_public_cases", None, json!({})),
+		("ask_question", Some(token.as_str()), question),
+	] {
+		let result = server
+			.rejected(operation, token, input, StatusCode::CONFLICT)
+			.await;
+		assert_eq!(
+			FnError::from_wire(&result).code(),
+			Some("case_needs_newer_reader"),
+			"{operation}"
+		);
+	}
 }

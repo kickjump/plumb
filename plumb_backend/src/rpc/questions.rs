@@ -168,7 +168,8 @@ pub async fn ask_question(cx: &rpc::MutationCx, input: QuestionInput) -> rpc::Re
 		let case = Case::query()
 			.filter(|case| case.slug.eq(slug.as_str()) & case.public.eq(true))
 			.first(cx.tx())
-			.await?
+			.await
+			.map_err(super::cases::case_read_error)?
 			.ok_or_else(|| super::not_found("public case"))?;
 		Some(case.id)
 	} else {
@@ -238,7 +239,8 @@ async fn public_case_slugs(
 	let cases = Case::query()
 		.filter(|case| case.public.eq(true) & case.id.in_list(ids))
 		.all(db)
-		.await?;
+		.await
+		.map_err(super::cases::case_read_error)?;
 	Ok(cases.into_iter().map(|case| (case.id, case.slug)).collect())
 }
 

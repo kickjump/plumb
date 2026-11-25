@@ -65,7 +65,8 @@ pub async fn list_clips(
 		Case::query()
 			.filter(|case| case.id.in_list(case_ids))
 			.all(cx.db())
-			.await?
+			.await
+			.map_err(super::cases::case_read_error)?
 			.into_iter()
 			.map(|case| (case.id, case.slug))
 			.collect()
