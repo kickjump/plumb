@@ -141,11 +141,16 @@ pub extern "C" fn leptoskit_main() {
 	tasks::start();
 	// A native app has to be told where its server is.
 	leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new().origin(SERVER));
-	let owner = leptoskit::leptos::prelude::Owner::new();
-	owner.with(provide);
 	let navigation = routes::Navigation::new(routes::Route::Home);
 	navigation.bind_system_back();
-	leptoskit::guest::mount(move || owner.with(|| navigation.render()));
+	let initialized = std::cell::Cell::new(false);
+	leptoskit::guest::mount(move || {
+		// The guest owner also holds the SDK's remembered screen state.
+		if !initialized.replace(true) {
+			provide();
+		}
+		navigation.render()
+	});
 	tasks::poll();
 }
 
