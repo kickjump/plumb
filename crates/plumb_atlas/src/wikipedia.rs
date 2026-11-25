@@ -46,7 +46,7 @@ pub fn wikipedia_source_record() -> SourceRecord {
 		publisher: "Wikipedia contributors / Wikimedia Foundation".to_owned(),
 		licence: "CC-BY-SA-4.0".to_owned(),
 		attribution_text: "Curated daily event summaries from Wikipedia contributors (Portal:Current events), licensed under CC BY-SA 4.0.".to_owned(),
-		terms_summary: "Creative Commons Attribution-ShareAlike 4.0 International: attribution and ShareAlike required for text summaries; keep records distinguishable by source slug and link back to the portal page or cited source.".to_owned(),
+		terms_summary: "Adapted listing text is available under Creative Commons Attribution-ShareAlike 4.0 International. Credit the contributors via the daily portal page and retain the licence and modification notice.".to_owned(),
 		url: "https://en.wikipedia.org/wiki/Portal:Current_events".to_owned(),
 		kind: "events".to_owned(),
 	}

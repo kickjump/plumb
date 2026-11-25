@@ -94,7 +94,7 @@ async fn cmd_collect_events(
 	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
 
 	println!(
-		"collected events ({} .. {}): {} event(s), {} source(s), network_requests={}, elapsed={:.2}s, db_bytes={db_bytes}",
+		"event collection ({} .. {}): {} record(s), {} source(s) attempted, network_requests={}, elapsed={:.2}s, db_bytes={db_bytes}",
 		from.to_rfc3339(),
 		to.to_rfc3339(),
 		summary.events_written,
@@ -104,6 +104,9 @@ async fn cmd_collect_events(
 	);
 	for (slug, count) in summary.by_source {
 		println!("  {slug}: {count}");
+		let coverage =
+			evaluate_events_coverage(db, from, to, area, Some(&slug), min_magnitude).await?;
+		print_coverage(&coverage);
 	}
 	if !summary.source_errors.is_empty() {
 		for (slug, error) in summary.source_errors {

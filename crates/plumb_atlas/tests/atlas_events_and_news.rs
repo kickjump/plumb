@@ -499,6 +499,7 @@ fn eonet_dateline_polygon_stays_at_the_dateline() {
 fn a_successful_http_error_envelope_is_not_an_empty_collection() {
 	let body = br#"{"error":{"code":"maxlag","info":"try again later"}}"#;
 	assert!(plumb_atlas::gdelt::parse_gdelt_artlist_json(body).is_err());
+	assert!(plumb_atlas::gdelt::parse_gdelt_artlist_json(b"{}").is_err());
 	assert!(plumb_atlas::usgs::parse_usgs_geojson(body).is_err());
 	let date = ts("2023-10-07T00:00:00Z");
 	assert!(plumb_atlas::eonet::parse_eonet_json(body, date, date).is_err());

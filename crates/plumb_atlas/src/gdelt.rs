@@ -207,16 +207,12 @@ struct GdeltArticleRaw {
 ///
 /// # Errors
 ///
-/// Returns an error if a non-empty response is neither valid JSON nor an empty
-/// GDELT result.
+/// Returns an error if the payload lacks a valid ArtList, including an explicit
+/// `articles` array for an empty result.
 pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, String> {
 	let text = std::str::from_utf8(body)
 		.map_err(|e| format!("GDELT response was not valid UTF-8: {e}"))?
 		.trim();
-
-	if text == "{}" {
-		return Ok(Vec::new());
-	}
 
 	let parsed: GdeltArtListResponse = serde_json::from_str(text).map_err(|e| {
 		let snippet: String = text.chars().take(160).collect();

@@ -52,6 +52,7 @@ use crate::events::validate_context_window;
 use crate::events::world_bbox;
 use crate::gdelt::DEFAULT_GDELT_URL;
 use crate::gdelt::GDELT_MAX_RECORDS;
+use crate::gdelt::GdeltSlice;
 use crate::gdelt::ParsedGdeltArticle;
 use crate::gdelt::SOURCE_GDELT_DOC;
 use crate::gdelt::build_gdelt_artlist_url;
@@ -59,6 +60,7 @@ use crate::gdelt::gdelt_source_record;
 use crate::gdelt::parse_gdelt_artlist_json;
 use crate::gdelt::plan_gdelt_day_slices;
 use crate::gdelt::split_slice_in_half;
+use crate::http_client::CachedHttpResponse;
 use crate::http_client::PoliteHttpClient;
 use crate::ingest::ensure_builtin_source;
 use crate::ingest::load_sources_by_slugs;
@@ -1324,48 +1326,7 @@ async fn fetch_indexed_window(
 			slice.end,
 			GDELT_MAX_RECORDS,
 		)?;
-		let response = if slice.start < Utc::now() - Duration::days(90) {
-			if !reuse {
-				return Err(format!(
-					"GDELT slice {} is outside the rolling index window; a live refresh would be incomplete",
-					slice.start
-				));
-			}
-			runtime
-				.http
-				.clone()
-				.offline()
-				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-				.map_err(|error| {
-					format!(
-						"GDELT slice {} is outside the rolling index window and has no reusable recording: {error}",
-						slice.start
-					)
-				})?
-		} else if reuse {
-			runtime
-				.http
-				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-				.map_err(|error| {
-					format!(
-						"GDELT slice {} through {} failed: {error}",
-						slice.start, slice.end
-					)
-				})?
-		} else {
-			runtime
-				.http
-				.get_fresh_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-				.map_err(|error| {
-					format!(
-						"GDELT slice {} through {} failed: {error}",
-						slice.start, slice.end
-					)
-				})?
-		};
+		let response = fetch_index_response(runtime, &url, slice, reuse).await?;
 		if response.status != 200 {
 			return Err(format!(
 				"Unexpected GDELT HTTP status {} for {}",
@@ -1416,5 +1377,50 @@ async fn fetch_indexed_window(
 	Ok(IndexedWindow {
 		articles,
 		slices_executed,
+	})
+}
+
+async fn fetch_index_response(
+	runtime: &ContextRuntime,
+	url: &str,
+	slice: GdeltSlice,
+	reuse: bool,
+) -> Result<CachedHttpResponse, String> {
+	let expired = slice.start < Utc::now() - Duration::days(90);
+	if expired && !reuse {
+		return Err(format!(
+			"GDELT slice {} is outside the rolling index window; a live refresh would be incomplete",
+			slice.start
+		));
+	}
+
+	let response = if expired {
+		runtime
+			.http
+			.clone()
+			.offline()
+			.get_cached_bounded(url, NEWS_MAX_RESPONSE_BYTES)
+			.await
+	} else if reuse {
+		runtime
+			.http
+			.get_cached_bounded(url, NEWS_MAX_RESPONSE_BYTES)
+			.await
+	} else {
+		runtime
+			.http
+			.get_fresh_bounded(url, NEWS_MAX_RESPONSE_BYTES)
+			.await
+	};
+	response.map_err(|error| {
+		let eligibility = if expired {
+			" outside the rolling index window"
+		} else {
+			""
+		};
+		format!(
+			"GDELT slice {} through {}{eligibility} failed: {error}",
+			slice.start, slice.end
+		)
 	})
 }
