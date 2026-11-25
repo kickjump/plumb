@@ -1357,7 +1357,7 @@ fn tokenize_formula(source: &str, field: &str) -> Result<Vec<Tok>> {
 			tokens.push(Tok::Name(rest[..end].to_owned()));
 			rest = &rest[end..];
 		} else if let Some(sym) = SYMBOLS.iter().find(|sym| rest.starts_with(**sym)) {
-			tokens.push(Tok::Sym(*sym));
+			tokens.push(Tok::Sym(sym));
 			rest = &rest[sym.len()..];
 		} else {
 			return Err(InvalidField::new(
