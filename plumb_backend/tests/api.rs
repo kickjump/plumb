@@ -9,6 +9,7 @@ use leptoskit::auth::Mailbox;
 use leptoskit::db::Connection;
 use leptoskit::db::Db;
 use leptoskit::db::Statement;
+use leptoskit::db::Value as DbValue;
 use leptoskit::server::axum::Router;
 use leptoskit::server::axum::body::Body;
 use leptoskit::server::axum::http::Request;
@@ -805,8 +806,8 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 		.execute(Statement::new(
 			"UPDATE cases SET document = ?1 WHERE slug = ?2",
 			vec![
-				r#"{"version": 3, "future_section": {}}"#.into(),
-				"starship-flight-15".into(),
+				DbValue::Text(r#"{"version": 3, "future_section": {}}"#.to_owned()),
+				DbValue::Text("starship-flight-15".to_owned()),
 			],
 		))
 		.await
