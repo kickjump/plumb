@@ -1,6 +1,6 @@
 # Plumb design direction
 
-Open [`prototype/index.html`](prototype/index.html) in any browser. It is one file with no network requests. Use the bar at the top to jump between the 24 screens and states, switch between 390×844 and 1440×900, and toggle night and reduced motion. `[` and `]` step through the screens. Every number in it is **illustrative sample data**, not a verified fact about any flight.
+Open [`prototype/index.html`](prototype/index.html) in any browser. It is one file with no network requests. Use the bar at the top to jump between the 25 screens and states, switch between 390×844 and 1440×900, and toggle night, reduced motion and the sun (a fixed illustrative instant, or now). `[` and `]` step through the screens. Every number in it is **illustrative sample data**, not a verified fact about any flight.
 
 ## The idea
 
@@ -8,20 +8,20 @@ Plumb is a surveyor's instrument for stories. A plumb bob is how builders have c
 
 ### Principles
 
-1. **The world is the page.** The globe is always there, and every claim has a place on it. Panels float over it and never replace it.
+1. **The world is the page.** The globe is always there, and every claim has a place on it. Panels float over it and never replace it. The globe is photographic, as realistic as we can make it, and never an illustration.
 2. **Hand over the dials, not the verdict.** Every physics finding comes with the assumptions it rests on, as controls you can push. A verdict only means something if you could have moved it.
 3. **Measure distance, not belief.** Plumb reports how far reality had to be pushed ("37% less thrust than any engine has made"), never a percentage chance of truth. A percentage implies a probability model that we don't have.
 4. **What we don't know is content.** Unknowns, gaps between explanations, and evidence that would settle a question are shown as prominently as the findings.
 
 ## Three directions considered
 
-**A. Surveyor's atlas (chosen).** A pale paper ground, an atlas-style globe in muted ocean and sand, ink type, and one survey-tape orange reserved for "breaks". The UI borrows from field instruments: graduated tape tracks, plumb lines and true marks. It reads as calm, careful and physical. It flatters measurement rather than drama, which is the tone a sceptical reader trusts.
+**A. Surveyor's atlas over a photoreal Earth (chosen).** Paper-and-ink instrument panels floating over a globe that is as realistic as we can make it: black space, a sunlit Earth at its real sun position with a soft terminator, city lights on the night side, a thin scattering atmosphere, and real imagery when you zoom in. Ink type, and one survey-tape orange reserved for "breaks". The UI borrows from field instruments: graduated tape tracks, plumb lines and true marks. It reads as a field notebook laid over a satellite photograph: calm, careful and physical, and it flatters measurement rather than drama, which is the tone a sceptical reader trusts. **The photoreal globe is a hard requirement of the product, not a style choice of this direction. Every direction must keep it.**
 
-**B. Mission control.** A black space backdrop, a lit globe with a terminator, telemetry type, and glowing traces. It looks exciting and it is the obvious answer. Rejected: it is the dark dashboard everyone ships. It frames every case as spectacle, and it makes "Breaks" look like an alarm. It also leans on glows and gradients, which native cannot draw.
+**B. Mission control.** A dark telemetry dashboard: dark panels over a dark globe, telemetry type, glowing traces. It looks exciting and it is the obvious answer. Rejected: it is the dark UI everyone ships. It frames every case as spectacle, it makes "Breaks" look like an alarm, and dark panels melt into dark imagery, leaving nothing for the eye to hold. It also leans on glows and gradients, which native cannot draw. The lit globe with a terminator is not what we reject. It is kept.
 
 **C. Evidence board.** Cases as dossiers, claims pinned to cork, string between evidence. It is a strong metaphor for narrative events. Rejected: it is the visual language of conspiracy content. It would tell the audience Plumb most wants to reach that it is playing their game, and it would tell everyone else that it is mocking them.
 
-Night is a full second palette of A (for field use after dark and for people who prefer it), not a separate direction.
+Night is a full second palette of A (for use after dark and for people who prefer it), not a separate direction. Paper is the default (see *Default theme*).
 
 ## Information architecture
 
@@ -57,11 +57,12 @@ All values are copy-ready. Contrast ratios are WCAG 2.x against the surface the 
 
 | Token | Hex | Role | Contrast | Class | Nearest stock |
 |---|---|---|---|---|---|
-| `paper` | `#ECE8DE` | Globe backdrop, app ground | — | `bg-paper` | `stone-200` |
+| `paper` | `#ECE8DE` | Ground where there is no globe (HarmonyOS, the extension page, a loading screen). Not the globe's backdrop | — | `bg-paper` | `stone-200` |
 | `surface` | `#FBFAF6` | Sheets, panels, cards, omnibox | — | `bg-surface` | `stone-50` |
 | `surface-2` | `#F2EEE5` | Insets, skeletons, pressed rows | — | `bg-surface-2` | `stone-100` |
 | `line` | `#CFC8B8` | Dividers and resting borders (decorative) | 1.6 on surface | `bg-line` `border-line` | `stone-300` |
 | `edge` | `#8A8374` | Control outlines: buttons, steppers, checkboxes | 3.6 on surface | `border-edge` | `stone-500` |
+| `rim` | `#8A8374` | Border of a surface floating over the globe | 3.6 on surface, 3.2 on snow | `border-rim` | `stone-500` |
 | `ink` | `#1B1A17` | Primary text, primary button fill, dial thumb | 16.7 on surface | `text-ink` `bg-ink` | `stone-900` |
 | `ink-2` | `#57534A` | Secondary text, bob line, reported tick | 7.3 on surface | `text-ink-2` | `stone-600` |
 | `ink-3` | `#6B665C` | Tertiary text, metadata, true mark | 5.5 on surface, 4.9 on surface-2 | `text-ink-3` | `stone-500` |
@@ -75,8 +76,8 @@ All values are copy-ready. Contrast ratios are WCAG 2.x against the surface the 
 | `unknown-wash` | `#E7E4DD` | Can't tell chip ground | — | `bg-unknown-wash` | `stone-200` |
 | `zone-possible` | `#E2DCCD` | Dial: possible zone | thumb 12.7 on it | `bg-zone-possible` | `stone-200` |
 | `zone-beyond` | `#F1CDBF` | Dial: beyond possible or measured | thumb 11.8 on it | `bg-zone-beyond` | `orange-200` |
-| `ocean` / `land` | `#C3D0D2` / `#E6DFCD` | Globe stand-in and static maps | verdict rings 4.0–4.8 on ocean | — | — |
 | `on-ink` | `#FBFAF6` | Text on ink buttons | 16.7 | `text-on-ink` | `stone-50` |
+| `on-globe` | `#F4F1E8` | The OS status bar and home bar drawn over the globe (both themes) | 18.6 on space | `text-on-globe` | `stone-100` |
 
 ### Colour: night
 
@@ -91,8 +92,37 @@ All values are copy-ready. Contrast ratios are WCAG 2.x against the surface the 
 | `ink-2` | `#B5B0A5` | 7.9 | | `unknown` | `#ADA99F` | 7.3 |
 | `ink-3` | `#9C978C` | 5.9 | | `unknown-wash` | `#2E2F30` | 5.7 |
 | `zone-possible` | `#34383B` | thumb 9.9 | | `zone-beyond` | `#4A2A1F` | thumb 10.7 |
+| `rim` | `#6E7479` | 3.6 on surface, 4.4 on space | | | | |
 
-**Rules.** Verdict colours are reserved for verdicts and for fits or doesn't fit; nothing else is orange. A verdict always shows a word, and always a bob shape, so the colours never carry the meaning alone. The two dial zones are only 1.1:1 apart in contrast, so they also differ in shape: possible segments are 20 px tall and beyond segments are 10 px.
+**Rules.** These verdict colours are for text and chips on panels. On imagery they would vanish, so the globe has its own (see *The globe layer*). Verdict colours are reserved for verdicts and for fits or doesn't fit; nothing else is orange. A verdict always shows a word, and always a bob shape, so the colours never carry the meaning alone. The two dial zones are only 1.1:1 apart in contrast, so they also differ in shape: possible segments are 20 px tall and beyond segments are 10 px.
+
+### Default theme: paper
+
+I put both palettes over the globe at 390×844 and 1440×900 (the prototype's Night button) and chose **paper**.
+1. A night panel on a dark globe is the mission-control look we rejected, and it dissolves into it: a night `surface` is 1.2:1 against space and against night ocean, so it needs a rim just to exist. A paper panel is 20:1 against space and stays distinct however much of the globe it covers.
+2. It keeps the identity. Ink on paper over a photograph is the one thing no other globe app does, and it is what makes the globe, the only photographic thing on screen, the first thing you see.
+3. Long claims, dials and the matrix read better dark on light, and field mode is outdoors in daylight.
+
+The cost is real: a bright sheet is glaring after dark and covers half a phone. Night is one tap (Profile → Appearance), and field mode should offer it after sunset. We do not follow the system setting by default.
+
+### The globe layer
+
+**The Earth** is drawn by the GPU globe and is not a token: black space; a sunlit sphere at the real sun position (declination from the date, subsolar longitude from the UTC time); a soft terminator; a dark night side with city lights; ocean with sun glint and shallow-water tone; land with relief and biome colour; a thin blue limb from a scattering atmosphere; real aerial imagery at street level and satellite imagery above. No clouds by default. The prototype draws a procedural stand-in outside `#app`, where gradients are allowed, calibrated against orbital photographs (navy ocean, tan, olive and rust land, a pale-blue limb). Nothing in the app tree may assume the globe is pale.
+
+**Overlay colours** are theme-independent, because the imagery behind them does not change with the theme. Everything the globe layer draws is *lit on dark*: a bright core inside a near-black casing, as cartographers case roads. The casing carries a mark over snow, glint and sand. The core carries it over night ocean and space.
+
+| Token | Hex | Role | Contrast on casing / night ocean |
+|---|---|---|---|
+| `holds-lit` | `#86BDD9` | Holds | 9.8 / 9.7 |
+| `strained-lit` | `#E3B35C` | Strained | 10.4 / 10.2 |
+| `breaks-lit` | `#F28F69` | Breaks | 8.5 / 8.4 |
+| `unknown-lit` | `#D2CEC3` | Can't tell, drawn dashed | 12.8 / 12.5 |
+| `reported-lit` | `#F4F1E8` | The reported path, plumb line, known boundaries, "you" | 17.8 / 17.4 |
+| `context-lit` | `#C9CDD0` | Context paths, dashed | 12.5 / 12.3 |
+| `casing` | `#06080A` | Casing, outer ring of a pin | 17.1 on snow, 10.9 on glint, 8.4 on desert |
+| `slate` | `#101315` | Label and close-up fill, pin centre | 15.5 for text `#EEEAE0` |
+
+The paper verdict colours are only 2.6 to 3.1:1 on night ocean, which is why the overlay verdicts are the night tones in both themes. **Worst case:** a cased line is weakest on a mid-grey that is neither bright nor dark. Over dusk asphalt (`#5F646C`) the weakest line is 3.4:1, at the 3:1 non-text floor, and every other ground tested is 4.2:1 or better (10.9 on glint, 8.4 on desert and night ocean, 17.1 on snow). Pins carry a number and every verdict has a bob shape, so colour never works alone. The prototype's *globe overlays on any imagery* screen draws all of it over eight backgrounds with live ratios.
 
 ### Type
 
@@ -115,7 +145,7 @@ Weights: `font-normal`, `font-medium`, `font-semibold`, `font-bold`. Never set t
 - **Spacing** on a 4 px grid: 4, 8, 12, 16, 24, 32, 48 → `p-1 p-2 p-3 p-4 p-6 p-8 p-12` (`gap-*`, `m-*` the same). The sheet gutter is 16 (`px-4`). Floating surfaces sit 8 px (phone) or 16 px (wide) from the screen edge.
 - **Touch targets**: 44 × 44 minimum (`min-h-11 min-w-11`). Pills are 36 px visually inside a 44 px pressable.
 - **Radius**, one per box: 3 (track segments, `rounded-sm`), 8 (small tags, `rounded-lg`), 12 (buttons, insets, steppers, `rounded-xl`), 16 (cards, omnibox, `rounded-2xl`), 24 (sheet and panel, `rounded-3xl`), full (pills, chips, avatars, `rounded-full`). The sheet floats with all four corners rounded instead of only the top two, because native has no per-corner radius. The floating sheet also reads better over a globe.
-- **Elevation** without shadows: a floating surface is `surface` with a full 1 px `line` border on `paper` or on the globe. Stacking is tree order.
+- **Elevation** without shadows: a floating surface is `surface` with a full 1 px `rim` border, never `line`, which vanishes on imagery. On dark imagery the fill carries the edge in paper (20:1 against space) and the rim carries it in night (4.4:1 against space, where the night fill is only 1.2:1). On bright imagery (glint, snow) the paper rim carries it (3.2:1 on snow) and the night fill does (9.3:1 on glint). Cards and dividers inside a panel still use `line`. Stacking is tree order.
 
 ### Motion
 
@@ -188,26 +218,28 @@ Every instrument has the same anatomy: an instruction line, one big tap surface 
 - Not mocked: **Shadow clock** (aim along a shadow; the sun's azimuth gives the time, or checks a claimed time) and **Walk & time** (walk a route to time it).
 
 ### Globe overlays
-Drawn by the globe view, not the DOM, and listed here so the 3D team draws the same language.
-- **Pin**: a 26 px circle, `surface` fill, 3 px verdict-colour ring, the claim number in the verdict colour. The hit area is 48 px. Near-me questions use `?` (`holds` when answered, `strained` when unanswered).
-- **Trajectory**: reported path 2 px `ink`; the simulated path under the current dials 3–4 px in the verdict colour; context paths 2 px `ink-3` dashed 3/5. Altitude is exaggerated about 1.4× so it reads at globe scale, and the legend says so.
-- **Ring**: a solid 1.5 px ring for a known boundary (the reach of the arms); a dashed 6/4 ring in the verdict colour for a computed area (drift, debris, distance to a flash).
-- **Label**: `surface` box, 1 px `line` border, radius 6, 12/600 text in `ink` or the verdict colour. It flips to the left of its anchor near the screen edge. No halos, no shadows.
-- **Close-up card**: when the physics is local (the catch), a 200 × 150 card shows a side view drawn by the globe layer. The real build replaces it with the 3D camera parked at the tower.
-- **Globe padding**: every screen passes the insets of its floating surfaces, so the globe frames its focus inside the visible area (above the sheet, or right of the panel).
+Drawn by the globe view, not the DOM, in the *lit on dark* language above, and listed here so the 3D team draws the same thing. The prototype's *globe overlays on any imagery* screen is the reference.
+- **Cased line**: stroke the path twice, a `casing` stroke 3.5 px wider than the core (1.75 px each side), then the core. A dashed line gets a dashed casing 3.5 px longer per dash, so the dark track stays continuous. Round caps for solid lines, butt for dashed.
+- **Pin**: a 34 px disc: a 2.5 px `casing` ring, a 3 px verdict ring in the `-lit` colour, a `slate` centre, and the claim number in the verdict colour (13/700). It echoes the numbered ring on a claim row. The hit area is 48 px. Near-me questions use `?` (`holds-lit` when answered, `strained-lit` when unanswered). **Pins that would overlap are pushed 40 px apart and keep a cased leader and a dot at their true place.**
+- **Trajectory**: reported path 2 px `reported-lit`; the simulated path under the current dials 3.5–4 px in the verdict colour; context paths 2 px `context-lit` dashed 3/6. Altitude is exaggerated about 1.4× so it reads at globe scale, and the legend says so. The working state draws the reported path dashed 5/6.
+- **Ring**: a solid 1.5 px `reported-lit` ring for a known boundary (the reach of the arms); a dashed 6/6 ring in the verdict colour for a computed area (drift, debris, distance to a flash). A ring that means metres is drawn at least 26 px across at the current zoom, not to scale, because to scale it vanishes under the pin.
+- **You**: a `reported-lit` dot in a casing (never a verdict colour), inside a dashed `reported-lit` ring for the rough position.
+- **Label**: a `slate` box, 1 px `rim`, radius 6, 12/600 text in `#EEEAE0` or the verdict colour. It flips to the left of its anchor near the screen edge. No halos, no shadows.
+- **Close-up card**: when the physics is local (the catch), a 200 × 150 `slate` card with a `rim` shows a side view drawn by the globe layer. The real build replaces it with the 3D camera parked at the tower. On a phone its caption sits at the foot of the visible area so it never overlaps the card.
+- **Globe padding**: every screen passes the insets of its floating surfaces, so the globe frames its focus inside the visible area (above the sheet, or right of the panel). The disc may run under the surfaces: on a phone it is about 0.44 of the screen width, so the Earth has presence.
 
 ## Screen blueprints
 
 Each screen has its default detent in brackets. "Globe" is what the globe shows.
 
-**First run** (half). Globe: the whole Earth with a plumb line hanging from the top of the screen into it, tip on the true mark. Sheet: "Hang any story on the world and see if it hangs true." One paragraph. **Ask something**, **Open a sample case**, "No account needed to check things." Shown once. No carousel and no permission prompts; location is asked for only when you first open field mode.
+**First run** (half). Globe: the Earth lit from the east with the dawn terminator crossing it, and a cased `reported-lit` plumb line hanging from the top of the screen into it, a `holds-lit` bob, tip on the true mark. Sheet: "Hang any story on the world and see if it hangs true." One paragraph. **Ask something**, **Open a sample case**, "No account needed to check things." Shown once. No carousel and no permission prompts; location is asked for only when you first open field mode.
 
-**Home** (half). Globe: your recent cases as pins. Sheet: **Continue** (the last case with its row of bobs), **Try asking** (four examples, including a link), **Near you** (count of nearby questions). *Empty*: Continue is replaced by three sample cases. *Offline*: a banner row, "Offline. You can browse saved cases and clips."
+**Home** (half). Globe: your recent cases as ringed pins. Sheet: **Continue** (the last case with its row of bobs), **Try asking** (four examples, including a link), **Near you** (count of nearby questions). *Empty*: Continue is replaced by three sample cases. *Offline*: a banner row, "Offline. You can browse saved cases and clips."
 
-**Asking: working** (half). Omnibox shows the query with ✕. Globe flies to the first place and draws the path as dashes while it loads. Sheet: four steps that tick off (reading the reports, finding statements, placing them, checking), then the claims stream in, each with a small bob that swings as Can't tell until its check finishes and settles. This is the loading state; it is never a spinner. **Stop** while running, **Open the case** when done.
+**Asking: working** (half). Omnibox shows the query with ✕. Globe flies to the first place and draws the path as `reported-lit` dashes on a dark track while it loads. Sheet: four steps that tick off (reading the reports, finding statements, placing them, checking), then the claims stream in, each with a small bob that swings as Can't tell until its check finishes and settles. This is the loading state; it is never a spinner. **Stop** while running, **Open the case** when done.
 *Error* (the link couldn't be read): "Plumb couldn't read that page. paywalled.example asks for a sign-in." Nothing was checked; offer **Paste the text instead**, **Try the link again**, and the extension. Other errors use the same pattern: what happened, what was not done, what you can do next. "Nothing in it can be checked" → "This is opinion or prediction; there's nothing physical or factual to test. Save it as a clip?"
 
-**Case** (half). Omnibox: the original query. Globe: the full path with numbered pins; tap a pin to open its claim. Head: title, one-line summary, the row of five bobs, verdict counts, "sample data" where it applies, and tabs (Claims 5 · Other explanations · Unknowns 4). Body: claim rows, then "Each verdict means *under these assumptions*." *Loading*: skeleton bars with swinging bobs. *Error*: "This case couldn't load. Your clips and dial settings are safe." **Try again**.
+**Case** (half). Omnibox: the original query. Globe: the full path with numbered pins, colliding pins pushed apart; tap a pin to open its claim. Head: title, one-line summary, the row of five bobs, verdict counts, "sample data" where it applies, and tabs (Claims 5 · Other explanations · Unknowns 4). Body: claim rows, then "Each verdict means *under these assumptions*." *Loading*: skeleton bars with swinging bobs. *Error*: "This case couldn't load. Your clips and dial settings are safe." **Try again**.
 
 **Claim: try to break it** (tall). Globe flies to the claim and draws the simulation live from the dials. Head: the readout. Body: "Try to break it" and its legend, the dial picker (phone), the dial, "Where the difficulty is", "Under these assumptions", sources, and "N people found breaks here". The *strained* variant is the same, with the honest sentence that the uncertainty is real. **Try to save it** is the mirror for a claim that breaks as reported. *Can't tell*: no dials. A hollow bob swinging slowly, "There is no physics to push here", what would settle it, **Compare the explanations**, **See what can't be verified**.
 
@@ -219,7 +251,7 @@ Each screen has its default detent in brackets. "Globe" is what the globe shows.
 
 **Clip detail** (full). Shown with the post "The tower catch was CGI. Look at the shadows…". Plumb extracts the shadow direction (physics: sun position), the flame bending against the wind (physics: plume against wind), and "computer-generated" (evidence: other explanations for the footage). The claim is taken seriously, not dismissed.
 
-**Field: around me** (half). Globe at street level with you and the question pins. Head: one line and the instrument pills. Body: questions asked near you with their distance and answer count, then **Ask about something here**. *Location off*: "Plumb needs a rough location to show questions near you. Your exact position is never shown." **Allow rough location**. *Nothing nearby*: "No questions near here yet. Ask one."
+**Field: around me** (half). Globe at street level, drawn as aerial imagery, with you and the question pins. Head: one line and the instrument pills. Body: questions asked near you with their distance and answer count, then **Ask about something here**. *Location off*: "Plumb needs a rough location to show questions near you. Your exact position is never shown." **Allow rough location**. *Nothing nearby*: "No questions near here yet. Ask one."
 
 **Field: instrument in use** (full). Flash to bang and Height, as specified. *No sensor* (desktop, a denied permission): "Height needs your phone's tilt sensor. You can still type an angle."
 
@@ -231,7 +263,7 @@ Each screen has its default detent in brackets. "Globe" is what the globe shows.
 
 **Extension popup** (360 px). As specified, with a success state. *Can't read the page*: "Plumb can't see this page's text. Select the part you want and clip it as a quote."
 
-**HarmonyOS text-first case.** No globe and no vector drawing. A server-rendered static map image stands in for the globe. Verdicts are wash boxes with the word. The bob appears where a Rive view fits (Rive is available on HarmonyOS). Dials become stepper rows whose 12 segments are plain boxes: the selected one is taller and `ink`, and possible and beyond segments differ in height. Everything else, including the matrix (boxes and text glyphs ● ✕ –), is unchanged. This is also the accessibility reference: if a feature can't be expressed here, it is too dependent on the picture.
+**HarmonyOS text-first case.** No globe and no vector drawing. A server-rendered static image of the same imagery, with the overlays drawn into it, stands in for the globe. Verdicts are wash boxes with the word. The bob appears where a Rive view fits (Rive is available on HarmonyOS). Dials become stepper rows whose 12 segments are plain boxes: the selected one is taller and `ink`, and possible and beyond segments differ in height. Everything else, including the matrix (boxes and text glyphs ● ✕ –), is unchanged. This is also the accessibility reference: if a feature can't be expressed here, it is too dependent on the picture.
 
 ## Copy voice
 
@@ -254,14 +286,15 @@ Sentences start with the claim, not with Plumb ("It only breaks if…", not "Plu
 7. **A drag-only slider dial.** Rejected for the platform reason (no drag outside scroll views) and on its merits. Segments plus steppers plus presets are faster, more precise and accessible.
 8. **Onboarding carousels, streaks and badges.** Rejected. One first-run screen. The fun is in the dials, not in points.
 9. **Shared break leaderboards.** Tempting, but a ranking of "who broke the most claims" would reward exactly the bad-faith pushing that the edge zones exist to label. Show counts per claim, never per person.
-10. **Things I'd cut if time is short**: the Shadow clock and Walk & time instruments, the share-sheet mirror of the extension, and night theme on desktop. Keep the dials, the matrix and the unknowns: they are the product.
+10. **A pale, atlas-style globe in muted ocean and sand.** The first version of this direction drew the globe as a stand-in atlas page, and its text read as if that were the design. It is not. The globe must be as realistic as we can make it, so the paper panels sit over a photoreal Earth and the tokens, elevation rule and overlays are designed for that.
+11. **Things I'd cut if time is short**: the Shadow clock and Walk & time instruments, the share-sheet mirror of the extension, and night theme on desktop. Keep the dials, the matrix and the unknowns: they are the product.
 
 ## Native constraints checklist
 
-- No gradients, shadows, blurs, backdrop filters, masks or clip paths anywhere in the app tree. Elevation is a border.
+- No gradients, shadows, blurs, backdrop filters, masks or clip paths anywhere in the app tree. Elevation is a border. The one exception is the globe: it is a separate GPU view behind the app tree and may use shading and imagery. The app tree is transparent over it.
 - One radius per box. No per-edge borders: dividers are 1 px boxes.
 - System font, no letter-spacing, no truncation control. Every string wraps, and every row grows.
 - Flexbox only, absolute positioning with insets, no fixed or sticky, no z-index: tree order layers the globe, then the sheet, then toasts.
 - Transforms only for the decorative swing. Bob geometry is computed per angle. Nothing depends on a transform for layout.
 - Every control works by tap: segments, steppers, presets, the detent handle and pills. Drag is a web or scroll-view enhancement only.
-- The prototype obeys these rules inside `#app`. The review bar at the top is prototype chrome and does not.
+- The prototype obeys these rules inside `#app`. The globe stand-in sits outside it, in its own canvas. The review bar at the top is prototype chrome and does not.
