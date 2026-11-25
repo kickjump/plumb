@@ -15,6 +15,7 @@ use super::theme::color;
 pub(crate) fn WalkthroughFrame(
 	controls: Element,
 	stops: Vec<Element>,
+	head: Option<Element>,
 	caption: Element,
 	transport: Vec<Element>,
 	pins: Vec<Element>,
@@ -45,6 +46,7 @@ pub(crate) fn WalkthroughFrame(
 		)
 		.child(
 			paper("absolute top-[52%] bottom-2 left-2 right-2 pb-safe-offset-2 min-[760px]:top-[53%] min-[760px]:left-auto min-[760px]:right-6 min-[760px]:bottom-6 min-[760px]:w-[420px]", "walkthrough-caption")
+				.children(head)
 				.child(
 					ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption)
 				)

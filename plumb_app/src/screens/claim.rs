@@ -337,7 +337,7 @@ impl Play {
 	}
 }
 
-fn dial_specs(check: &PhysicsCheck) -> Vec<DialSpec> {
+pub(super) fn dial_specs(check: &PhysicsCheck) -> Vec<DialSpec> {
 	let catalogue = describe(check.instrument);
 	check
 		.dials

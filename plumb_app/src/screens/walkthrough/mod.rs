@@ -12,6 +12,8 @@ use plumb_engine::Verdict;
 use plumb_shared::case::Author;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::CaseSource;
+use plumb_shared::case::Claim;
+use plumb_shared::case::ClaimCheck;
 use plumb_shared::case::ContraryEvidence;
 use plumb_shared::case::GlobePosition;
 use plumb_shared::case::NO_CONTRARY_EVIDENCE_NOTE;
@@ -41,6 +43,7 @@ use crate::ui::investigation::Inset;
 use crate::ui::investigation::Loading;
 use crate::ui::investigation::MapPin;
 use crate::ui::investigation::Problem;
+use crate::ui::investigation::Section;
 use crate::ui::investigation::Title;
 use crate::ui::sheet::Detent;
 use crate::ui::walkthrough::WalkthroughFrame;
@@ -98,7 +101,7 @@ fn WalkthroughScreen(
 				true,
 			));
 		}
-		WalkthroughFrame(close.clone(), vec![], caption, vec![], vec![])
+		WalkthroughFrame(close.clone(), vec![], None, caption, vec![], vec![])
 	};
 	let offline = matches!(&load, Load::Offline(_));
 	let detail = match load {
@@ -139,25 +142,23 @@ fn WalkthroughScreen(
 		.enumerate()
 		.map(|(i, step)| {
 			let title = format!("{}. {}", i + 1, stop_title(step));
+			let target = WalkthroughRoute {
+				slug: route.slug.clone(),
+				stop: Some(stop_id(step).into()),
+			};
 			navigation
-				.link_replace(
-					WalkthroughRoute {
-						slug: route.slug.clone(),
-						stop: Some(stop_id(step).into()),
-					},
-					title.clone(),
-				)
+				.link_replace(target.clone(), title.clone())
 				.test_id("walkthrough-stop-link")
 				.on_press({
 					let navigation = navigation.clone();
-					let route = WalkthroughRoute {
-						slug: route.slug.clone(),
-						stop: Some(stop_id(step).into()),
-					};
+					let same_route = target == route;
 					move || {
 						timer.set(Timer::default());
-						state.update(|cursor| cursor.go_to(i));
-						navigation.replace(route.clone());
+						if same_route {
+							state.update(|cursor| cursor.go_to(i));
+						} else {
+							navigation.replace(target.clone());
+						}
 					}
 				})
 				.aria_current(if i == index {
@@ -274,7 +275,8 @@ fn WalkthroughScreen(
 			.child(CopyText(meta))
 			.child(Caption(author)),
 		stop_links,
-		StopCard(document, step, index, total, offline, &navigation),
+		Some(StopHeader(step, index, total, offline)),
+		StopDetails(document, step, &navigation),
 		transport,
 		pins,
 	)
@@ -310,14 +312,7 @@ fn duration_label(steps: &[PlaybackStep<'_>]) -> String {
 }
 
 #[component]
-fn StopCard(
-	document: &CaseDocument,
-	stop: &PlaybackStep<'_>,
-	index: usize,
-	total: usize,
-	offline: bool,
-	navigation: &Navigation,
-) -> Element {
+fn StopHeader(stop: &PlaybackStep<'_>, index: usize, total: usize, offline: bool) -> Element {
 	let mut items = vec![
 		Caption(format!("{} of {total}", index + 1)).test_id("walkthrough-position"),
 		Title(stop_title(stop)),
@@ -334,6 +329,16 @@ fn StopCard(
 		)));
 		items.push(CopyText(step.caption.clone()).test_id("walkthrough-step-caption"));
 	}
+	View().class("gap-2 px-4 pt-3 pb-1").children(items)
+}
+
+#[component]
+fn StopDetails(
+	document: &CaseDocument,
+	stop: &PlaybackStep<'_>,
+	navigation: &Navigation,
+) -> Element {
+	let mut items = Vec::new();
 	items.extend(stop.balance().iter().map(|balance| {
 		let rows = match &balance.contrary {
 			ContraryEvidence::NoneRecorded => vec![CopyText(NO_CONTRARY_EVIDENCE_NOTE.into())],
@@ -353,7 +358,10 @@ fn StopCard(
 			CopyText(format!(
 				"Evidence that does not fit: {}",
 				balance.hypothesis.title
-			)),
+			))
+			.class("font-semibold")
+			.role(leptoskit::native::Role::Heading)
+			.aria_level(2),
 			View().class("gap-2").children(rows),
 		])
 		.test_id("walkthrough-balance")
@@ -368,18 +376,7 @@ fn StopCard(
 						.claim_ids
 						.iter()
 						.filter_map(|id| document.claims.iter().find(|c| &c.id == id))
-						.map(|claim| {
-							navigation
-								.link(
-									ClaimRoute {
-										slug: document.slug.clone(),
-										claim: claim.id.clone(),
-									},
-									claim.statement.clone(),
-								)
-								.class("min-h-11 justify-center")
-								.child(citation_label(claim.statement.clone()))
-						}),
+						.map(|claim| claim_link(navigation, document, claim)),
 				)
 				.children(
 					sentence
@@ -390,27 +387,23 @@ fn StopCard(
 				)
 		}));
 		if !step.visible_claim_ids.is_empty() {
-			items.push(Caption(
-				"Under these assumptions · open a claim to see its sources and dials.".into(),
-			));
-			items.extend(
+			items.push(Section(
+				"Under these assumptions".into(),
 				document
 					.claims
 					.iter()
 					.filter(|claim| step.visible_claim_ids.contains(&claim.id))
 					.map(|claim| {
-						navigation
-							.link(
-								ClaimRoute {
-									slug: document.slug.clone(),
-									claim: claim.id.clone(),
-								},
-								claim.statement.clone(),
-							)
-							.class("min-h-11 justify-center")
-							.child(citation_label(claim.statement.clone()))
-					}),
-			);
+						let row = View().child(claim_link(navigation, document, claim));
+						let ClaimCheck::Physics(check) = &claim.check else {
+							return row;
+						};
+						row.children(super::claim::dial_specs(check).into_iter().map(|dial| {
+							CopyText(format!("{}: {}", dial.label, dial.format(dial.reported)))
+						}))
+					})
+					.collect(),
+			));
 		}
 		let labels: Vec<_> = step
 			.paths
@@ -423,6 +416,19 @@ fn StopCard(
 		}
 	}
 	Body(items)
+}
+
+fn claim_link(navigation: &Navigation, document: &CaseDocument, claim: &Claim) -> Element {
+	navigation
+		.link(
+			ClaimRoute {
+				slug: document.slug.clone(),
+				claim: claim.id.clone(),
+			},
+			claim.statement.clone(),
+		)
+		.class("min-h-11 justify-center")
+		.child(citation_label(claim.statement.clone()))
 }
 
 fn source_link(source: &CaseSource) -> Element {
