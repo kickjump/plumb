@@ -111,7 +111,7 @@ pub struct ContextRuntime {
 	pub usgs_url: String,
 	/// NASA EONET v3 events endpoint URL.
 	pub eonet_url: String,
-	/// English Wikipedia MediaWiki Action API URL.
+	/// English Wikipedia `MediaWiki` Action API URL.
 	pub wikipedia_api_url: String,
 }
 
@@ -730,7 +730,7 @@ pub async fn ingest_eonet_events(
 }
 
 /// Collects curated world events from Wikipedia's Current Events portal for
-/// `[from, to]`, resolves place coordinates in batches via MediaWiki GeoData,
+/// `[from, to]`, resolves place coordinates in batches via `MediaWiki` `GeoData`,
 /// stores them idempotently, and updates the coverage ledger.
 ///
 /// # Errors

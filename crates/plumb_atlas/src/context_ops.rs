@@ -478,13 +478,6 @@ pub async fn store_news_batch(
 ///
 /// **Epistemic caveat:** A news item's existence is evidence that something was
 /// published, not that it happened.
-#[cfg_attr(
-	feature = "service",
-	expect(
-		clippy::too_many_arguments,
-		reason = "RPC action arguments map directly to the typed wire schema"
-	)
-)]
 #[rpc::action(service = "atlas")]
 pub async fn news_for_query(
 	cx: &rpc::ActionCx,

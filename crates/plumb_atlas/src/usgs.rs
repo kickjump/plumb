@@ -1,4 +1,4 @@
-//! US Geological Survey (USGS) Earthquake Catalogue FDSNWS GeoJSON adapter.
+//! US Geological Survey (USGS) Earthquake Catalogue FDSNWS `GeoJSON` adapter.
 //!
 //! Public domain US Government work (17 U.S.C. § 105), keyless, with credit
 //! requested to the U.S. Geological Survey.
@@ -18,7 +18,7 @@ use crate::types::SourceRecord;
 /// Source slug registered in `atlas_sources` for USGS earthquake records.
 pub const SOURCE_USGS_EARTHQUAKES: &str = "usgs-earthquakes";
 
-/// Default FDSNWS GeoJSON endpoint for the USGS Earthquake Hazards Program.
+/// Default FDSNWS `GeoJSON` endpoint for the USGS Earthquake Hazards Program.
 pub const DEFAULT_USGS_URL: &str = "https://earthquake.usgs.gov/fdsnws/event/1/query";
 
 /// Maximum events USGS returns in a single FDSNWS page.
@@ -49,7 +49,7 @@ pub struct UsgsRadiusFilter {
 	pub radius_km: f64,
 }
 
-/// Normalized event parsed from a USGS FDSNWS GeoJSON feature.
+/// Normalized event parsed from a USGS FDSNWS `GeoJSON` feature.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedUsgsEvent {
 	/// USGS event identifier (for example `us6000ldqf`).
@@ -78,7 +78,7 @@ pub struct ParsedUsgsEvent {
 	pub magnitude_unit: Option<String>,
 }
 
-/// Builds a USGS FDSNWS GeoJSON query URL.
+/// Builds a USGS FDSNWS `GeoJSON` query URL.
 ///
 /// # Errors
 ///
@@ -160,11 +160,11 @@ struct UsgsGeometry {
 	coordinates: Option<Vec<f64>>,
 }
 
-/// Parses a USGS FDSNWS GeoJSON payload into normalized earthquake events.
+/// Parses a USGS FDSNWS `GeoJSON` payload into normalized earthquake events.
 ///
 /// # Errors
 ///
-/// Returns an error if the bytes are not valid JSON matching the USGS GeoJSON structure.
+/// Returns an error if the bytes are not valid JSON matching the USGS `GeoJSON` structure.
 pub fn parse_usgs_geojson(body: &[u8]) -> Result<Vec<ParsedUsgsEvent>, String> {
 	let parsed: UsgsResponse = serde_json::from_slice(body)
 		.map_err(|e| format!("failed to parse USGS GeoJSON response: {e}"))?;

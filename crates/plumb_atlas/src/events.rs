@@ -920,7 +920,7 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 		}
 	}
 
-	let mut result: Vec<NewsGroup> = groups.into_iter().map(finalize_news_group).collect();
+	let mut result: Vec<NewsGroup> = groups.iter().map(finalize_news_group).collect();
 
 	result.sort_by(|a, b| {
 		b.item_count
@@ -932,7 +932,7 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 	result
 }
 
-fn finalize_news_group(g: MutableGroup<'_>) -> NewsGroup {
+fn finalize_news_group(g: &MutableGroup<'_>) -> NewsGroup {
 	let mut publishers = BTreeSet::new();
 	let mut sample_urls = Vec::new();
 	let mut first_seen = g.anchor.published_at.unwrap_or(g.anchor.first_seen_at);

@@ -1,8 +1,8 @@
 //! Wikipedia Current Events portal adapter (`Portal:Current events/YYYY Month D`).
 //!
-//! Fetches daily portal wikitext via the English Wikipedia MediaWiki Action API,
+//! Fetches daily portal wikitext via the English Wikipedia `MediaWiki` Action API,
 //! parses structured event bullets with their section headings and links, and
-//! resolves WGS 84 coordinates for linked place pages via MediaWiki GeoData
+//! resolves WGS 84 coordinates for linked place pages via `MediaWiki` `GeoData`
 //! (`prop=coordinates`).
 //!
 //! Wikipedia text is licensed under **CC BY-SA 4.0** (Share-Alike). We store
@@ -32,10 +32,10 @@ use crate::types::SourceRecord;
 /// Source slug registered in `atlas_sources` for Wikipedia Current Events.
 pub const SOURCE_WIKIPEDIA_CURRENT_EVENTS: &str = "wikipedia-current-events";
 
-/// Default English Wikipedia MediaWiki Action API endpoint.
+/// Default English Wikipedia `MediaWiki` Action API endpoint.
 pub const DEFAULT_WIKIPEDIA_API_URL: &str = "https://en.wikipedia.org/w/api.php";
 
-/// Maximum titles requested per MediaWiki Action API batch call (anonymous cap is 50).
+/// Maximum titles requested per `MediaWiki` Action API batch call (anonymous cap is 50).
 pub const WIKIPEDIA_BATCH_SIZE: usize = 50;
 
 /// Built-in catalogue entry for Wikipedia's Current Events portal.
@@ -52,7 +52,7 @@ pub fn wikipedia_source_record() -> SourceRecord {
 	}
 }
 
-/// Resolved GeoData coordinate for a Wikipedia article title.
+/// Resolved `GeoData` coordinate for a Wikipedia article title.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WikiPlaceCoord {
 	/// Canonical Wikipedia page title.
@@ -61,9 +61,9 @@ pub struct WikiPlaceCoord {
 	pub lat: f64,
 	/// WGS 84 longitude.
 	pub lon: f64,
-	/// Optional ISO 3166-1 alpha-2 country code from GeoData.
+	/// Optional ISO 3166-1 alpha-2 country code from `GeoData`.
 	pub country: Option<String>,
-	/// Optional GeoData feature type (`city`, `country`, `adm1st`, `landmark`, etc.).
+	/// Optional `GeoData` feature type (`city`, `country`, `adm1st`, `landmark`, etc.).
 	pub place_type: Option<String>,
 }
 
@@ -143,7 +143,7 @@ pub fn dates_in_window(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<NaiveDate>
 	days
 }
 
-/// Builds a MediaWiki Action API URL to fetch wikitext for a batch of portal pages.
+/// Builds a `MediaWiki` Action API URL to fetch wikitext for a batch of portal pages.
 ///
 /// # Errors
 ///
@@ -160,12 +160,12 @@ pub fn build_wikitext_batch_url(api_url: &str, page_titles: &[String]) -> Result
 		("format", "json"),
 		("formatversion", "2"),
 	];
-	let url = reqwest::Url::parse_with_params(api_url, &params)
+	let url = reqwest::Url::parse_with_params(api_url, params)
 		.map_err(|e| format!("invalid Wikipedia API URL `{api_url}`: {e}"))?;
 	Ok(url.into())
 }
 
-/// Builds a MediaWiki Action API URL to resolve GeoData coordinates for a batch of article titles.
+/// Builds a `MediaWiki` Action API URL to resolve `GeoData` coordinates for a batch of article titles.
 ///
 /// # Errors
 ///
@@ -182,7 +182,7 @@ pub fn build_coordinates_batch_url(api_url: &str, titles: &[String]) -> Result<S
 		("format", "json"),
 		("formatversion", "2"),
 	];
-	let url = reqwest::Url::parse_with_params(api_url, &params)
+	let url = reqwest::Url::parse_with_params(api_url, params)
 		.map_err(|e| format!("invalid Wikipedia API URL `{api_url}`: {e}"))?;
 	Ok(url.into())
 }
@@ -246,7 +246,7 @@ struct WikiCoord {
 	place_type: Option<String>,
 }
 
-/// Extracts `(date, wikitext)` pairs from a MediaWiki `prop=revisions` batch response.
+/// Extracts `(date, wikitext)` pairs from a `MediaWiki` `prop=revisions` batch response.
 ///
 /// # Errors
 ///
@@ -292,7 +292,7 @@ pub fn parse_wikitext_batch_response(
 	Ok(out)
 }
 
-/// Parses a MediaWiki `prop=coordinates` batch response into a map from normalized
+/// Parses a `MediaWiki` `prop=coordinates` batch response into a map from normalized
 /// title key (including redirected/unnormalized aliases) to [`WikiPlaceCoord`].
 ///
 /// # Errors
@@ -611,7 +611,6 @@ fn pick_best_coord<'a, S: std::hash::BuildHasher>(
 		let specificity = match coord.place_type.as_deref() {
 			Some("country") => 1,
 			Some("adm1st" | "adm2nd" | "state" | "region") | None => 2,
-			Some("waterbody" | "mountain" | "isle") => 3,
 			Some("city" | "landmark" | "airport" | "edu" | "railwaystation") => 4,
 			Some(_) => 3,
 		};

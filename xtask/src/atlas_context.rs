@@ -142,7 +142,7 @@ async fn cmd_events(
 				.then_with(|| b.0.occurred_at.cmp(&a.0.occurred_at))
 		});
 	} else if order_mode == "time" {
-		rows_with_dist.sort_by(|a, b| b.0.occurred_at.cmp(&a.0.occurred_at));
+		rows_with_dist.sort_by_key(|a| std::cmp::Reverse(a.0.occurred_at));
 	}
 
 	let total_matched = rows_with_dist.len();

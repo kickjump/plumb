@@ -162,6 +162,9 @@ pub fn default_cache_dir() -> Result<PathBuf, HttpError> {
 	Ok(base.join("plumb").join("atlas"))
 }
 
+type HostAttemptSlot = Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>;
+type HostLastAttemptMap = Arc<Mutex<HashMap<String, HostAttemptSlot>>>;
+
 /// Polite, disk-cached HTTP client shared by all atlas source adapters.
 #[derive(Clone)]
 pub struct PoliteHttpClient {
@@ -169,8 +172,7 @@ pub struct PoliteHttpClient {
 	config: HttpClientConfig,
 	host_semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
 	host_min_intervals: Arc<Mutex<HashMap<String, Duration>>>,
-	host_last_attempt:
-		Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>>>>,
+	host_last_attempt: HostLastAttemptMap,
 	network_requests: Arc<AtomicU64>,
 }
 
@@ -439,10 +441,7 @@ impl PoliteHttpClient {
 		delay
 	}
 
-	fn host_attempt_slot(
-		&self,
-		host: &str,
-	) -> Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>> {
+	fn host_attempt_slot(&self, host: &str) -> HostAttemptSlot {
 		let mut guard = self
 			.host_last_attempt
 			.lock()
@@ -463,11 +462,11 @@ impl PoliteHttpClient {
 		}
 		let slot = self.host_attempt_slot(host);
 		let mut last = slot.lock().await;
-		if let Some(prev) = *last {
-			let elapsed = prev.elapsed();
-			if elapsed < interval {
-				tokio::time::sleep(interval - elapsed).await;
-			}
+		if let Some(prev) = *last
+			&& let Some(remaining) = interval.checked_sub(prev.elapsed())
+			&& !remaining.is_zero()
+		{
+			tokio::time::sleep(remaining).await;
 		}
 		*last = Some(tokio::time::Instant::now());
 	}

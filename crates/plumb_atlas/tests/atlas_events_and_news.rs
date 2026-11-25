@@ -99,6 +99,10 @@ fn test_http(cache_dir: &std::path::Path) -> PoliteHttpClient {
 }
 
 #[derive(Clone)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "mock upstream hit counters use explicit *_hits names for clarity"
+)]
 struct MockContextUpstream {
 	usgs_hits: Arc<AtomicUsize>,
 	eonet_hits: Arc<AtomicUsize>,
