@@ -50,4 +50,9 @@ web-sys = { version = "0.3", features = ["Navigator"], optional = true }
 [build-dependencies]
 leptoskit_build = { workspace = true }
 
+[dev-dependencies]
+leptoskit_testing = { workspace = true }
+# Widget tests create signals, which need an owner when the workspace turns on sandboxed arenas.
+reactive_graph = "0.3.0-rc1"
+
 [lints]

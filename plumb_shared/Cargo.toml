@@ -8,8 +8,15 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-schemars.workspace = true
+schemars = { workspace = true, features = ["chrono04", "uuid1"] }
 serde.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+plumb_engine = { path = "../crates/plumb_engine" }
+serde_json.workspace = true
+serde_path_to_error = "0.1"
+thiserror.workspace = true
+url = "2"
+uuid = { version = "1", features = ["serde"] }
 
 
 [lints]

@@ -40,6 +40,7 @@ thiserror = "2"
 # Update these declarations and the lockfile with `cargo xtask lk --pin <sha>`.
 leptoskit = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_axum = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_bridge_ffi = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_build = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_db = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
@@ -49,6 +50,7 @@ leptoskit_plugin_secure_store = { git = "https://github.com/leptoskit/leptoskit"
 leptoskit_plugin_web_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_router = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_rpc = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_testing = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 
 [workspace.lints.cargo]
 # These entries are reserved for the workspace's upcoming library crates.
@@ -74,7 +76,7 @@ ssr = ["plumb_app/web", "plumb_app/ssr", "leptoskit/ssr", "leptoskit_router/ssr"
 
 [dependencies]
 plumb_app = { path = "plumb_app", default-features = false }
-plumb_backend = { path = "plumb_backend" }
+plumb_backend = { path = "plumb_backend", features = ["server"] }
 plumb_db = { path = "plumb_db", features = ["server"] }
 leptoskit = { workspace = true, features = ["server", "rpc-ssr", "db-sqlite", "rpc-live", "auth-smtp"] }
 leptoskit_router = { workspace = true }

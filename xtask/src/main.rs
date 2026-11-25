@@ -1,6 +1,7 @@
 //! Project tasks for Plumb, run with `cargo xtask <task>`.
 
 mod assets;
+mod atlas;
 mod lk;
 
 use std::process::ExitCode;
@@ -10,6 +11,7 @@ usage: cargo xtask <task>
 
 tasks:
     assets    Fetch and prepare the globe's base imagery
+    atlas     Ingest, inspect, and export Plumb atlas map data
     lk        Run the pinned LeptosKit CLI
 ";
 
@@ -18,6 +20,8 @@ tasks:
 enum Task {
 	/// Fetches and prepares the globe's base imagery.
 	Assets(Vec<String>),
+	/// Operates the Plumb atlas store (ingest, coverage, export, tiles).
+	Atlas(Vec<String>),
 	/// Runs the pinned `LeptosKit` CLI.
 	Lk(Vec<String>),
 	/// Prints the usage text.
@@ -31,6 +35,7 @@ fn main() -> ExitCode {
 
 	match parse(&args) {
 		Task::Assets(rest) => assets::run(&rest),
+		Task::Atlas(rest) => atlas::run(&rest),
 		Task::Lk(rest) => lk::run(&rest),
 		Task::Help => {
 			print!("{USAGE}");
@@ -52,6 +57,7 @@ fn parse(args: &[String]) -> Task {
 
 	match name.as_str() {
 		"assets" => Task::Assets(rest.to_vec()),
+		"atlas" => Task::Atlas(rest.to_vec()),
 		"lk" => Task::Lk(rest.to_vec()),
 		"help" | "--help" | "-h" => Task::Help,
 		other => Task::Unknown(other.to_owned()),
@@ -72,6 +78,14 @@ mod tests {
 		assert_eq!(
 			parse(&args(&["assets", "--force"])),
 			Task::Assets(args(&["--force"]))
+		);
+	}
+
+	#[test]
+	fn atlas_receives_the_remaining_arguments() {
+		assert_eq!(
+			parse(&args(&["atlas", "coverage"])),
+			Task::Atlas(args(&["coverage"]))
 		);
 	}
 

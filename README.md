@@ -29,6 +29,7 @@ cargo xtask lk -- --version
 cargo xtask lk -- doctor --all
 cargo fmt --all --check
 cargo xtask lk -- lint --deny-warnings
+cargo xtask lk -- db check
 cargo xtask lk -- build --platform web --release
 cargo xtask lk -- build --platform extension
 ```
@@ -44,6 +45,47 @@ cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_gl
 ### Globe imagery
 
 Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+
+### Data and RPC
+
+A case is a versioned JSON document with its sources, claims, evidence matrix and
+unknowns. SQLite indexes its slug, ownership, visibility, title, location and
+event time. A write validates the document and refreshes the row metadata.
+Physics claims store their instrument, SI inputs and cited ranges. The server
+runs the current engine on each read. Evidence questions count as Can't tell.
+
+See [the case schema](plumb_shared/tests/case.schema.json) and the
+[test fixture](plumb_shared/tests/fixtures/harbour-sound.json) for the format.
+Register bundled files in [the bundled case list](plumb_shared/src/case.rs).
+After migrations, server startup publishes that list in one transaction. A
+changed file updates the existing public row by slug and preserves its ID.
+Identical files leave the row untouched. An owned slug stops the import. The
+same documents are embedded for offline clients. Refresh the schema snapshot
+with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
+
+All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+The generated Rust request types live under `plumb_backend::rpc`. Client
+builds can use that crate without its `server` feature. Other languages can
+use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
+return a continuation offset when another page is available.
+
+| Records | Operations | Access |
+| ------- | ---------- | ------ |
+| Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
+| Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
+| Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
+
+Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
+narrow the search, then measures and sorts by WGS 84 geodesic distance. The
+stored coordinates describe the subject of the question. The search point is
+used only for the query. A question can surface a case link while that case
+is public.
+
+The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
+or 600 signed-in calls per caller. Tighter limits on `ask_question` and
+`answer_question` would help curb public spam. A lower cap on case-list calls
+would limit expensive batches of physics evaluations if needed.
 
 ### Local sign-in
 
@@ -63,6 +105,23 @@ Open `/sign-in` for the email form. The debug server captures codes at `/_leptos
 ### Updating LeptosKit
 
 Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates the git declarations in `Cargo.toml` and refreshes `Cargo.lock` together. All host and app manifests inherit those declarations. `cargo xtask lk --revision` prints the revision used by the wrapper and CI. The next SDK invocation installs that CLI into `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<rev>/`.
+
+### Atlas service
+
+`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and immutable tile endpoints:
+
+- **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
+- **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
+- **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
+- **Raw response cache:** External HTTP responses are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`.
+
+```bash
+cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
+cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
+cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
+cargo xtask atlas coverage
+cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
+```
 
 ### Native hosts
 
