@@ -353,7 +353,7 @@ async fn cases_respect_visibility_and_verdicts_match_the_engine() {
 }
 
 #[tokio::test]
-async fn saves_breaks_and_rescues_with_server_computed_range_flags() {
+async fn saves_reported_breaks_and_rescues_with_server_validated_input_ranges() {
 	let server = Server::start().await;
 	let token = server.sign_in("observer").await;
 	let document = CaseDocument::from_json(FIXTURE).unwrap();
@@ -425,10 +425,18 @@ async fn saves_breaks_and_rescues_with_server_computed_range_flags() {
 		.rejected(
 			"save_break",
 			Some(&token),
-			break_input("harbour-sound", 3000.0),
+			break_input("harbour-sound", -1.0),
 			StatusCode::BAD_REQUEST,
 		)
 		.await;
+	let reported: SavedBreak = server
+		.call(
+			"save_break",
+			Some(&token),
+			break_input("harbour-sound", 3000.0),
+		)
+		.await;
+	assert_eq!(reported.inputs.get("distance"), Some(3000.0));
 }
 
 #[tokio::test]
