@@ -451,10 +451,16 @@ fn portal_lines(wikitext: &str) -> Vec<String> {
 	let mut lines = Vec::<String>::new();
 	let mut in_comment = false;
 	for raw in wikitext.lines() {
-		let line = raw.trim();
-		if in_comment || line.starts_with("<!--") {
-			in_comment = !line.contains("-->");
-			continue;
+		let mut line = raw.trim();
+		while in_comment || line.starts_with("<!--") {
+			if let Some((_, after)) = line.split_once("-->") {
+				in_comment = false;
+				line = after.trim();
+			} else {
+				in_comment = true;
+				line = "";
+				break;
+			}
 		}
 		if line.is_empty() {
 			continue;

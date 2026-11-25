@@ -1196,6 +1196,12 @@ fn capped_or_unrecognizable_event_responses_have_no_complete_result() {
 		transclusion,
 		&events
 	));
+	let standard = "{{Current events|content=\n*An election takes place in the capital.\n<!-- All news items above this line -->}}";
+	let listed = plumb_atlas::wikipedia::parse_portal_day_wikitext(date.date_naive(), standard);
+	assert_eq!(listed.len(), 1);
+	assert!(plumb_atlas::wikipedia::recognized_portal_day(
+		standard, &listed
+	));
 }
 
 #[tokio::test]
