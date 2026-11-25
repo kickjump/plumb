@@ -10,6 +10,7 @@ mod browser {
 	use std::cell::RefCell;
 	use std::rc::Rc;
 
+	use plumb_globe::ImagerySource;
 	use plumb_globe::Insets;
 	use plumb_globe::Position;
 	use plumb_globe::Quality;
@@ -42,7 +43,6 @@ mod browser {
 	};
 	const ASCENT_ID: u32 = 10;
 	const REVEAL_MILLISECONDS: f64 = 3600.0;
-	const MIDNIGHT: f64 = 1_710_892_800.0;
 
 	thread_local! {
 		static APP: RefCell<Option<Demo>> = const { RefCell::new(None) };
@@ -83,9 +83,12 @@ mod browser {
 	async fn connect(document: &Document, status: &Element) -> Result<(), JsValue> {
 		let canvas: HtmlCanvasElement = element(document, "earth")?.dyn_into()?;
 		let time: HtmlInputElement = element(document, "time")?.dyn_into()?;
+		let date: HtmlInputElement = element(document, "date")?.dyn_into()?;
 		let quality: HtmlSelectElement = element(document, "quality")?.dyn_into()?;
 		let timing = element(document, "timing")?;
 		let utc = element(document, "utc")?;
+		let imagery = element(document, "imagery")?;
+		let last_source = RefCell::new(None);
 		let width = f64::from(canvas.client_width());
 		let height = f64::from(canvas.client_height().max(1));
 		let altitude = 2_850_000.0 * (height / width.max(1.0)).max(1.0);
@@ -96,14 +99,25 @@ mod browser {
 				canvas,
 				INSTANT,
 				initial,
-				MIDNIGHT + time.value_as_number(),
+				date.value_as_number() / 1000.0 + time.value_as_number(),
 				move |stats| {
 					timing.set_text_content(Some(&timing_text(stats)));
+					APP.with(|app| {
+						let source = app
+							.borrow()
+							.as_ref()
+							.and_then(|demo| demo.host.centre_imagery());
+						if *last_source.borrow() != source {
+							imagery.set_text_content(Some(&imagery_label(source.as_ref())));
+							last_source.replace(source);
+						}
+					});
 					advance_ascent();
 				},
 			)
 			.await?,
 		);
+		host.enable_imagery();
 
 		if width < 720.0 {
 			quality.set_value("low");
@@ -112,14 +126,20 @@ mod browser {
 
 		let host_for_time = Rc::clone(&host);
 		let time_control = time.clone();
+		let date_control = date.clone();
 		let update_time = Closure::<dyn FnMut(Event)>::new(move |_| {
 			let seconds = time_control.value_as_number();
+			let midnight = date_control.value_as_number() / 1000.0;
+			if !midnight.is_finite() {
+				return;
+			}
 			let hours = seconds as u32 / 3600;
 			let minutes = seconds as u32 % 3600 / 60;
-			utc.set_text_content(Some(&format!("20 Mar 2024 · {hours:02}:{minutes:02} UTC")));
-			host_for_time.set_time(MIDNIGHT + seconds);
+			utc.set_text_content(Some(&format!("{hours:02}:{minutes:02} UTC")));
+			host_for_time.set_time(midnight + seconds);
 		});
 		time.add_event_listener_with_callback("input", update_time.as_ref().unchecked_ref())?;
+		date.add_event_listener_with_callback("input", update_time.as_ref().unchecked_ref())?;
 
 		let host_for_quality = Rc::clone(&host);
 		let quality_control = quality.clone();
@@ -134,6 +154,7 @@ mod browser {
 			.add_event_listener_with_callback("change", update_quality.as_ref().unchecked_ref())?;
 
 		time.set_disabled(false);
+		date.set_disabled(false);
 		quality.set_disabled(false);
 		status.set_text_content(None);
 		let backend = match host.backend() {
@@ -173,6 +194,44 @@ mod browser {
 		});
 
 		Ok(())
+	}
+
+	fn imagery_label(source: Option<&ImagerySource>) -> String {
+		match source {
+			Some(ImagerySource::Daily {
+				observation,
+				previous_day,
+				..
+			}) => {
+				let instrument = if observation.layer.starts_with("MODIS_Terra") {
+					"Terra MODIS"
+				} else if observation.layer.starts_with("VIIRS_NOAA20") {
+					"NOAA-20 VIIRS"
+				} else {
+					"Suomi NPP VIIRS"
+				};
+				let fallback = if *previous_day {
+					" · previous-day fallback"
+				} else {
+					""
+				};
+				format!(
+					"At centre · {instrument} {} · local satellite overpasses{fallback}",
+					observation.date
+				)
+			}
+			Some(ImagerySource::BlueMarble) => "At centre · Blue Marble cloud-free fallback".into(),
+			Some(ImagerySource::BlackMarble { observation, .. }) => {
+				format!(
+					"At centre · Black Marble {} night-light composite",
+					observation.date.year()
+				)
+			}
+			Some(ImagerySource::NightComposite) => {
+				"At centre · 2016 VIIRS night-light composite".into()
+			}
+			None => String::new(),
+		}
 	}
 
 	fn install_overlays(
