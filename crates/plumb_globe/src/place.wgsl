@@ -124,13 +124,10 @@ fn model_color(material: u32) -> vec3f {
     }
 }
 
-fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
+fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let stock = vec3f(0.94, 0.87, 0.71);
     let ink = vec3f(0.14, 0.13, 0.10);
-    let direction = vec3f(0.3, -0.7, 0.5);
-    let pencil = dot(local, direction) * 0.26;
     let stroke = (0.5 - abs(fract(pencil) - 0.5));
-    let width = fwidth(pencil);
     let hatch = (1.0 - smoothstep(0.06, 0.15 + width, stroke)) * (1.0 - smoothstep(0.45, 1.0, width));
     let body_ink = select(select(0.38, 0.27, material == 1u), 0.34, material == 2u);
     let material_ink = select(0.0, body_ink, material > 0u);
@@ -144,6 +141,13 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let physical = place.origin.xyz + local;
     let ground = in.material == 0u;
     let sketch = place.parameters.z > 0.5;
+    var pencil = 0.0;
+    var pencil_width = 0.0;
+    if sketch {
+        // Fragment derivatives stay in uniform control flow before an opaque photo can return.
+        pencil = dot(local, vec3f(0.3, -0.7, 0.5)) * 0.26;
+        pencil_width = fwidth(pencil);
+    }
     let photo_ground = ground && !sketch && frame.photo.x > 0.0;
     var photo = vec4f(0.0);
     if photo_ground {
@@ -200,7 +204,7 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
 
     if sketch {
         let shaded = min(1.0, (max(0.1, direct) * shadow + 0.1) / max(0.3, altitude + 0.1));
-        color = paper(local, shaded, in.material, inked);
+        color = paper(pencil, pencil_width, shaded, in.material, inked);
     } else if ground {
         let radius = length(physical / scale) / RADIUS_M;
         let transmission = transmit(densities(0.5 * (radius + length(frame.eye.xyz))) * distance);

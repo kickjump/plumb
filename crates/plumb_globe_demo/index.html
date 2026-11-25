@@ -79,6 +79,16 @@
     }
 
     footer { bottom: max(.8rem, env(safe-area-inset-bottom)); }
+    footer .actions { flex-wrap: wrap; }
+    #ground:not(:empty) {
+      display: block;
+      box-sizing: border-box;
+      width: min(100%, 65rem);
+      margin: .35rem auto .5rem;
+      padding: .45rem .65rem;
+      border-radius: .45rem;
+      background: rgb(18 23 28 / .92);
+    }
     label { font-weight: 500; }
     .time-control { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
     input[type="range"] { width: 100%; margin: 0; accent-color: #93c9fb; }
