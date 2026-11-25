@@ -16,7 +16,7 @@ struct Frame {
 
 const PI = 3.14159265359;
 const RADIUS_M = 6378137.0;
-const RAYLEIGH = vec3f(5.802, 13.558, 33.1) * 0.008;
+const RAYLEIGH = vec3f(5.802, 16.1, 27.8) * 0.008;
 const MIE = 3.996 * 0.0012;
 const MIE_EXTINCTION = 4.44 * 0.0012;
 const OZONE = vec3f(0.650, 1.881, 0.085) * 0.025;
@@ -35,18 +35,35 @@ fn transmit(columns: vec3f) -> vec3f {
     return exp(-(RAYLEIGH * columns.x + MIE_EXTINCTION * columns.y + OZONE * columns.z));
 }
 
-fn sunlight(point: vec3f, radius: f32, sun: vec3f) -> vec3f {
+fn column_height(radius: f32) -> f32 {
+    return sqrt(clamp((radius - 1.0) / (frame.forward.w - 1.0), 0.0, 1.0));
+}
+
+fn sun_visibility(above: f32) -> f32 {
+    return smoothstep(-0.00465, 0.00465, above);
+}
+
+fn column_uv(u: f32, v: f32, y: f32) -> vec2f {
+    return (vec2f(u, v) * 127.0 + vec2f(0.5, y)) / vec2f(128.0, 288.0);
+}
+
+fn sunlight(mu: f32, radius: f32, v: f32) -> vec3f {
     let horizon = -sqrt(max(0.0, 1.0 - 1.0 / (radius * radius)));
-    let mu = dot(point, sun) / radius;
     let above = mu - horizon;
     // Angular radius of the solar disc. The visible fraction softens the Earth's shadow.
-    let visible = smoothstep(-0.00465, 0.00465, above);
+    let visible = sun_visibility(above);
     if visible <= 0.0 { return vec3f(0.0); }
     let u = sqrt(clamp(above / (1.0 - horizon), 0.0, 1.0));
-    let v = sqrt(clamp((radius - 1.0) / (frame.forward.w - 1.0), 0.0, 1.0));
-    let uv = (vec2f(u, v) * 127.0 + 0.5) / 128.0;
+    let uv = column_uv(u, v, 0.5);
     let encoded = textureSampleLevel(optical_columns, column_sampler, uv, 0.0).rgb;
-    return visible * transmit(exp(5.0 * encoded) - 1.0);
+    return visible * encoded * encoded;
+}
+
+fn indirect_sun(mu: f32, v: f32) -> vec3f {
+    let u = clamp((mu + 0.2) / 1.2, 0.0, 1.0);
+    let uv = (vec2f(u, v) * 31.0 + vec2f(0.5, 128.5)) / vec2f(128.0, 288.0);
+    let encoded = textureSampleLevel(optical_columns, column_sampler, uv, 0.0).rgb;
+    return encoded * encoded;
 }
 
 struct Segment {
@@ -58,9 +75,53 @@ fn densities(radius: f32) -> vec3f {
     let height = max(0.0, (radius - 1.0) * RADIUS_M);
     return vec3f(
         exp(-height / 8000.0) / 8000.0,
-        exp(-height / 1200.0) / 1200.0,
-        max(0.0, 1.0 - abs(height - 25000.0) / 15000.0) / 25000.0,
+        0.68 * exp(-height / 1200.0) / 1200.0 + 0.32 * exp(-height / 8500.0) / 8500.0,
+        max(0.0, 1.0 - abs(height - 25000.0) / 15000.0) / 15000.0,
     );
+}
+
+fn scattering(mu: f32, radius: f32, columns: vec3f, phase: vec2f) -> vec3f {
+    let v = column_height(radius);
+    let rayleigh = RAYLEIGH * columns.x;
+    let mie = MIE * columns.y;
+    let direct = sunlight(mu, radius, v) * (rayleigh * phase.x + mie * phase.y);
+    let indirect = indirect_sun(mu, v) * (rayleigh + mie);
+    return direct + indirect;
+}
+
+// Densest-point-to-space view columns. Subtract the sparser endpoint for
+// partial paths, and split rays that cross tangency into two outward paths.
+fn outward_columns(radius: f32, mu: f32) -> vec3f {
+    let horizon = -sqrt(max(0.0, 1.0 - 1.0 / (radius * radius)));
+    let u = sqrt(clamp((mu - horizon) / (1.0 - horizon), 0.0, 1.0));
+    let uv = column_uv(u, column_height(radius), 160.5);
+    return exp(5.7 * textureSampleLevel(optical_columns, column_sampler, uv, 0.0).rgb) - 1.0;
+}
+
+fn integrate_low(
+    near: f32, far: f32, shell: f32, tangent: vec3f, ray: vec3f, sun: vec3f,
+    phase: vec2f, prior: Segment,
+) -> Segment {
+    let near_dense = abs(near) < abs(far);
+    let dense = select(far, near, near_dense);
+    let thin = select(near, far, near_dense);
+    let radius = max(1.0, length(tangent + dense * ray));
+    var columns = outward_columns(radius, abs(dense) / radius);
+
+    if abs(thin) < shell {
+        let top_radius = length(tangent + thin * ray);
+        columns = max(vec3f(0.0), columns - outward_columns(top_radius, abs(thin) / top_radius));
+    }
+
+    // Sample near one Rayleigh scale height along the path. Integrate
+    // constant illumination analytically over the measured optical depth.
+    let representative = mix(dense, thin, mix(0.22, 0.08, abs(dense) / shell));
+    let p = tangent + representative * ray;
+    let sample_radius = max(1.0, length(p));
+    let optical_depth = RAYLEIGH * columns.x + MIE_EXTINCTION * columns.y + OZONE * columns.z;
+    let average = (1.0 - exp(-optical_depth)) / max(vec3f(1e-5), optical_depth);
+    let radiance = transmit(prior.columns) * average * scattering(dot(p, sun) / sample_radius, sample_radius, columns, phase);
+    return Segment(prior.radiance + radiance, prior.columns + columns);
 }
 
 fn integrate(
@@ -78,76 +139,110 @@ fn integrate(
         let point = tangent_offset + (0.5 * (end + start)) * ray;
         let radius = max(1.0, length(point));
         let columns = densities(radius) * ((end - start) * RADIUS_M);
-        let irradiance = sunlight(point, radius, sun) * transmit(result.columns + 0.5 * columns);
-        result.radiance += irradiance * (RAYLEIGH * columns.x * phase.x + MIE * columns.y * phase.y);
+        let view = transmit(result.columns + 0.5 * columns);
+        result.radiance += view * scattering(dot(point, sun) / radius, radius, columns, phase);
         result.columns += columns;
         start = end;
     }
     return result;
 }
 
-fn reflectance(point: vec3f, ray: vec3f, sun: vec3f, high: bool) -> vec3f {
+fn smith_visibility(cosine: f32, variance: f32) -> f32 {
+    let a = cosine * inverseSqrt(max(1e-6, variance * (1.0 - cosine * cosine)));
+    let a2 = a * a;
+    return select((3.535 * a + 2.181 * a2) / (1.0 + 2.276 * a + 2.577 * a2), 1.0, a >= 1.6);
+}
+
+// The Gaussian Cox–Munk slope PDF divided by cos^4 converts slopes to
+// microfacet projected area. Each sea state is normalized separately.
+fn glitter(normal: vec3f, view: vec3f, light: vec3f, nv: f32, nl: f32, wind: f32) -> f32 {
+    let half_vector = normalize(light + view);
+    let nh = dot(normal, half_vector);
+    if nh <= 0.0 { return 0.0; }
+    let vh = clamp(dot(view, half_vector), 0.0, 1.0);
+    let c2 = max(0.01, nh * nh);
+    let slope2 = (1.0 - c2) / c2;
+    let variance = 0.003 + 0.00512 * wind;
+    if slope2 > 6.5 * variance { return 0.0; }
+    let narrow = 0.45 * variance;
+    let rough = exp(-slope2 / variance) / variance * smith_visibility(nv, variance) * smith_visibility(nl, variance);
+    let narrow_lobe = exp(-slope2 / narrow) / narrow * smith_visibility(nv, narrow) * smith_visibility(nl, narrow);
+    let distribution = mix(rough, narrow_lobe, 0.16) / (c2 * c2);
+    // Unpolarized dielectric Fresnel for air–water (n = 1.333).
+    let transmitted = sqrt(1.0 - (1.0 - vh * vh) / (1.333 * 1.333));
+    let rs = (vh - 1.333 * transmitted) / (vh + 1.333 * transmitted);
+    let rp = (1.333 * vh - transmitted) / (1.333 * vh + transmitted);
+    let fresnel = 0.5 * (rs * rs + rp * rp);
+    // Radiance is scaled by π throughout. The incident cosine cancels
+    // the light cosine in the microfacet BRDF denominator.
+    return distribution * fresnel / (4.0 * nv);
+}
+
+fn interface_fresnel(cosine: f32) -> f32 {
+    let grazing = 1.0 - clamp(cosine, 0.0, 1.0);
+    let squared = grazing * grazing;
+    return 0.0204 + 0.9796 * squared * squared * grazing;
+}
+
+// Wind streaks change the local distribution only when the close-up can
+// resolve them. The wind field has no preferred longitude or UV seam.
+fn ocean_wind(point: vec3f) -> f32 {
+    let proximity = 1.0 - smoothstep(0.13, 0.38, sqrt(frame.eye.w + 1.0) - 1.0);
+    if proximity <= 0.0 { return 8.0; }
+    let streaks = sin(dot(point, vec3f(254.0, -1320.0, 420.0)) + 1.2 * sin(point.z * 634.0));
+    let gusts = sin(dot(point, vec3f(374.0, 164.0, -495.0)));
+    return 8.0 + proximity * (1.6 * streaks * gusts + 0.6 * gusts);
+}
+
+fn reflectance(point: vec3f, eye: vec3f, sun: vec3f) -> vec3f {
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let normal = normalize(point / scale);
     let w = length(normal.xy);
     let longitude = atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8));
     let uv = vec2f(0.5 + longitude / (2.0 * PI), 0.5 - atan2(normal.z, w) / PI);
     let albedo = textureSampleLevel(day_map, earth_sampler, uv, 0.0).rgb;
-    let day = albedo * (1.0 + 0.48 * exp(-2.5 * dot(albedo, vec3f(0.2126, 0.7152, 0.0722))));
+    let day = albedo * (0.82 + 0.45 * exp(-3.4 * dot(albedo, vec3f(0.2126, 0.7152, 0.0722))));
     let night = textureSampleLevel(night_map, earth_sampler, uv, 0.0).r;
     let material = textureSampleLevel(surface_map, earth_sampler, uv, 0.0).rgb;
     let water = smoothstep(0.15, 0.85, material.b);
-    let east = vec3f(-sin(longitude), cos(longitude), 0.0);
+    let east = select(vec3f(0.0, 1.0, 0.0), vec3f(-normal.y, normal.x, 0.0) / max(w, 1e-8), w > 1e-8);
     let north = cross(normal, east);
     let slope = (255.0 * material.rg - 128.0) * (0.52 / 127.0) * (1.0 - water);
     let terrain = normalize(normal + east * slope.x + north * slope.y);
     let sun_cosine = dot(normal, frame.sun.xyz);
-    let eye = normalize(-ray * scale);
+    let view_cosine = max(0.001, dot(normal, eye));
+    // The day texture also carries suspended sediment and shallow-water color.
+    let escape = 1.0 - interface_fresnel(view_cosine);
+    let entering = 1.0 - interface_fresnel(max(sun_cosine, 0.35));
+    let ocean = (albedo * vec3f(0.78, 0.80, 0.68) + vec3f(0.0015, 0.0125, 0.034)) * escape * entering;
+    let surface = mix(day, ocean, water);
     var direct = vec3f(0.0);
 
     if sun_cosine > -0.00465 {
         let light = max(0.0, dot(terrain, frame.sun.xyz));
         var specular = 0.0;
         if water > 0.0 && sun_cosine > 0.0 {
-            let halfway = normalize(frame.sun.xyz + eye);
-            let half_cosine = max(0.0, dot(normal, halfway));
-            let view_cosine = max(0.001, dot(normal, eye));
-            // Beckmann microfacets from a mean-square wave slope of about 0.02.
-            if high {
-                let m2 = 0.020;
-                let c2 = max(0.01, half_cosine * half_cosine);
-                let distribution = exp((c2 - 1.0) / (m2 * c2)) / (m2 * c2 * c2);
-                let fresnel = 0.0204 + 0.9796 * pow(1.0 - max(0.0, dot(eye, halfway)), 5.0);
-                let masking = min(1.0, min(view_cosine, sun_cosine) * 2.0 * half_cosine / max(0.01, dot(eye, halfway)));
-                specular = water * distribution * fresnel * masking / (4.0 * view_cosine);
-            } else {
-                specular = water * pow(half_cosine, 62.0) * 0.18;
-            }
+            specular = water * glitter(normal, eye, frame.sun.xyz, view_cosine, sun_cosine, ocean_wind(point));
         }
-        direct = sunlight(point, 1.0, sun) * (day * light + vec3f(specular));
+        direct = sunlight(dot(point, sun), 1.0, 0.0) * (surface * light + vec3f(specular));
     }
 
-    // Downwelling diffuse light is a hemispheric approximation. The view-path
-    // scattering below computes the atmospheric color separately.
     let sky = mix(vec3f(0.40, 0.56, 0.91), vec3f(0.9, 0.45, 0.23), 1.0 - smoothstep(0.0, 0.14, sun_cosine));
-    let diffuse = sky * (0.075 * smoothstep(-0.16, 0.42, sun_cosine)) * day;
+    let diffuse = sky * (0.075 * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
+    let reflected_sky = water * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
     let city = night * night * 0.43 * vec3f(1.0, 0.55, 0.27) * (1.0 - smoothstep(-0.16, -0.035, sun_cosine));
-    return direct + diffuse + city;
+    return direct + diffuse + reflected_sky + city;
 }
 
 fn display_srgb(value: vec3f) -> vec3f {
     return select(12.92 * value, 1.055 * pow(value, vec3f(1.0 / 2.4)) - 0.055, value > vec3f(0.0031308));
 }
 
-fn linear_srgb(value: vec3f) -> vec3f {
-    return select(value / 12.92, pow((value + 0.055) / 1.055, vec3f(2.4)), value > vec3f(0.04045));
-}
-
 fn filmic(color: vec3f) -> vec3f {
     // Apply a filmic shoulder to luminance to keep atmospheric hue stable.
-    let luma = dot(color, vec3f(0.2126, 0.7152, 0.0722)) * 1.55;
-    let response = (1.84 * luma + 0.10) / (luma * (1.81 * luma + 0.54) + 0.19);
-    let mapped = color * 1.55 * response;
+    let luma = dot(color, vec3f(0.2126, 0.7152, 0.0722)) * 1.14;
+    let response = (1.0 + 0.40 * luma) / (1.0 + luma * (1.0 + 0.40 * luma));
+    let mapped = color * 1.14 * response;
     let grey = min(luma * response, 1.0);
     let peak = max(mapped.r, max(mapped.g, mapped.b));
     let chroma = clamp((1.0 - grey) / max(peak - grey, 1e-5), 0.0, 1.0);
@@ -156,8 +251,40 @@ fn filmic(color: vec3f) -> vec3f {
 
 fn encode_display(color: vec3f, pixel: vec2f) -> vec4f {
     let noise = fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
-    let display = clamp(display_srgb(filmic(color)) + (noise - 0.5) / 255.0, vec3f(0.0), vec3f(1.0));
-    return vec4f(select(display, linear_srgb(display), frame.sun.w > 0.0), 1.0);
+    let linear = filmic(color);
+    let dither = (noise - 0.5) / 255.0;
+    if frame.sun.w > 0.0 {
+        // Linear-domain approximation of one display code value.
+        return vec4f(clamp(linear + dither * 2.1 * sqrt(linear), vec3f(0.0), vec3f(1.0)), 1.0);
+    }
+    return vec4f(clamp(display_srgb(linear) + dither, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// Approximate the bending of a tangent ray in an exponential refractive
+// atmosphere. Lower rays bend more, compressing the solar disc vertically.
+fn solar_radiance(physical_ray: vec3f, pixel_angle: f32, separation: f32, tangent: vec3f, height: f32) -> vec3f {
+    if separation > 0.028 || dot(physical_ray, frame.sun.xyz) <= 0.0 { return vec3f(0.0); }
+    let bend = 0.0195 * exp(-height / 7400.0);
+    let incoming = normalize(physical_ray - bend * tangent);
+    let adjusted = length(cross(incoming, frame.sun.xyz));
+    var disc = 1.0 - smoothstep(0.00465 - pixel_angle, 0.00465 + pixel_angle, adjusted);
+    disc *= 0.52 + 0.48 * sqrt(max(0.0, 1.0 - pow(adjusted / 0.00465, 2.0)));
+    return vec3f(13.0 * disc);
+}
+
+fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
+    if separation >= 0.060 || dot(physical_ray, frame.sun.xyz) <= 0.0 { return vec3f(0.0); }
+    let side = length(cross(frame.eye.xyz, sun));
+    let sunward = dot(frame.eye.xyz, sun) < 0.0;
+    let height = (side - 1.0) * RADIUS_M;
+    let visible = select(1.0, smoothstep(-20000.0, 16000.0, height), sunward);
+    let tangent_depth = select(0.0, exp(-max(0.0, height) / 11500.0), sunward);
+    let core = 2.0 / (1.0 + separation * separation / 0.000012);
+    let wing_distance = separation * separation / 0.00036;
+    let wings = 0.24 / ((1.0 + wing_distance) * (1.0 + wing_distance));
+    let film_halo = core + wings;
+    let skirt = 1.0 - smoothstep(0.014, 0.060, separation);
+    return film_halo * skirt * visible * exp(-tangent_depth * vec3f(0.65, 4.0, 7.6));
 }
 
 @fragment fn fragment(in: Vertex) -> @location(0) vec4f {
@@ -166,9 +293,6 @@ fn encode_display(color: vec3f, pixel: vec2f) -> vec4f {
     let physical_ray = normalize(ray * scale);
     let sun_separation = length(cross(physical_ray, frame.sun.xyz));
     let pixel_angle = max(fwidth(sun_separation) * 0.5, 0.00001);
-    let solar_disc = select(0.0, 1.0 - smoothstep(0.00465 - pixel_angle, 0.00465 + pixel_angle, sun_separation),
-        dot(physical_ray, frame.sun.xyz) > 0.0);
-    let solar_radiance = vec3f(24.0 * solar_disc);
     let centre = -dot(frame.eye.xyz, ray);
     // Use the camera-relative ray's perpendicular distance instead of subtracting
     // two large squared distances at high altitude.
@@ -176,10 +300,15 @@ fn encode_display(color: vec3f, pixel: vec2f) -> vec4f {
     let side2 = dot(side, side);
     let ground = 1.0 - side2;
     let ground_pixel = max(1e-6, fwidth(ground));
+    let sun = normalize(frame.sun.xyz / scale);
+    let halo = glare(sun_separation, sun, physical_ray);
     let outer2 = frame.forward.w * frame.forward.w;
     if side2 >= outer2 || (centre < 0.0 && frame.eye.w + 1.0 >= outer2) {
-        if solar_disc == 0.0 { return vec4f(0.0, 0.0, 0.0, 1.0); }
-        return encode_display(solar_radiance, in.position.xy);
+        if sun_separation >= 0.060 || dot(physical_ray, frame.sun.xyz) <= 0.0 {
+            return vec4f(0.0, 0.0, 0.0, 1.0);
+        }
+        let disc = solar_radiance(physical_ray, pixel_angle, sun_separation, vec3f(0.0), 100000.0);
+        return encode_display(disc + halo, in.position.xy);
     }
 
     let shell = sqrt(outer2 - side2);
@@ -187,29 +316,52 @@ fn encode_display(color: vec3f, pixel: vec2f) -> vec4f {
     let hit = ground >= 0.0 && centre > 0.0;
     let near = max(-centre, -shell);
     let far = select(shell, -sqrt(max(0.0, ground)), hit);
-    if far <= near { return encode_display(solar_radiance, in.position.xy); }
-
-    let sun = normalize(frame.sun.xyz / vec3f(1.0, 1.0, frame.right.w));
-    let angle = dot(ray, sun);
+    if far <= near { return encode_display(halo, in.position.xy); }
+    let angle = clamp(dot(ray, sun), -1.0, 1.0);
     let g = 0.80;
-    let phase = vec2f(0.1875 * (1.0 + angle * angle), 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * angle, 1.5));
+    let aerosol = 0.90 * 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * angle, 1.5)
+        + 0.10 * 0.25 * (1.0 - 0.92 * 0.92) / pow(1.0 + 0.92 * 0.92 - 1.84 * angle, 1.5);
+    let phase = vec2f(0.1875 * (1.0 + angle * angle), aerosol);
     let count = u32(frame.up.w);
     var path = Segment(vec3f(0.0), vec3f(0.0));
 
-    if near < 0.0 && far > 0.0 {
+    let crosses_tangent = near < 0.0 && far > 0.0;
+    // A tangent path crossing the solar shadow needs more than one source sample.
+    if count <= 4u && (hit || angle < 0.85) {
+        if crosses_tangent {
+            path = integrate_low(near, 0.0, shell, tangent_offset, ray, sun, phase, path);
+            path = integrate_low(0.0, far, shell, tangent_offset, ray, sun, phase, path);
+        } else {
+            path = integrate_low(near, far, shell, tangent_offset, ray, sun, phase, path);
+        }
+    } else if crosses_tangent {
         path = integrate(near, 0.0, tangent_offset, ray, sun, phase, path, count / 2u);
         path = integrate(0.0, far, tangent_offset, ray, sun, phase, path, count / 2u);
     } else {
         path = integrate(near, far, tangent_offset, ray, sun, phase, path, count);
     }
 
-    var color = 0.78 * path.radiance;
+    let observer_sun = dot(frame.eye.xyz, sun) * inverseSqrt(frame.eye.w + 1.0);
+    let night_exposure = 1.0 + 0.38 * (1.0 - smoothstep(-0.45, 0.10, observer_sun));
+    let forward_exposure = mix(0.78, 2.8, smoothstep(0.78, 1.0, angle));
+    // The effective RGB sensor bands overlap in the blue-green region.
+    let scattered = path.radiance;
+    let green = mix(scattered.g, max(scattered.g, scattered.b), 0.26);
+    var color = forward_exposure * vec3f(scattered.r, green, scattered.b);
     if hit {
         let coverage = smoothstep(-0.5, 0.5, ground / ground_pixel);
-        color += reflectance(tangent_offset + far * ray, ray, sun, count > 4u) * transmit(path.columns) * coverage;
+        color += reflectance(tangent_offset + far * ray, -physical_ray, sun) * transmit(path.columns) * coverage;
     } else {
-        color += solar_radiance * transmit(path.columns);
+        let height = max(0.0, (sqrt(side2) - 1.0) * RADIUS_M);
+        if height > 63000.0 {
+            let night = 1.0 - smoothstep(-0.25, -0.08, dot(tangent_offset, sun));
+            let band = (height - 90000.0) / 6500.0;
+            color += night * exp(-0.5 * band * band) * vec3f(0.00026, 0.0012, 0.00040);
+        }
+        let tangent = normalize(tangent_offset * scale);
+        let disc = solar_radiance(physical_ray, pixel_angle, sun_separation, tangent, height);
+        color += disc * transmit(path.columns);
     }
 
-    return encode_display(color, in.position.xy);
+    return encode_display(night_exposure * (color + halo), in.position.xy);
 }

@@ -10,5 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.10"
