@@ -18,7 +18,6 @@ use super::bob;
 use super::bob::Lean;
 use super::controls::ActionButton;
 use super::controls::ButtonKind;
-use super::controls::Divider;
 use super::ink;
 use super::lettering;
 use super::theme::Step;
@@ -259,14 +258,13 @@ pub fn Readout(
 		.class("flex-1 gap-1")
 		.child(
 			View()
-				.class("flex-row flex-wrap items-center gap-2")
+				.class("flex-row flex-wrap items-center gap-1.5")
 				.child(verdict_chip(model.verdict, model.state.is_moved(), false))
 				.child(
 					View()
-						.class("relative px-2 py-1")
+						.class("relative px-1")
 						.test_id("readout-metric")
-						.child(ink::ellipse(92.0, 41.0, ink::THEME.ink(), None, 77))
-						.child(lettering::lettering(model.metric, 28, color::INK)),
+						.child(lettering::lettering(model.metric, 27, color::INK)),
 				)
 				.child(Text(model.unit).class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))),
 		)
@@ -278,7 +276,7 @@ pub fn Readout(
 	let mut explanation = View().class("gap-1").child(
 		Text(model.headline)
 			.class(classes(&[
-				Step::Sm.class(),
+				"text-xs min-[760px]:text-sm",
 				if found {
 					Weight::Semibold.class()
 				} else {
@@ -291,7 +289,10 @@ pub fn Readout(
 	if let Some(detail) = model.detail {
 		explanation = explanation.child(
 			Text(detail)
-				.class(classes(&[Step::Sm.class(), Tone::Ink2.class()]))
+				.class(classes(&[
+					"text-xs min-[760px]:text-sm",
+					Tone::Ink2.class(),
+				]))
 				.test_id("readout-detail"),
 		);
 	}
@@ -321,7 +322,7 @@ pub fn Readout(
 			)
 		}
 		ReadoutState::Pushed | ReadoutState::FlippedPastEdge => {
-			Some(View().class("flex-row pt-2").child({
+			Some(View().class("flex-row").child({
 				let reset = Arc::clone(&on_reset);
 				ActionButton(
 					"Back to reported".into(),
@@ -336,7 +337,7 @@ pub fn Readout(
 
 	View()
 		.class(if model.state.is_moved() {
-			"relative gap-2 p-3"
+			"relative gap-1 px-2 py-1.5 min-[760px]:gap-2 min-[760px]:p-3"
 		} else {
 			"relative gap-2 p-2"
 		})
@@ -354,17 +355,18 @@ pub fn Readout(
 		)
 		.child(
 			View()
-				.class("flex-row items-start gap-3")
+				.class("flex-row items-center gap-2")
 				.aria_live(leptoskit::native::Live::Polite)
-				.child(bob::bob(
-					model.verdict,
-					96,
-					Some(model.lean),
-					model.state.is_moved(),
-				))
+				.child(
+					bob::bob(model.verdict, 67, Some(model.lean), model.state.is_moved())
+						.class("min-[760px]:hidden"),
+				)
+				.child(
+					bob::bob(model.verdict, 96, Some(model.lean), model.state.is_moved())
+						.class("hidden min-[760px]:flex"),
+				)
 				.child(text),
 		)
-		.child(Divider(0))
 		.child(explanation)
 		.children(actions)
 }

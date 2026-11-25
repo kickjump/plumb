@@ -5,7 +5,6 @@ use plumb_shared::case::Place;
 use crate::globe::Availability;
 use crate::globe::GlobeHandle;
 use crate::globe::Overlay;
-use crate::globe::Pin;
 use crate::globe::Position;
 use crate::globe::Scene;
 use crate::globe::Tone;
@@ -43,21 +42,10 @@ pub(super) fn scene(
 	}
 }
 
-pub(super) fn add_pin(scene: &mut Scene, place: &Place) -> [f64; 2] {
+pub(super) fn add_pin(scene: &mut Scene, place: &Place) {
 	let position = position(place);
-	let overlap = scene
-		.pins
-		.iter()
-		.filter(|pin| pin.position == position)
-		.count();
-	let offset = if scene.world {
-		[0.0, -(overlap as f64) * 39.0]
-	} else {
-		[overlap as f64 * 31.0, 0.0]
-	};
-	scene.pins.push(Pin { position, offset });
+	scene.pins.push(position);
 	scene.positions.push(position);
-	offset
 }
 
 pub(super) fn add_finding(scene: &mut Scene, finding: &Finding) {

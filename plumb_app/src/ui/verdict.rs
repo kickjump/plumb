@@ -91,27 +91,39 @@ pub(super) fn verdict_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> El
 	})
 }
 
+const SWIPE: &str = "M1 8Q5 4 17 4Q52 1 83 3L97 5L99 9L97 14L100 17L95 23Q73 26 36 25L9 25L2 23L4 19L0 17L3 12Z M4 26Q33 27 75 26L94 25L83 28L23 28Z";
+
 fn draw_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
 	let look = style(verdict);
 	let accent = ink::tone(look.wash);
 	let unknown = verdict == Verdict::CantTell;
 	let mut swipe = InkDrawing::new(100.0, 28.0, InkScaling::Stretch);
-	if pushed || unknown {
+	if unknown {
 		swipe.push_fill("M2 4L97 3L99 24L1 25Z".into(), ink::THEME.paper());
 		let outline = "M2 4L10 4M15 4L23 4M28 4L36 4M41 4L49 4M54 4L62 4M67 4L75 4M80 4L88 4M93 4L97 4M98 8L98 15M98 20L98 25M93 25L85 25M80 25L72 25M67 25L59 25M54 25L46 25M41 25L33 25M28 25L20 25M15 25L7 25M2 25L2 20M2 15L2 8";
 		swipe.push_stroke(outline.into(), ink::THEME.ink(), ink::NOTE);
-		if pushed && !unknown {
-			let hatching = (0..18)
-				.map(|i| {
-					let x = f64::from(i) * 5.0;
-					format!("M{x:.1} 22L{:.1} 7", x + 8.0)
-				})
-				.collect();
-			swipe.push_stroke(hatching, accent, ink::NOTE);
-			swipe.push_stroke("M10 14L90 14".into(), ink::THEME.paper(), 16.0);
-		}
+	} else if pushed {
+		let faint = |mut colour: leptoskit_skribble::colorway::Rgba| {
+			colour.alpha = 55;
+			colour
+		};
+		swipe.push_fill(
+			SWIPE.into(),
+			leptoskit_skribble::Tone {
+				light: faint(accent.light),
+				dark: faint(accent.dark),
+			},
+		);
+		let hatching = (0..17)
+			.map(|i| {
+				let x = 5.0 + f64::from(i) * 5.0;
+				format!("M{x:.1} 22L{:.1} 6", x + 8.0)
+			})
+			.collect();
+		swipe.push_stroke(hatching, accent, 2.3);
+		swipe.push_stroke("M8 25Q44 28 88 25".into(), accent, 1.0);
 	} else {
-		swipe.push_fill("M1 8Q5 4 17 4Q52 1 83 3L97 5L99 9L97 14L100 17L95 23Q73 26 36 25L9 25L2 23L4 19L0 17L3 12Z M4 26Q33 27 75 26L94 25L83 28L23 28Z".into(), accent);
+		swipe.push_fill(SWIPE.into(), accent);
 		swipe.push_stroke(
 			"M3 7Q31 4 62 4M57 25Q81 25 97 22".into(),
 			ink::THEME.paper(),
@@ -124,6 +136,11 @@ fn draw_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
 	} else {
 		color::SWIPE_INK
 	};
+	let word = if pushed && !unknown {
+		lettering::haloed(look.word.into(), 18, name)
+	} else {
+		lettering::lettering(look.word.into(), 18, name)
+	};
 	View()
 		.class("flex-row items-center self-start h-7 gap-1")
 		.test_id("verdict-chip")
@@ -132,7 +149,7 @@ fn draw_chip(verdict: Verdict, pushed: bool, with_bob: bool) -> Element {
 			View()
 				.class("relative items-center justify-center h-7 px-2")
 				.child(layer(&swipe))
-				.child(lettering::lettering(look.word.into(), 18, name)),
+				.child(word),
 		)
 }
 

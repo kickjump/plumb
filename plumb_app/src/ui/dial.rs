@@ -58,6 +58,7 @@ fn preset_button(
 	name: &str,
 	value: Option<String>,
 	active: bool,
+	busy: bool,
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	let fill = if active {
@@ -66,8 +67,10 @@ fn preset_button(
 		color::SURFACE
 	};
 	Pressable(label)
-		.class("relative min-h-11 px-3 py-1 justify-center items-center")
+		.class("relative min-h-11 px-2 py-1 justify-center items-center")
 		.aria_pressed(active)
+		.aria_busy(busy)
+		.aria_description(value.clone().unwrap_or_default())
 		.on_press(on_press)
 		.child(ink::frame(
 			108.0,
@@ -95,15 +98,13 @@ pub fn DialLegend() -> Element {
 	let zone = |fill: super::theme::Token| {
 		View().class(classes(&["w-3 h-3", Radius::Sm.class(), fill.bg]))
 	};
-	View()
+	let legend = View()
 		.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
-		.test_id("dial-legend")
-		.child(item(
-			View().class(classes(&["w-[3px] h-3", color::INK_2.bg])),
-			"reported",
-		))
-		.child(item(zone(color::ZONE_POSSIBLE), "documented range"))
-		.child(item(zone(color::ZONE_BEYOND), "untested"))
+		.test_id("dial-legend");
+	legend.children(verdict::ALL.into_iter().map(|code| {
+		let style = verdict::style(code);
+		item(zone(style.wash), style.word)
+	}))
 }
 
 /// The key a dial's track answers to: how many grid lines it moves, or `None` for any other key.
@@ -192,23 +193,40 @@ fn draw_ruler(dial: &DialState, ruler: Option<&Ruler>) -> Element {
 	let low = x(spec.possible_low);
 	let high = x(spec.possible_high);
 	let mut hatching = String::new();
-	for tick in (5..291).step_by(5).map(f64::from) {
-		if tick + 5.0 < low || tick > high {
-			hatching.push_str(&format!("M{tick} 26l4 -10"));
+	for tick in (5..291).step_by(6).map(f64::from) {
+		if tick + 4.0 < low || tick > high {
+			hatching.push_str(&format!("M{tick} 40l4 -6"));
 		}
 	}
 	drawing.push_stroke(hatching, ink::THEME.muted_ink(), 0.7);
 
+	let checked = |index| {
+		let value = dial.segment_value(index);
+		ruler?
+			.samples
+			.iter()
+			.find(|sample| sample.value.to_bits() == value.to_bits())?
+			.verdict
+	};
+	let stop = |index| 2.8 + 294.4 * index as f64 / SEGMENTS as f64;
 	for verdict in verdict::ALL {
-		let mut strokes = String::new();
-		for sample in ruler
-			.into_iter()
-			.flat_map(|ruler| &ruler.samples)
-			.filter(|sample| sample.verdict == Some(verdict))
-		{
-			strokes.push_str(&format!("M{:.2} 13v14", x(sample.value)));
+		let mut fill = String::new();
+		let mut start = None;
+		for index in 0..=SEGMENTS {
+			if index < SEGMENTS && checked(index) == Some(verdict) {
+				start.get_or_insert(index);
+			} else if let Some(first) = start.take() {
+				fill.push_str(&format!(
+					"M{:.2} 10.5H{:.2}V28.5H{:.2}Z",
+					stop(first),
+					stop(index),
+					stop(first)
+				));
+			}
 		}
-		drawing.push_stroke(strokes, ink::tone(verdict::style(verdict).wash), 2.6);
+		if !fill.is_empty() {
+			drawing.push_fill(fill, ink::tone(verdict::style(verdict).wash));
+		}
 	}
 
 	drawing.push_stroke(
@@ -216,13 +234,6 @@ fn draw_ruler(dial: &DialState, ruler: Option<&Ruler>) -> Element {
 		ink::THEME.ink(),
 		ink::CONTROL,
 	);
-	let ticks = (0..=24)
-		.map(|index| {
-			let x = 3.0 + f64::from(index) * 294.0 / 24.0;
-			format!("M{x:.2} 29v{}", if index % 6 == 0 { -6 } else { -3 })
-		})
-		.collect();
-	drawing.push_stroke(ticks, ink::THEME.muted_ink(), ink::NOTE);
 	drawing.push_stroke(
 		format!("M{low:.2} 35v5l{:.2} 0v-5", high - low),
 		ink::THEME.muted_ink(),
@@ -242,7 +253,9 @@ pub struct DialActions {
 	pub changed: Arc<dyn Fn() + Send + Sync>,
 	pub preset: Arc<dyn Fn(PresetKind) + Send + Sync>,
 	pub flip_label: &'static str,
-	pub searching: bool,
+	pub finding: Option<PresetKind>,
+	pub limit: String,
+	pub flip: String,
 	pub ruler: Option<Ruler>,
 	pub verdict: Option<Verdict>,
 }
@@ -421,24 +434,33 @@ fn dial(state: RwSignal<DialState>, id: String, actions: Option<DialActions>) ->
 						}
 					}
 				};
-				let value = (kind != PresetKind::Limit || actions.is_none())
-					.then(|| spec.format(preset.value));
-				preset_button(&preset.label, name, value, preset.active, move || {
-					if let Some(actions) = &actions {
-						(actions.preset)(kind);
-					} else {
-						update(state, |dial| dial.apply(kind), None);
-					}
-				})
+				let busy = actions
+					.as_ref()
+					.is_some_and(|actions| actions.finding == Some(kind));
+				let value = match (&actions, kind) {
+					(Some(actions), PresetKind::Limit) => actions.limit.clone(),
+					_ => dial.preset_text(preset.value),
+				};
+				preset_button(
+					&preset.label,
+					name,
+					Some(value),
+					preset.active,
+					busy,
+					move || {
+						if let Some(actions) = &actions {
+							(actions.preset)(kind);
+						} else {
+							update(state, |dial| dial.apply(kind), None);
+						}
+					},
+				)
 				.test_id(format!("{id}-preset-{slug}"))
 			}));
 
 	if let Some(actions) = actions {
-		let label = if actions.searching {
-			"Finding the break point…"
-		} else {
-			actions.flip_label
-		};
+		let label = actions.flip_label;
+		let busy = actions.finding == Some(PresetKind::Flip);
 		presets = presets.child(
 			preset_button(
 				label,
@@ -447,16 +469,11 @@ fn dial(state: RwSignal<DialState>, id: String, actions: Option<DialActions>) ->
 				} else {
 					"First break"
 				},
-				None,
+				Some(actions.flip),
 				false,
-				move || {
-					if !actions.searching {
-						(actions.preset)(PresetKind::Flip);
-					}
-				},
+				busy,
+				move || (actions.preset)(PresetKind::Flip),
 			)
-			.aria_busy(actions.searching)
-			.enabled(!actions.searching)
 			.test_id(format!("{id}-preset-flip")),
 		);
 	}
@@ -727,7 +744,9 @@ mod tests {
 						changed: Arc::new(|| {}),
 						preset: Arc::new(|_| {}),
 						flip_label: "First break",
-						searching: false,
+						finding: None,
+						limit: "Compute value".into(),
+						flip: "Compute value".into(),
 						ruler: Some(Ruler {
 							samples: vec![Sample {
 								value: 2_300_000.0,

@@ -15,14 +15,22 @@ use super::theme::Token;
 #[rustfmt::skip]
 mod glyphs;
 
-type LetterKey = (String, u32, &'static str);
+type LetterKey = (String, u32, &'static str, bool);
 thread_local! {
 	static LETTERS: RefCell<HashMap<LetterKey, Element>> = RefCell::new(HashMap::new());
 }
 
 pub(super) fn lettering(text: String, size: u32, colour: Token) -> Element {
+	cached_lettering(text, size, colour, false)
+}
+
+pub(super) fn haloed(text: String, size: u32, colour: Token) -> Element {
+	cached_lettering(text, size, colour, true)
+}
+
+fn cached_lettering(text: String, size: u32, colour: Token, halo: bool) -> Element {
 	LETTERS.with(|cache| {
-		let key = (text, size, colour.text);
+		let key = (text, size, colour.text, halo);
 		let mut cache = cache.borrow_mut();
 		if let Some(ink) = cache.get(&key) {
 			return ink.clone();
@@ -30,7 +38,7 @@ pub(super) fn lettering(text: String, size: u32, colour: Token) -> Element {
 		if cache.len() >= 128 {
 			cache.clear();
 		}
-		let ink = letter(key.0.clone(), size, colour);
+		let ink = letter(key.0.clone(), size, colour, halo);
 		cache.insert(key, ink.clone());
 		ink
 	})
@@ -69,7 +77,7 @@ pub(super) fn heading(text: String, size: u32, level: u32) -> Element {
 		)
 }
 
-fn letter(text: String, size: u32, colour: Token) -> Element {
+fn letter(text: String, size: u32, colour: Token, halo: bool) -> Element {
 	let Some((paths, width, height)) = outlines(&text, size) else {
 		return Text(text).class(format!(
 			"text-[{}px] font-semibold {}",
@@ -91,6 +99,9 @@ fn letter(text: String, size: u32, colour: Token) -> Element {
 				.map(|path| {
 					let tone = ink::tone(colour);
 					let mut drawing = InkDrawing::new(width, height, InkScaling::Fit);
+					if halo {
+						drawing.push_stroke(path.clone(), ink::THEME.paper(), 2.1);
+					}
 					drawing.push_fill(path.clone(), tone);
 					drawing.push_stroke(path, tone, size as f32 * 0.05);
 					layer(&drawing)

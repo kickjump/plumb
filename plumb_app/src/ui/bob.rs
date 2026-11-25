@@ -111,7 +111,7 @@ fn draw_bob(verdict: Verdict, size: u32, lean: Option<Lean>, pushed: bool) -> El
 	let height = f64::from(size);
 	let scale = height / 112.0;
 	let pivot = if large { [26.0, 5.0] } else { [46.0, 7.0] };
-	let width = if large { height } else { height * 1.18 };
+	let width = if large { height * 1.12 } else { height * 1.18 };
 	let unknown = verdict == Verdict::CantTell;
 	let angle = if unknown {
 		0.0
@@ -126,16 +126,20 @@ fn draw_bob(verdict: Verdict, size: u32, lean: Option<Lean>, pushed: bool) -> El
 	let pen = if large { NOTE } else { 3.2 };
 
 	if large && !unknown {
-		let low = [pivot[0], 106.0];
+		let low = place(pivot, 0.0, 0.0, 96.0);
+		let end = place(pivot, MAX_LEAN, 0.0, 96.0);
 		let limit = [
 			place(pivot, LIMIT, 0.0, 92.0),
 			place(pivot, LIMIT, 0.0, 102.0),
 		];
 		drawing.push_stroke(dashed(pivot, low, 3.0, 3.5), muted, NOTE);
 		drawing.push_stroke(
-			line([low[0] - 6.0, low[1]], [low[0] + 6.0, low[1]]),
+			format!(
+				"M{:.2} {:.2}A96 96 0 0 0 {:.2} {:.2}",
+				low[0], low[1], end[0], end[1]
+			),
 			muted,
-			NOTE,
+			0.8,
 		);
 		drawing.push_stroke(line(limit[0], limit[1]), ink, CONTROL);
 	}
@@ -191,6 +195,14 @@ fn draw_bob(verdict: Verdict, size: u32, lean: Option<Lean>, pushed: bool) -> El
 		.class(format!("relative shrink-0 w-[{width:.2}px] h-[{size}px]"))
 		.aria_hidden(true)
 		.child(layer(&drawing))
+		.children((large && !unknown).then(|| {
+			Text("limit").class(format!(
+				"absolute top-[{:.1}px] left-[{:.1}px] text-[10px] {}",
+				scale * 93.0,
+				scale * 80.0,
+				super::theme::color::INK_2.text
+			))
+		}))
 }
 
 #[cfg(test)]

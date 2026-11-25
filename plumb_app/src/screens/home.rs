@@ -136,10 +136,9 @@ fn HomeScreen(
 			for case in cases {
 				if globe_ready {
 					let index = pins.len();
-					let offset = globe::add_pin(&mut map, &case.place);
+					globe::add_pin(&mut map, &case.place);
 					pins.push(MapPin(
 						globe::pin_id(index),
-						offset,
 						case.title.clone(),
 						format!("Open {}", case.title),
 						case_verdict(&case),

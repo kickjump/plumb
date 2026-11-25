@@ -405,12 +405,17 @@ impl DialState {
 	/// The current value as people read it.
 	#[must_use]
 	pub fn value_text(&self) -> String {
-		if self.spec.same(self.value, self.spec.snap(self.value))
-			|| self.spec.same(self.value, self.spec.reported)
+		self.preset_text(self.value)
+	}
+
+	/// Displays the exact value a preset applies, including a crossing between grid lines.
+	#[must_use]
+	pub fn preset_text(&self, value: f64) -> String {
+		if self.spec.same(value, self.spec.snap(value)) || self.spec.same(value, self.spec.reported)
 		{
-			self.spec.format(self.value)
+			self.spec.format(value)
 		} else {
-			let shown = self.spec.display(self.value);
+			let shown = self.spec.display(value);
 			if self.spec.unit.symbol.is_empty() {
 				shown.to_string()
 			} else {

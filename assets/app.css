@@ -28,9 +28,29 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	pointer-events: none;
 }
 
+[data-testid="sheet"]:has([data-testid="sheet-more"]) > [data-testid="surface-body"] {
+	padding-bottom: 12px;
+	mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+}
+
 [data-testid="map-pin"] {
 	visibility: hidden;
 	white-space: nowrap;
+	z-index: 2;
+}
+
+#plumb-map-leaders {
+	pointer-events: none;
+	z-index: 1;
+}
+
+[data-pin-crowded] {
+	visibility: hidden !important;
+}
+
+#plumb-map-moment,
+#plumb-investigation :is([data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]) {
+	z-index: 3;
 }
 
 [data-testid="matrix-scroll"] {

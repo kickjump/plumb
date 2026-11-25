@@ -9,7 +9,7 @@
 //!
 //! # Detents
 //!
-//! A sheet sits at one of four heights: `peek` (196 px), `half` (54%), `tall` (64%, for claims)
+//! A sheet sits at one of four heights: `peek` (196 px), `half` (54%), `tall` (82%, for claims)
 //! and `full`. Tapping the handle moves to the next one. Dragging is a web enhancement the kit
 //! does not need, because drag does not fire outside scroll views on every platform.
 //!
@@ -36,7 +36,7 @@ pub enum Detent {
 	/// 54% of the screen.
 	#[default]
 	Half,
-	/// 64% of the screen. Claims open here.
+	/// 82% of the screen. Claims open here.
 	Tall,
 	/// Everything below the omnibox.
 	Full,
@@ -72,7 +72,7 @@ impl Detent {
 		match self {
 			Self::Peek => "bottom-0 h-[204px]",
 			Self::Half => "bottom-0 h-[54%]",
-			Self::Tall => "bottom-0 h-[64%]",
+			Self::Tall => "bottom-0 h-[82%]",
 			Self::Full => "top-0 bottom-0 pt-safe-offset-19",
 		}
 	}
@@ -89,6 +89,8 @@ pub struct SurfaceContent {
 	pub body: Element,
 	/// Separate slips on the desktop home screen.
 	pub loose: bool,
+	/// Names the content below the phone fold.
+	pub more: Option<&'static str>,
 }
 
 impl SurfaceContent {
@@ -100,6 +102,7 @@ impl SurfaceContent {
 			head: None,
 			body,
 			loose: false,
+			more: None,
 		}
 	}
 
@@ -120,6 +123,13 @@ impl SurfaceContent {
 	#[must_use]
 	pub fn head(mut self, head: Element) -> Self {
 		self.head = Some(head);
+		self
+	}
+
+	/// Keeps a cue visible while the rest of a claim can scroll.
+	#[must_use]
+	pub fn more(mut self, label: &'static str) -> Self {
+		self.more = Some(label);
 		self
 	}
 }
@@ -187,12 +197,19 @@ fn handle(detent: RwSignal<Detent>) -> Element {
 
 /// The sheet's own box, without the omnibox: handle, head, divider and body.
 fn sheet_box(detent: RwSignal<Detent>, content: SurfaceContent) -> Element {
+	let cue = content.more.map(|label| {
+		View()
+			.class(classes(&["px-4 py-2 justify-center", color::SURFACE.bg]))
+			.test_id("sheet-more")
+			.child(Text(label).class(classes(&["text-xs", color::INK_2.text])))
+	});
 	card("flex-1")
 		.test_id("sheet")
 		.class(Timing::Sheet.class())
 		.layout_transition(Timing::Sheet.curve())
 		.child(handle(detent))
 		.children(inner(content.head, content.body, "pt-0"))
+		.children(cue)
 }
 
 /// The omnibox and the layer a sheet sits in. `extra` is added to both, to hide them on wide
@@ -202,6 +219,7 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 		omnibox,
 		head,
 		body,
+		more,
 		..
 	} = content;
 	let layer = View()
@@ -218,6 +236,7 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 				head,
 				body,
 				loose: false,
+				more,
 			},
 		));
 	omnibox
@@ -251,7 +270,18 @@ fn home_panel(content: SurfaceContent, extra: &str) -> Element {
 		.child(
 			View()
 				.class("flex-row items-center gap-3 pb-4")
-				.child(PlumbBob(Verdict::CantTell, 34, None))
+				.child(
+					View()
+						.class("relative h-11 w-11 justify-center items-center")
+						.child(ink::ellipse(
+							44.0,
+							44.0,
+							ink::tone(color::ON_GLOBE),
+							Some(ink::THEME.paper()),
+							11,
+						))
+						.child(PlumbBob(Verdict::CantTell, 27, None)),
+				)
 				.child(lettering::lettering("Plumb".into(), 38, color::ON_GLOBE)),
 		)
 		.children(content.omnibox)
@@ -388,7 +418,7 @@ mod tests {
 			.expect("sheet")
 			.frame
 			.height;
-		assert!((tall - (0.64 * 844.0 - 8.0)).abs() < 1.5, "{tall}");
+		assert!((tall - (0.82 * 844.0 - 8.0)).abs() < 1.5, "{tall}");
 	}
 
 	#[test]
@@ -549,11 +579,12 @@ pub(crate) fn globe_insets(
 		};
 	}
 	Insets {
-		top: 172.0,
+		top: if detent == Detent::Tall { 76.0 } else { 172.0 },
 		bottom: match detent {
 			Detent::Peek => 210.0,
 			Detent::Half => height * 0.54 + 8.0,
-			Detent::Tall | Detent::Full => height * 0.64 + 8.0,
+			Detent::Tall => height * 0.82 + 8.0,
+			Detent::Full => height - 68.0,
 		},
 		left: 24.0,
 		right: 24.0,

@@ -192,30 +192,6 @@ pub fn rod(seed: i64, width: f64) -> Element {
 		.child(layer(&shape.drawing()))
 }
 
-pub fn pin_stem([offset_x, offset_y]: [f64; 2]) -> Element {
-	let width = 32.0 + offset_x.abs();
-	let left = -offset_x.max(0.0);
-	let peg = 16.0 - left;
-	let x = peg - offset_x;
-	let y = 14.0 - offset_y;
-	let height = y + 5.0;
-	let mut drawing = InkDrawing::new(width, height, InkScaling::Fit);
-	let mark = format!(
-		"M{peg} 0Q{peg} 7 {x} {y} M{} {y}h8 M{x} {}v8",
-		x - 4.0,
-		y - 4.0
-	);
-	drawing.push_stroke(mark.clone(), tone(super::theme::color::SLATE), 4.2);
-	drawing.push_stroke(mark, tone(super::theme::color::ON_GLOBE), NOTE);
-	View().class("relative h-4 w-8").aria_hidden(true).child(
-		View()
-			.class(format!(
-				"absolute top-0 left-[{left}px] w-[{width}px] h-[{height}px]"
-			))
-			.child(layer(&drawing)),
-	)
-}
-
 pub fn unverified_disc() -> Element {
 	cached("unverified-disc".into(), || {
 		let mut drawing = InkDrawing::new(32.0, 32.0, InkScaling::Fit);

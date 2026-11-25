@@ -178,11 +178,12 @@ pub fn Omnibox(
 				PLACEHOLDER_WIDE
 			};
 			let typed = !value.trim().is_empty();
+			let draw_placeholder = cfg!(all(target_arch = "wasm32", feature = "macos"));
 			let change = Arc::clone(&on_action);
 			let submit = Arc::clone(&on_action);
 			let field = TextInput()
 				.value(value)
-				.placeholder(placeholder)
+				.placeholder(if draw_placeholder { "" } else { placeholder })
 				.aria_label(if filter {
 					"Find a case"
 				} else {
@@ -200,6 +201,22 @@ pub fn Omnibox(
 					submit(OmniboxAction::Submit);
 					EventOutcome::Handled
 				});
+			let field = if draw_placeholder && !typed {
+				View()
+					.class("relative flex-1 h-11")
+					.child(
+						Text(placeholder)
+							.class(classes(&[
+								"absolute left-1 top-3",
+								Step::Base.class(),
+								Tone::Ink2.class(),
+							]))
+							.aria_hidden(true),
+					)
+					.child(field)
+			} else {
+				field
+			};
 			frame
 				.role(leptoskit::native::Role::Search)
 				.child(

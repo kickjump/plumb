@@ -259,20 +259,13 @@ pub fn GlobeViewport() -> Element {
 		)
 }
 
-/// One named anchor in the current scene.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Pin {
-	pub position: Position,
-	pub offset: [f64; 2],
-}
-
 /// A complete scene from the current screen. The framing key only changes when
 /// navigating or resizing the panel, so moving a dial leaves the camera alone.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene {
 	pub key: String,
 	pub time: Option<f64>,
-	pub pins: Vec<Pin>,
+	pub pins: Vec<Position>,
 	pub positions: Vec<Position>,
 	pub overlays: Vec<Overlay>,
 	pub wide_panel: bool,

@@ -231,10 +231,9 @@ fn CaseScreen(
 		let finding = detail.findings.get(&claim.id);
 		let verdict = finding.map_or(Verdict::CantTell, |finding| finding.verdict);
 		if globe_ready {
-			let offset = globe::add_pin(&mut map, &claim.place);
+			globe::add_pin(&mut map, &claim.place);
 			pins.push(MapPin(
 				globe::pin_id(0),
-				offset,
 				(index + 1).to_string(),
 				claim.statement.clone(),
 				verdict,
@@ -300,11 +299,16 @@ fn CaseScreen(
 				)
 			}
 		};
-		SurfaceContent::new(wrap_body(body))
+		let content = SurfaceContent::new(wrap_body(body))
 			.head(head)
 			.omnibox(case_omni(OmniboxMode::BackOnly {
 				title: format!("Claim {} of {}", index + 1, document.claims.len()),
-			}))
+			}));
+		if matches!(claim.check, ClaimCheck::Physics(_)) {
+			content.more("Evidence and sources below")
+		} else {
+			content
+		}
 	} else if claim_id.is_some() {
 		SurfaceContent::new(Body(vec![CopyText("This claim couldn't be found.".into())])).omnibox(
 			case_omni(OmniboxMode::BackOnly {
@@ -327,13 +331,12 @@ fn CaseScreen(
 			counts.add(verdict);
 			let open = open_claim(claim.id.clone());
 			if globe_ready {
-				let offset = globe::add_pin(&mut map, &claim.place);
+				globe::add_pin(&mut map, &claim.place);
 				if let Some(finding) = finding {
 					globe::add_finding(&mut map, finding);
 				}
 				pins.push(MapPin(
 					globe::pin_id(index),
-					offset,
 					(index + 1).to_string(),
 					claim.statement.clone(),
 					verdict,

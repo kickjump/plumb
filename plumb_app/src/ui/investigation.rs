@@ -38,6 +38,13 @@ pub fn InvestigationFrame(
 		.class("relative h-screen flex-1 overflow-hidden");
 	#[cfg(not(all(feature = "web", not(feature = "extension"))))]
 	let frame = frame.child(crate::globe::GlobeViewport());
+	#[cfg(all(feature = "web", not(feature = "extension")))]
+	let frame = frame.child(
+		View()
+			.id("plumb-map-leaders")
+			.class("absolute inset-0")
+			.aria_hidden(true),
+	);
 	frame
 		.children(globe_status())
 		.children(pins)
@@ -68,7 +75,9 @@ pub fn Title(text: String) -> Element {
 
 #[component]
 pub fn ClaimTitle(text: String) -> Element {
-	lettering::heading(text, 23, 1)
+	View()
+		.child(lettering::heading(text.clone(), 17, 1).class("min-[760px]:hidden"))
+		.child(lettering::heading(text, 23, 1).class("hidden min-[760px]:flex"))
 }
 
 #[component]
@@ -161,7 +170,6 @@ pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> E
 #[component]
 pub fn MapPin(
 	id: String,
-	offset: [f64; 2],
 	label: String,
 	name: String,
 	verdict: Verdict,
@@ -190,7 +198,10 @@ pub fn MapPin(
 			.child(lettering::lettering(label, 17, label_ink))
 	} else {
 		View()
-			.class("relative min-h-8 items-center justify-center px-3")
+			.class(classes(&[
+				"relative min-h-8 items-center justify-center px-3",
+				color::SURFACE.bg,
+			]))
 			.child(ink::frame(
 				160.0,
 				32.0,
@@ -206,7 +217,6 @@ pub fn MapPin(
 		.class("absolute left-0 top-0 min-w-11 min-h-11 items-center")
 		.on_press(open)
 		.child(marker)
-		.child(ink::pin_stem(offset))
 }
 
 #[component]
@@ -242,8 +252,9 @@ pub fn MomentStamp(
 		},
 	);
 	View()
+		.id("plumb-map-moment")
 		.class(classes(&[
-			"absolute top-20 left-3 px-3 py-2 flex-row items-center gap-2 min-[760px]:top-6",
+			"absolute top-[68px] left-3 px-3 py-2 flex-row items-center gap-2 min-[760px]:top-6",
 			position,
 			phone,
 			color::SURFACE.bg,

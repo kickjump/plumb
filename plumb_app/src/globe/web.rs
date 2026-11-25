@@ -58,8 +58,70 @@ const STANDARD: TextureUrls<'_> = TextureUrls {
 };
 
 const STARS: &str = "/assets/generated/globe/stars.bin";
-const INSTANT_WIDTH: f64 = 768.0;
-const STANDARD_WIDTH: f64 = 4096.0;
+const INSTANT_WIDTH: u32 = 768;
+const STANDARD_WIDTH: u32 = 4096;
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r##"
+export function layoutSceneLabels() {
+	const layer = document.getElementById("plumb-map-leaders");
+	if (!layer) return;
+	const viewport = layer.parentElement.getBoundingClientRect();
+	const occupied = [...document.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
+		.map(node => node.getBoundingClientRect())
+		.filter(rect => rect.width && rect.height)
+		.map(rect => ({
+			x: rect.left - viewport.left,
+			y: rect.top - viewport.top,
+			w: rect.width,
+			h: rect.height
+		}));
+	const pins = [];
+	for (const node of layer.parentElement.querySelectorAll('[data-testid="map-pin"]')) {
+		if (node.style.visibility !== "visible") continue;
+		// The globe host keeps this inline transform at the geographic anchor.
+		const anchor = /^translate3d\(([-\d.]+)px,\s*([-\d.]+)px,/.exec(node.style.transform);
+		if (!anchor) continue;
+		pins.push({node, x:+anchor[1], y:+anchor[2], w:node.offsetWidth, h:node.offsetHeight});
+	}
+
+	const gap = 8;
+	const overlaps = (a, b) => a.x < b.x+b.w+gap && a.x+a.w+gap > b.x
+		&& a.y < b.y+b.h+gap && a.y+a.h+gap > b.y;
+	let leaders = "";
+	for (const {node, x, y, w, h} of pins) {
+		const base = {x:x-w/2, y:y-h, w, h};
+		const candidates = [[0,-14], [w/2+14,-14], [-w/2-14,-14], [0,h+14]];
+		for (let row=1; row<=3; row++) {
+			const up = -14-row*(h+gap);
+			candidates.push([0,up], [w+gap,up], [-w-gap,up], [0,h+14+row*(h+gap)]);
+		}
+		const box = candidates.map(([dx,dy])=>({...base,x:base.x+dx,y:base.y+dy})).find(rect =>
+			rect.x >= gap && rect.y >= gap && rect.x+rect.w <= viewport.width-gap
+				&& rect.y+rect.h <= viewport.height-gap && !occupied.some(other=>overlaps(rect,other))
+		);
+		const translate = box ? `${box.x-base.x}px ${box.y-base.y}px` : "";
+		if (node.style.translate !== translate) node.style.translate = translate;
+		node.toggleAttribute("data-pin-crowded", !box);
+		if (!box) continue;
+		occupied.push(box);
+		const endX = Math.max(box.x+7, Math.min(x, box.x+w-7));
+		const endY = box.y < y ? box.y+h-3 : box.y+3;
+		leaders += `M${x} ${y}Q${x} ${(y+endY)/2} ${endX} ${endY}M${x-4} ${y}h8M${x} ${y-4}v8`;
+	}
+	// All leaders share a layer below the opaque paper, including those from other labels.
+	if (layer.dataset.leaders !== leaders) {
+		layer.dataset.leaders = leaders;
+		layer.innerHTML = leaders ? `<svg width="100%" height="100%" fill="none" stroke-linecap="round">
+			<path d="${leaders}" stroke="#1b1622" stroke-width="4.2"/>
+			<path d="${leaders}" stroke="#fffaf0" stroke-width="1.2"/>
+		</svg>` : "";
+	}
+}
+"##)]
+extern "C" {
+	#[wasm_bindgen::prelude::wasm_bindgen(js_name = layoutSceneLabels)]
+	fn layout_scene_labels();
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
@@ -72,7 +134,7 @@ struct Session {
 	presented: RefCell<Option<Scene>>,
 	queued: RefCell<Option<Scene>>,
 	frame_size: Cell<[f64; 2]>,
-	texture_width: Cell<f64>,
+	texture_width: Cell<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -293,7 +355,7 @@ fn scene_viewpoint(
 	scene: &Scene,
 	[width, height]: [f64; 2],
 	padding: Insets,
-	texture_width: f64,
+	texture_width: u32,
 ) -> Viewpoint {
 	let centre = scene
 		.positions
@@ -309,7 +371,7 @@ fn scene_viewpoint(
 	} else {
 		1.0
 	};
-	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / texture_width;
+	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / f64::from(texture_width);
 	let minimum = focal_length * texel_metres / pixels_per_texel;
 	let free_width = width - padding.left - padding.right;
 	let free_height = height - padding.top - padding.bottom;
@@ -367,10 +429,10 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 		globe.set_anchor(
 			index as u32,
 			&format!("plumb-map-pin-{index}"),
-			pin.position,
+			*pin,
 			Anchor {
 				above: true,
-				offset: pin.offset,
+				offset: [0.0, 0.0],
 			},
 		);
 	}
@@ -548,7 +610,10 @@ async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Ava
 		INSTANT,
 		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 24_000_000.0)),
 		js_sys::Date::now() / 1000.0,
-		move |_| renderer.advance_reveals(clock.now()),
+		move |_| {
+			renderer.advance_reveals(clock.now());
+			layout_scene_labels();
+		},
 	)
 	.await
 	.map_err(|error| {
