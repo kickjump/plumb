@@ -573,22 +573,6 @@ fn json_size_error(path: &str) -> CliError {
 	CliError::InvalidArgument(format!("{path}: JSON exceeds 256 KiB"))
 }
 
-#[cfg(test)]
-mod tests {
-	use std::io::Read as _;
-
-	use super::read_limited;
-	use crate::ops::MAX_CASE_BYTES;
-
-	#[test]
-	fn streamed_json_stops_at_the_read_limit() {
-		let mut input = std::io::repeat(b' ').take(MAX_CASE_BYTES as u64 + 2);
-		let error = read_limited(&mut input, "-").unwrap_err();
-		assert!(error.to_string().contains("JSON exceeds 256 KiB"));
-		assert_eq!(input.limit(), 1);
-	}
-}
-
 fn parse_inputs(inputs_json: Option<&str>, pairs: &[String]) -> Result<Inputs> {
 	let mut inputs = match inputs_json {
 		Some(raw) => parse_json_or_file::<Inputs>(raw)?,
@@ -667,4 +651,20 @@ fn parse_json_or_file<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
 	})?;
 	decoder.end()?;
 	Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+	use std::io::Read as _;
+
+	use super::read_limited;
+	use crate::ops::MAX_CASE_BYTES;
+
+	#[test]
+	fn streamed_json_stops_at_the_read_limit() {
+		let mut input = std::io::repeat(b' ').take(MAX_CASE_BYTES as u64 + 2);
+		let error = read_limited(&mut input, "-").unwrap_err();
+		assert!(error.to_string().contains("JSON exceeds 256 KiB"));
+		assert_eq!(input.limit(), 1);
+	}
 }

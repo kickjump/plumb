@@ -678,9 +678,9 @@ pub fn estimate_robustness(input: &RobustnessInput) -> Result<RobustnessOutput> 
 		result.counts = plumb_engine::analysis::VerdictCounts::default();
 		result.share_of_samples_holding = None;
 		result.share_of_samples_holding_comfortably = None;
-		result.summary = NO_VARIATION.to_owned();
-		result.meaning =
-			"Robustness requires a range of possible values for at least one input.".to_owned();
+		NO_VARIATION.clone_into(&mut result.summary);
+		"Robustness requires a range of possible values for at least one input."
+			.clone_into(&mut result.meaning);
 	}
 	Ok(RobustnessOutput {
 		robustness: result,
