@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use leptoskit::prelude::*;
@@ -60,9 +61,24 @@ struct Search {
 	serial: u64,
 	active: Option<(String, PresetKind)>,
 	message: Option<String>,
+	presets: BTreeMap<String, ResolvedPresets>,
+}
+
+#[derive(Clone)]
+struct ResolvedPresets {
+	other_inputs: Inputs,
+	edge: f64,
+	crossing: Option<f64>,
 }
 
 impl Search {
+	fn presets_for(&self, key: &str, mut inputs: Inputs) -> Option<&ResolvedPresets> {
+		inputs.0.remove(key);
+		self.presets
+			.get(key)
+			.filter(|preset| preset.other_inputs == inputs)
+	}
+
 	fn status(&self) -> Option<Element> {
 		self.active
 			.as_ref()
@@ -194,29 +210,22 @@ impl Play {
 			return;
 		}
 
-		let already_target = self.run.with_untracked(|run| {
-			!run.updating
-				&& run
-					.finding
-					.as_ref()
-					.is_ok_and(|finding| finding.verdict == goal.target())
-		});
-		if already_target && kind == PresetKind::Flip {
-			self.cancel_search(Some(
-				"These dials have already reached that verdict.".into(),
-			));
+		let resolved = self
+			.search
+			.with_untracked(|search| search.presets_for(&dial_spec.key, self.inputs()).cloned());
+		if let Some(resolved) = resolved {
+			self.apply_presets(dial, kind, &resolved);
 			return;
 		}
+
 		let serial = self.search.with_untracked(|search| search.serial) + 1;
-		self.search.set(Search {
-			serial,
-			active: Some(active),
-			message: None,
+		self.search.update(|search| {
+			search.serial = serial;
+			search.active = Some(active);
+			search.message = None;
 		});
 		let mut inputs = self.inputs();
-		if already_target {
-			inputs.set(&dial_spec.key, dial_spec.reported);
-		}
+		inputs.set(&dial_spec.key, dial_spec.reported);
 		let request = BreakPointRequest {
 			instrument: self.instrument,
 			inputs,
@@ -309,23 +318,45 @@ impl Play {
 			}
 		};
 		let spec = dial.with_untracked(|dial| dial.spec().clone());
-		let value = if kind == PresetKind::Limit {
-			Some(
-				if crossing
-					.as_ref()
-					.is_some_and(|crossing| crossing.value < spec.reported)
-				{
-					spec.possible_low
-				} else {
-					spec.possible_high
-				},
-			)
+		let crossing = crossing.map(|crossing| crossing.value);
+		let edge = if crossing.is_some_and(|value| value < spec.reported) {
+			spec.possible_low
 		} else {
-			crossing.map(|crossing| crossing.value)
+			spec.possible_high
+		};
+		let mut other_inputs = self.inputs();
+		other_inputs.0.remove(&spec.key);
+		let resolved = ResolvedPresets {
+			other_inputs,
+			edge,
+			crossing,
+		};
+		self.search.update(|search| {
+			search.presets.insert(spec.key, resolved.clone());
+		});
+		self.apply_presets(dial, kind, &resolved);
+	}
+
+	fn apply_presets(
+		&self,
+		dial: RwSignal<DialState>,
+		kind: PresetKind,
+		resolved: &ResolvedPresets,
+	) {
+		let value = if kind == PresetKind::Limit {
+			Some(resolved.edge)
+		} else {
+			resolved.crossing
 		};
 		if let Some(value) = value {
 			dial.update(|dial| dial.set_preset_value(value));
 			self.changed();
+			if kind == PresetKind::Flip {
+				let value = dial.with_untracked(DialState::value_text);
+				self.search.update(|search| {
+					search.message = Some(format!("The computed crossing is at {value}."));
+				});
+			}
 		} else {
 			self.search.update(|search| {
 				search.active = None;
@@ -424,7 +455,9 @@ pub(super) fn physics_claim(
 	let search = play.search.get();
 	let goal = Goal::for_verdict(baseline.verdict);
 	let dials = play.dials.iter().map(Get::get).collect::<Vec<_>>();
+	let rulers = claim_rulers(key, &play, &dials, run.updating);
 	let current = run.finding.as_ref().unwrap_or(baseline);
+	let current_inputs = play.inputs();
 	let mut headline = View()
 		.class("gap-2")
 		.child(ClaimTitle(claim.statement.clone()));
@@ -432,7 +465,7 @@ pub(super) fn physics_claim(
 		if run.inputs != check.inputs {
 			globe::add_reported_paths(map, baseline);
 		}
-		globe::add_finding(map, current);
+		globe::add_claim_finding(map, current, run.inputs != check.inputs);
 	}
 	if run.updating {
 		headline = headline.child(Status("Checking these settings…"));
@@ -497,7 +530,15 @@ pub(super) fn physics_claim(
 			});
 		}
 	};
-	if run.finding.is_ok() {
+	let moved = dials.iter().any(DialState::is_moved);
+	if moved {
+		let reported = readout(goal, baseline, &[], document, claim);
+		headline = headline.child(crate::ui::readout::ReportedFinding(
+			reported.verdict,
+			reported.metric,
+		));
+	}
+	if run.finding.is_ok() && (!moved || !run.updating) {
 		headline = headline.child(Readout(
 			readout(goal, current, &dials, document, claim),
 			on_save,
@@ -532,13 +573,28 @@ pub(super) fn physics_claim(
 			}
 		})
 		.class("min-[760px]:hidden");
-		body = body.child(Body(vec![
-			Section(
-				goal.heading().into(),
-				vec![CopyText(goal.instruction().into()), DialLegend()],
-			),
-			picker,
-		]));
+		body = body
+			.child(
+				Body(vec![Section(
+					goal.heading().into(),
+					vec![CopyText(goal.instruction().into()), DialLegend()],
+				)])
+				.class("hidden min-[760px]:flex"),
+			)
+			.child(
+				View()
+					.class("gap-1 px-4 pt-2 min-[760px]:hidden")
+					.child(
+						View()
+							.class("flex-row flex-wrap items-center gap-2")
+							.child(Text(goal.heading()).class(format!(
+								"text-sm font-semibold {}",
+								crate::ui::theme::color::INK.text
+							)))
+							.child(DialLegend()),
+					)
+					.children((dials.len() > 1).then_some(picker)),
+			);
 		body = body.children(search.status().map(|status| Body(vec![status])));
 		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
 			let signal = *signal;
@@ -548,6 +604,41 @@ pub(super) fn physics_claim(
 				.map(|entry| entry.plausible);
 			let changed = play.clone();
 			let set = play.clone();
+			let dial_key = &dial.spec().key;
+			let resolved = search.presets_for(dial_key, current_inputs.clone());
+			let finding = search
+				.active
+				.as_ref()
+				.filter(|(key, _)| key == dial_key)
+				.map(|(_, kind)| *kind);
+			let local_only = cfg!(all(
+				target_arch = "wasm32",
+				any(feature = "native", feature = "extension")
+			));
+			let limit = if finding == Some(PresetKind::Limit) {
+				"Computing…".into()
+			} else if local_only {
+				dial.preset_text(dial.limit())
+			} else {
+				resolved.map_or_else(
+					|| "Compute value".into(),
+					|values| dial.preset_text(values.edge),
+				)
+			};
+			let flip = if finding == Some(PresetKind::Flip) {
+				"Computing…".into()
+			} else if local_only {
+				"On web".into()
+			} else {
+				resolved.map_or_else(
+					|| "Compute value".into(),
+					|values| {
+						values
+							.crossing
+							.map_or_else(|| "No crossing".into(), |value| dial.preset_text(value))
+					},
+				)
+			};
 			let action = DialActions {
 				changed: Arc::new(move || changed.changed()),
 				preset: Arc::new(move |kind| set.preset(signal, kind, goal, plausible)),
@@ -556,7 +647,11 @@ pub(super) fn physics_claim(
 				} else {
 					"Holds here"
 				},
-				searching: false,
+				finding,
+				limit,
+				flip,
+				ruler: rulers.get(index).cloned(),
+				verdict: (!run.updating).then_some(current.verdict),
 			};
 			let visibility = if index == active {
 				""
@@ -633,6 +728,35 @@ pub(super) fn physics_claim(
 	(headline, body)
 }
 
+fn claim_rulers(
+	key: (&String, &String),
+	play: &Play,
+	dials: &[DialState],
+	updating: bool,
+) -> Vec<crate::ui::dial::Ruler> {
+	#[cfg(all(
+		target_arch = "wasm32",
+		feature = "hydrate",
+		not(feature = "extension")
+	))]
+	return super::ruler::rulers(
+		(key.0.as_str(), key.1.as_str()),
+		play.instrument,
+		&play.inputs(),
+		dials,
+		updating,
+	);
+	#[cfg(not(all(
+		target_arch = "wasm32",
+		feature = "hydrate",
+		not(feature = "extension")
+	)))]
+	{
+		let _ = (key, play, updating);
+		vec![crate::ui::dial::Ruler::unavailable(); dials.len()]
+	}
+}
+
 fn readout(
 	goal: Goal,
 	finding: &Finding,
@@ -644,8 +768,11 @@ fn readout(
 		|| ("—".into(), "".into(), Lean::resting(finding.verdict)),
 		|margin| {
 			(
-				margin.required_text.clone(),
-				format!("of {} available", margin.available_text),
+				round_measurements(&margin.required_text),
+				format!(
+					"of {} available",
+					round_measurements(&margin.available_text)
+				),
 				if margin.status == finding.verdict {
 					Lean::from_utilisation(margin.utilisation)
 				} else {
@@ -729,10 +856,53 @@ fn readout(
 				lean,
 				&metric,
 				&unit,
-				&finding.summary,
+				&round_measurements(&finding.summary),
 			)
 		}
 	}
+}
+
+/// Readout prose uses three significant figures. The model and dial retain their exact values.
+fn round_measurements(mut text: &str) -> String {
+	let mut shown = String::with_capacity(text.len());
+	while let Some(start) = text.find(|character: char| character.is_ascii_digit()) {
+		shown.push_str(&text[..start]);
+		text = &text[start..];
+		let whole = text.bytes().take_while(u8::is_ascii_digit).count();
+		let end = if text[whole..].starts_with('.') {
+			let fraction = text[whole + 1..]
+				.bytes()
+				.take_while(u8::is_ascii_digit)
+				.count();
+			if fraction > 0 {
+				whole + 1 + fraction
+			} else {
+				whole
+			}
+		} else {
+			whole
+		};
+		let number = &text[..end];
+		text = &text[end..];
+		let Ok(value) = number.parse::<f64>() else {
+			shown.push_str(number);
+			continue;
+		};
+		if !value.is_finite() || value <= 0.0 || text.starts_with(['e', 'E']) {
+			shown.push_str(number);
+			continue;
+		}
+		let places = (2.0 - value.log10().floor()).clamp(-300.0, 16.0) as i32;
+		let factor = 10_f64.powi(places);
+		let rounded = (value * factor).round() / factor;
+		let mut display = format!("{rounded:.*}", places.max(0) as usize);
+		if display.contains('.') {
+			display.truncate(display.trim_end_matches('0').trim_end_matches('.').len());
+		}
+		shown.push_str(&display);
+	}
+	shown.push_str(text);
+	shown
 }
 
 fn search_notice(message: Option<String>) -> Option<Element> {
@@ -753,6 +923,16 @@ mod tests {
 	use plumb_shared::case::ClaimCheck;
 
 	use super::*;
+
+	#[test]
+	fn readout_rounding_preserves_units_punctuation_and_relative_precision() {
+		assert_eq!(
+			round_measurements(
+				"Uses 0.1159 s of 0.3568 s. The offset was -1.884 s and the mass 532.9 t."
+			),
+			"Uses 0.116 s of 0.357 s. The offset was -1.88 s and the mass 533 t."
+		);
+	}
 
 	fn harbour() -> (Play, RwSignal<DialState>) {
 		let fixture = crate::screens::data::fixture();
@@ -787,7 +967,7 @@ mod tests {
 		play.search.set(Search {
 			serial,
 			active: Some(("distance".into(), PresetKind::Flip)),
-			message: None,
+			..Search::default()
 		});
 	}
 

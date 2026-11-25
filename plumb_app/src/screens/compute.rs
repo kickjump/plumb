@@ -12,6 +12,50 @@ let worker;
 let inFlight;
 let queued;
 const superseded = "Superseded by newer dial settings.";
+let rulerWorker;
+let rulerSession;
+let rulerReject;
+
+export function pauseRuler() {
+	return new Promise(resolve => setTimeout(resolve, 200));
+}
+
+function physicsGlue() {
+	return Array.from(document.querySelectorAll('link[rel="modulepreload"]'))
+		.find(link => new URL(link.href).pathname.endsWith("/plumb_app.js"))?.href;
+}
+
+export function scanRuler(module, session, request) {
+	if (!rulerWorker || rulerSession !== session) {
+		rulerWorker?.terminate();
+		rulerReject?.(superseded);
+		const glue = physicsGlue();
+		if (!glue) throw new Error("The physics module could not be found.");
+		rulerSession = session;
+		rulerWorker = new Worker("/assets/physics-worker.js", { type: "module" });
+		rulerWorker.postMessage({ glue, module });
+	}
+	const active = rulerWorker;
+	return new Promise((resolve, reject) => {
+		rulerReject = reject;
+		const fail = message => {
+			active.terminate();
+			if (active === rulerWorker) rulerWorker = undefined;
+			rulerReject = undefined;
+			reject(message);
+		};
+		active.onmessage = ({data}) => {
+			if (data.error || data.initializationError) {
+				fail(data.error || data.initializationError);
+			} else {
+				rulerReject = undefined;
+				resolve(data.result);
+			}
+		};
+		active.onerror = () => fail("The ruler's worker stopped.");
+		active.postMessage({ operation: "evaluate", request });
+	});
+}
 
 function send() {
 	if (!inFlight && queued) {
@@ -32,8 +76,7 @@ function stop(message) {
 
 export function warmPhysics(module) {
 	if (worker) return;
-	const glue = Array.from(document.querySelectorAll('link[rel="modulepreload"]'))
-		.find(link => new URL(link.href).pathname.endsWith("/plumb_app.js"))?.href;
+	const glue = physicsGlue();
 	if (!glue) throw new Error("The physics module could not be found.");
 
 	const active = new Worker("/assets/physics-worker.js", { type: "module" });
@@ -85,6 +128,16 @@ extern "C" {
 	#[wasm_bindgen(js_name = cancelSearch)]
 	pub(super) fn cancel_search();
 
+	#[wasm_bindgen(js_name = pauseRuler)]
+	pub(super) async fn pause_ruler() -> JsValue;
+
+	#[wasm_bindgen(catch, js_name = scanRuler)]
+	async fn scan_ruler(
+		module: JsValue,
+		session: &str,
+		request: String,
+	) -> Result<JsValue, JsValue>;
+
 	#[wasm_bindgen(catch, js_name = runPhysics)]
 	async fn run_physics(
 		module: JsValue,
@@ -111,6 +164,20 @@ pub(super) async fn search(spec: &BreakPointRequest) -> Result<BreakPoint, Strin
 	serde_json::from_str(&response).map_err(|error| error.to_string())
 }
 
+pub(super) async fn scan(
+	session: &str,
+	instrument: InstrumentId,
+	inputs: &Inputs,
+	key: &str,
+	values: &[f64],
+) -> Option<Vec<Option<plumb_engine::Verdict>>> {
+	let payload = serde_json::to_string(&(instrument, inputs, key, values)).ok()?;
+	let result = scan_ruler(wasm_bindgen::module(), session, payload)
+		.await
+		.ok()?;
+	serde_json::from_str(&result.as_string()?).ok()
+}
+
 async fn request(operation: &str, request: String) -> Result<String, String> {
 	let value = run_physics(wasm_bindgen::module(), operation, request)
 		.await
@@ -127,6 +194,21 @@ async fn request(operation: &str, request: String) -> Result<String, String> {
 /// Evaluates one set of inputs in the worker's instance of the application Wasm.
 #[wasm_bindgen]
 pub fn plumb_physics(request: &str) -> Result<String, JsValue> {
+	if let Ok((instrument, mut inputs, key, values)) =
+		serde_json::from_str::<(InstrumentId, Inputs, String, Vec<f64>)>(request)
+	{
+		let instrument = plumb_engine::describe(instrument);
+		let verdicts: Vec<_> = values
+			.into_iter()
+			.map(|value| {
+				inputs.set(&key, value);
+				plumb_engine::instrument::evaluate_with(&instrument, &inputs)
+					.ok()
+					.map(|finding| finding.verdict)
+			})
+			.collect();
+		return serde_json::to_string(&verdicts).map_err(|error| error.to_string().into());
+	}
 	let (instrument, inputs): (InstrumentId, Inputs) =
 		serde_json::from_str(request).map_err(|error| error.to_string())?;
 	let finding = plumb_engine::evaluate(instrument, &inputs).map_err(|error| error.to_string())?;
