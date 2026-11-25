@@ -16,7 +16,7 @@ web = [
   "leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen",
   "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:serde_json", "dep:wasm-bindgen-futures", "dep:web-sys",
 ]
-native = ["leptoskit/guest", "dep:any_spawner", "dep:futures"]
+native = ["leptoskit/guest", "dep:any_spawner", "dep:futures", "dep:plumb_engine_native"]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]
 macos = ["native", "leptoskit/macos"]
@@ -47,6 +47,7 @@ futures = { version = "0.3", default-features = false, features = ["executor"], 
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3", optional = true }
+plumb_engine_native = { path = "../crates/plumb_engine_native", default-features = false, features = ["guest"], optional = true }
 plumb_globe = { path = "../crates/plumb_globe", features = ["web"], optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 web-sys = { version = "0.3", features = ["Navigator"], optional = true }
@@ -55,6 +56,7 @@ web-sys = { version = "0.3", features = ["Navigator"], optional = true }
 leptoskit_build = { workspace = true }
 
 [dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 leptoskit_testing = { workspace = true }
 # Widget tests create signals, which need an owner when the workspace turns on sandboxed arenas.
 reactive_graph = "0.3.0-rc1"

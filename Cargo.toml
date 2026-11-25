@@ -41,6 +41,7 @@ thiserror = "2"
 leptoskit = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_axum = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
+leptoskit_bridge = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_bridge_ffi = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_build = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }
 leptoskit_db = { git = "https://github.com/leptoskit/leptoskit", rev = "4f52896af397cc38834ac9d937a04b02bc5c5bf4", default-features = false }

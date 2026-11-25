@@ -4,6 +4,8 @@ use leptoskit::prelude::*;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
 
+use super::compute::Task;
+use super::compute::samples;
 use crate::ui::dial::Ruler;
 use crate::ui::dial::Sample;
 use crate::ui::dial_state::DialState;
@@ -35,6 +37,7 @@ pub(super) fn rulers(
 ) -> Vec<Ruler> {
 	let state = remember_keyed(&key, Scan::default);
 	let requested = remember_keyed(&key, || (0_u64, Vec::<Plan>::new()));
+	let work = remember_keyed(&key, Task::default);
 	let plans: Vec<_> = dials
 		.iter()
 		.map(|dial| {
@@ -54,12 +57,13 @@ pub(super) fn rulers(
 
 	let issued = requested.with_untracked(|(serial, last)| (*serial, *last != plans));
 	if !updating && issued.1 && !plans.is_empty() {
+		work.set(Task::default());
 		let new_plans = plans.clone();
 		let serial = issued.0 + 1;
 		requested.set((serial, new_plans.clone()));
-		leptoskit::leptos::task::spawn_local(async move {
+		work.set(samples::spawn(async move {
 			let current = || requested.try_with_untracked(|(latest, _)| *latest) == Some(serial);
-			super::compute::pause_ruler().await;
+			samples::pause().await;
 			if !current() {
 				return;
 			}
@@ -87,14 +91,13 @@ pub(super) fn rulers(
 				if !results[index].pending {
 					continue;
 				}
-				let mut last_published = js_sys::Date::now();
+				let mut last_published = samples::time();
 				for values in plan.values.chunks(4) {
 					if !current() {
 						return;
 					}
 					let result =
-						super::compute::scan(&session, instrument, &plan.fixed, &plan.key, values)
-							.await;
+						samples::scan(&session, instrument, &plan.fixed, &plan.key, values).await;
 					if !current() {
 						return;
 					}
@@ -110,8 +113,10 @@ pub(super) fn rulers(
 							.zip(verdicts)
 							.map(|(value, verdict)| Sample { value, verdict }),
 					);
-					let now = js_sys::Date::now();
-					if now - last_published >= 250.0 && ruler.samples.len() < plan.values.len() {
+					let now = samples::time();
+					if now.saturating_sub(last_published) >= 250
+						&& ruler.samples.len() < plan.values.len()
+					{
 						state.try_set(Scan {
 							plans: new_plans.clone(),
 							rulers: results.clone(),
@@ -125,7 +130,10 @@ pub(super) fn rulers(
 					rulers: results.clone(),
 				});
 			}
-		});
+		}));
+	} else if updating && issued.1 && samples::CANCEL_ON_MOVE {
+		work.set(Task::default());
+		requested.set((issued.0 + 1, Vec::new()));
 	}
 
 	plans

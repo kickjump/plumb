@@ -87,15 +87,7 @@ pub fn CasePage(
 		let slug = slug.clone();
 		move || GetCase { slug: slug.clone() }
 	});
-	let state = data::load(query, || {
-		let detail = remember_keyed(&slug, || {
-			data::local_cases()
-				.into_iter()
-				.find(|case| case.slug == slug)
-				.and_then(data::local_detail)
-		});
-		detail.get()
-	});
+	let state = data::load(query, || data::offline_case(&slug));
 	CaseScreen(
 		navigation,
 		slug,

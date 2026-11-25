@@ -40,19 +40,7 @@ pub fn HomePage(navigation: Navigation) -> Element {
 			},
 		}
 	});
-	let state = data::load(request, || {
-		let local = remember(|| {
-			data::local_cases()
-				.into_iter()
-				.filter_map(data::local_detail)
-				.map(data::local_summary)
-				.collect()
-		});
-		Some(Page {
-			items: local.get(),
-			next_offset: None,
-		})
-	});
+	let state = data::load(request, data::offline_catalogue);
 	HomeScreen(navigation, state, offset, data::retry(request))
 }
 

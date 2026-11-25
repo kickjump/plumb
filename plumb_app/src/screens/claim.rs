@@ -21,6 +21,7 @@ use plumb_shared::case::PhysicsCheck;
 use plumb_shared::records::BreakInput;
 
 use super::case::Sources;
+use super::compute;
 use super::globe;
 use crate::globe::Scene;
 use crate::routes::Navigation;
@@ -99,6 +100,13 @@ struct Play {
 	instrument: InstrumentId,
 	run: RwSignal<Run>,
 	search: RwSignal<Search>,
+	work: RwSignal<Work>,
+}
+
+#[derive(Default)]
+struct Work {
+	dial: compute::Task,
+	search: compute::Task,
 }
 
 impl Play {
@@ -111,6 +119,7 @@ impl Play {
 	}
 
 	fn changed(&self) {
+		self.work.set(Work::default());
 		self.search.update(|search| {
 			search.serial += 1;
 			search.active = None;
@@ -138,25 +147,8 @@ impl Play {
 				});
 			}
 		};
-		#[cfg(all(
-			target_arch = "wasm32",
-			feature = "hydrate",
-			not(feature = "extension")
-		))]
-		spawn(async move {
-			let finding = super::compute::run(instrument, &inputs).await;
-			finish(inputs, finding);
-		});
-		#[cfg(not(all(
-			target_arch = "wasm32",
-			feature = "hydrate",
-			not(feature = "extension")
-		)))]
-		{
-			let finding =
-				plumb_engine::evaluate(instrument, &inputs).map_err(|error| error.to_string());
-			finish(inputs, finding);
-		}
+		let task = compute::evaluate(instrument, inputs, finish);
+		self.work.update(|work| work.dial = task);
 	}
 
 	fn reset(&self) {
@@ -182,11 +174,7 @@ impl Play {
 			self.changed();
 			return;
 		}
-		// These guests run the engine on their UI turn. A full search can take seconds.
-		if cfg!(all(
-			target_arch = "wasm32",
-			any(feature = "native", feature = "extension")
-		)) {
+		if compute::LOCAL_PRESETS_ONLY {
 			if kind == PresetKind::Limit {
 				dial.update(|dial| {
 					dial.apply(kind);
@@ -219,6 +207,8 @@ impl Play {
 		}
 
 		let serial = self.search.with_untracked(|search| search.serial) + 1;
+		self.work
+			.update(|work| work.search = compute::Task::default());
 		self.search.update(|search| {
 			search.serial = serial;
 			search.active = Some(active);
@@ -238,44 +228,25 @@ impl Play {
 			plausible,
 		};
 
-		#[cfg(all(
-			target_arch = "wasm32",
-			feature = "hydrate",
-			not(feature = "extension")
-		))]
-		{
-			let play = self.clone();
-			spawn(async move {
-				if !play.search_is_current(serial) {
-					return;
-				}
-				let result = super::compute::search(&request).await;
-				play.finish_search(serial, dial, kind, result.map_err(|_| ()));
-			});
-		}
-		#[cfg(not(all(
-			target_arch = "wasm32",
-			feature = "hydrate",
-			not(feature = "extension")
-		)))]
-		{
-			let result = plumb_engine::break_point(&request);
-			self.finish_search(serial, dial, kind, result.map_err(|_| ()));
-		}
+		let play = self.clone();
+		let current = play.clone();
+		let task = compute::search(
+			request,
+			move || current.search_is_current(serial),
+			move |result| play.finish_search(serial, dial, kind, result.map_err(|_| ())),
+		);
+		self.work.update(|work| work.search = task);
 	}
 
 	fn cancel_search(&self, message: Option<String>) {
+		self.work
+			.update(|work| work.search = compute::Task::default());
 		self.search.update(|search| {
 			search.serial += 1;
 			search.active = None;
 			search.message = message;
 		});
-		#[cfg(all(
-			target_arch = "wasm32",
-			feature = "hydrate",
-			not(feature = "extension")
-		))]
-		super::compute::cancel_search();
+		compute::cancel_search();
 	}
 
 	fn search_is_current(&self, serial: u64) -> bool {
@@ -421,12 +392,7 @@ pub(super) fn physics_claim(
 		baseline: check.inputs.clone(),
 		instrument: check.instrument,
 		run: remember_keyed(&key, || {
-			#[cfg(all(
-				target_arch = "wasm32",
-				feature = "hydrate",
-				not(feature = "extension")
-			))]
-			super::compute::warm();
+			compute::warm();
 			Run {
 				inputs: check.inputs.clone(),
 				finding: Ok(baseline.clone()),
@@ -435,6 +401,7 @@ pub(super) fn physics_claim(
 			}
 		}),
 		search: remember_keyed(&key, Search::default),
+		work: remember_keyed(&key, Work::default),
 	};
 	let count = (!offline).then(|| {
 		use_rpc_query({
@@ -455,7 +422,13 @@ pub(super) fn physics_claim(
 	let search = play.search.get();
 	let goal = Goal::for_verdict(baseline.verdict);
 	let dials = play.dials.iter().map(Get::get).collect::<Vec<_>>();
-	let rulers = claim_rulers(key, &play, &dials, run.updating);
+	let rulers = compute::rulers(
+		(&document.slug, &claim.id),
+		play.instrument,
+		&play.inputs(),
+		&dials,
+		run.updating,
+	);
 	let current = run.finding.as_ref().unwrap_or(baseline);
 	let current_inputs = play.inputs();
 	let mut headline = View()
@@ -611,10 +584,7 @@ pub(super) fn physics_claim(
 				.as_ref()
 				.filter(|(key, _)| key == dial_key)
 				.map(|(_, kind)| *kind);
-			let local_only = cfg!(all(
-				target_arch = "wasm32",
-				any(feature = "native", feature = "extension")
-			));
+			let local_only = compute::LOCAL_PRESETS_ONLY;
 			let limit = if finding == Some(PresetKind::Limit) {
 				"Computing…".into()
 			} else if local_only {
@@ -726,35 +696,6 @@ pub(super) fn physics_claim(
 		Caption(count),
 	]));
 	(headline, body)
-}
-
-fn claim_rulers(
-	key: (&String, &String),
-	play: &Play,
-	dials: &[DialState],
-	updating: bool,
-) -> Vec<crate::ui::dial::Ruler> {
-	#[cfg(all(
-		target_arch = "wasm32",
-		feature = "hydrate",
-		not(feature = "extension")
-	))]
-	return super::ruler::rulers(
-		(key.0.as_str(), key.1.as_str()),
-		play.instrument,
-		&play.inputs(),
-		dials,
-		updating,
-	);
-	#[cfg(not(all(
-		target_arch = "wasm32",
-		feature = "hydrate",
-		not(feature = "extension")
-	)))]
-	{
-		let _ = (key, play, updating);
-		vec![crate::ui::dial::Ruler::unavailable(); dials.len()]
-	}
 }
 
 fn readout(
@@ -959,6 +900,7 @@ mod tests {
 				updating: false,
 			}),
 			search: RwSignal::new(Search::default()),
+			work: RwSignal::new(Work::default()),
 		};
 		(play, distance)
 	}
