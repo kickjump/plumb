@@ -4,11 +4,6 @@
 //! Uses only small recorded text fixtures served over loopback HTTP — zero
 //! external network requests and zero secrets.
 
-#![expect(
-	clippy::too_many_lines,
-	reason = "end-to-end integration tests verify multi-step flows sequentially"
-)]
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -370,6 +365,17 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 	}
 
 	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
+	let mut source = plumb_atlas::gdelt::gdelt_source_record();
+	source.name = "Untrusted attribution".to_owned();
+	for kind in ["news", "vector"] {
+		source.kind = kind.to_owned();
+		let (status, _) =
+			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
+		assert!(
+			(400..500).contains(&status),
+			"registration must reject {kind}"
+		);
+	}
 }
 
 #[tokio::test]
@@ -844,6 +850,9 @@ async fn verify_gaza_area_pagination_and_timeline(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() {
+	use plumb_atlas::context_ingest::context_revision;
+	use plumb_atlas::context_ingest::verify_context_revision;
+
 	let temp = tempfile::tempdir().unwrap();
 	let (mock_addr, mock_state) = start_mock_upstream().await;
 	let runtime = mock_context_runtime(mock_addr, temp.path());
@@ -860,10 +869,16 @@ async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() 
 	assert_eq!(before.coverage.status, CoverageStatus::NotCollected);
 	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
 
+	let before_publication = context_revision(&db).await.unwrap();
 	let collected = ingest_news_window(&db, &runtime, "Starship", from, to, true)
 		.await
 		.unwrap();
 	assert_eq!(collected.items_written, 6);
+	assert!(
+		verify_context_revision(&db, before_publication)
+			.await
+			.is_err()
+	);
 	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
 	let repeated = ingest_news_window(&db, &runtime, "Starship", from, to, true)
 		.await
@@ -1025,7 +1040,7 @@ async fn gdelt_empty_in_range_is_collected_and_force_refetches_it() {
 			.await
 			.is_err()
 	);
-	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 1);
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 0);
 
 	let day = news_day(0);
 	ingest_news_window(&db, &runtime, "nothinghere", day, day, true)
@@ -1041,11 +1056,11 @@ async fn gdelt_empty_in_range_is_collected_and_force_refetches_it() {
 	ingest_news_window(&db, &runtime, "nothinghere", day, day, true)
 		.await
 		.unwrap();
-	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 2);
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 1);
 	ingest_news_window(&db, &runtime, "nothinghere", day, day, false)
 		.await
 		.unwrap();
-	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 3);
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -1116,4 +1131,182 @@ async fn redirect_to_a_different_host_never_sends_the_query() {
 	);
 	assert_eq!(count.load(Ordering::SeqCst), 0);
 	server.abort();
+}
+
+#[tokio::test]
+async fn fractional_usgs_gap_and_magnitude_bound_remain_visible() {
+	use plumb_atlas::context_ingest::evaluate_events_coverage;
+	use plumb_atlas::context_ingest::ingest_usgs_events;
+
+	let directory = tempfile::tempdir().unwrap();
+	let (address, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(address, directory.path());
+	let db = test_db().await;
+	let from = ts("2023-10-05T23:59:59Z");
+	let after_gap = ts("2023-10-05T23:59:59.500Z");
+	let source = Some(SOURCE_USGS_EARTHQUAKES);
+
+	ingest_usgs_events(&db, &runtime, from, from, Some(6.04), None)
+		.await
+		.unwrap();
+	ingest_usgs_events(&db, &runtime, after_gap, after_gap, Some(6.04), None)
+		.await
+		.unwrap();
+	let coverage = evaluate_events_coverage(&db, from, after_gap, None, source, Some(6.04))
+		.await
+		.unwrap();
+	assert_eq!(coverage.status, CoverageStatus::Partial);
+	let coverage = evaluate_events_coverage(&db, from, from, None, source, Some(6.0))
+		.await
+		.unwrap();
+	assert_eq!(coverage.status, CoverageStatus::NotCollected);
+
+	let url = plumb_atlas::usgs::build_usgs_query_url(
+		&runtime.usgs_url,
+		from,
+		after_gap,
+		Some(6.04),
+		None,
+		1,
+		1,
+	)
+	.unwrap();
+	assert!(url.contains("23%3A59%3A59.500"));
+}
+
+#[test]
+fn capped_or_unrecognizable_event_responses_have_no_complete_result() {
+	let date = ts("2023-10-07T00:00:00Z");
+	let payload: Value = serde_json::from_str(EONET_FIXTURE).unwrap();
+	let saturated = json!({ "events": vec![payload["events"][0].clone(); 1000] }).to_string();
+	assert!(
+		plumb_atlas::eonet::parse_eonet_json(saturated.as_bytes(), date, date)
+			.unwrap_err()
+			.contains("limit")
+	);
+	let malformed = br#"{"features":[{"properties":{"time":1696636800000}}]}"#;
+	assert!(plumb_atlas::usgs::parse_usgs_geojson(malformed).is_err());
+	let capped = br#"{"continue":{"cocontinue":"more"},"query":{"pages":[]}}"#;
+	assert!(plumb_atlas::wikipedia::parse_coordinates_batch_response(capped).is_err());
+
+	let transclusion = "{{Current events|content=\n{{Other events}}\n}}";
+	let events = plumb_atlas::wikipedia::parse_portal_day_wikitext(date.date_naive(), transclusion);
+	assert!(!plumb_atlas::wikipedia::recognized_portal_day(
+		transclusion,
+		&events
+	));
+}
+
+#[tokio::test]
+async fn portal_text_preserves_listing_provenance_and_unambiguous_place_hints() {
+	use plumb_atlas::events::EventPointBasis;
+	use plumb_atlas::events::EventTimeBasis;
+	use plumb_atlas::events::TimePrecision;
+
+	let directory = tempfile::tempdir().unwrap();
+	let (address, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(address, directory.path());
+	let db = test_db().await;
+	let from = ts("2023-10-07T00:00:00Z");
+	let to = ts("2023-10-08T23:59:59Z");
+	plumb_atlas::context_ingest::ingest_wikipedia_events(&db, &runtime, from, to)
+		.await
+		.unwrap();
+	let rows = plumb_atlas::context_ingest::stored_events()
+		.all(&db)
+		.await
+		.unwrap();
+	let mut ambiguous = 0;
+	let mut hinted = 0;
+	for row in rows {
+		let event = plumb_atlas::context_ingest::event_row_to_record(row).unwrap();
+		assert_eq!(event.time_basis, EventTimeBasis::PortalListing);
+		assert_eq!(event.time_precision, TimePrecision::Day);
+		let attribution = event.attribution.unwrap();
+		assert!(attribution.source_page.contains("2023_October_"));
+		assert_eq!(
+			attribution.licence_url,
+			"https://creativecommons.org/licenses/by-sa/4.0/"
+		);
+		assert!(attribution.changes.contains("shortened text"));
+		if event.kind == EventKind::ArmedConflict {
+			assert!(event.lat.is_none());
+			assert!(event.point_basis.is_none());
+			ambiguous += 1;
+		} else if event.kind == EventKind::Protest {
+			assert_eq!(event.point_basis, Some(EventPointBasis::LinkedArticle));
+			assert_eq!(event.place_label.as_deref(), Some("Tel Aviv"));
+			hinted += 1;
+		}
+	}
+	assert!(ambiguous > 0);
+	assert_eq!(hinted, 1);
+}
+
+#[tokio::test]
+async fn newsroom_breakdowns_are_bounded_and_domains_are_labeled() {
+	use leptoskit_db::Connection;
+	use leptoskit_db::Statement;
+	use plumb_atlas::events::NEWS_SUMMARY_MAX_ROWS;
+
+	let db = test_db().await;
+	let tx = db.begin().await.unwrap();
+	tx.execute(Statement::new(
+		"WITH RECURSIVE links(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM links WHERE n<2001)
+		INSERT INTO atlas_news_items (id, item_key, source_id, source_slug, query_key, url,
+			title, normalized_title, publisher, first_seen_at, mentioned_places, fetched_at, created_at, updated_at)
+		SELECT randomblob(16), printf('gdelt-doc-2|v2|%06d', n), atlas_sources.id, atlas_sources.slug, 'mixed',
+			printf('https://example.test/a/%d', n), printf('Different indexed headline %d', n),
+			printf('different indexed headline %d', n), CASE n WHEN 1 THEN 'unknown' ELSE 'example.test' END,
+			'2026-11-13T00:00:00.000Z', '[]', '2026-11-14T00:00:00.000Z',
+			'2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z'
+		FROM links JOIN atlas_sources ON atlas_sources.slug='gdelt-doc-2'",
+		vec![],
+	)).await.unwrap();
+	tx.commit().await.unwrap();
+
+	let date = ts("2026-11-13T00:00:00Z");
+	let summary = plumb_atlas::context_ingest::read_news_summary(&db, "mixed", date, date)
+		.await
+		.unwrap();
+	assert_eq!(summary.raw_item_count, NEWS_SUMMARY_MAX_ROWS + 1);
+	assert_eq!(summary.summarized_item_count, NEWS_SUMMARY_MAX_ROWS);
+	assert_eq!(summary.distinct_group_count, NEWS_SUMMARY_MAX_ROWS);
+	assert_eq!(summary.distinct_domain_count, 1);
+	assert_eq!(summary.unknown_domain_items, 1);
+}
+
+#[tokio::test]
+async fn recorded_only_collection_does_not_open_a_connection_on_a_cache_miss() {
+	let directory = tempfile::tempdir().unwrap();
+	let (address, state) = start_mock_upstream().await;
+	let mut runtime = mock_context_runtime(address, directory.path());
+	runtime.http = runtime.http.offline();
+	let db = test_db().await;
+	let from = news_day(0);
+	let to = news_day_end(0);
+	let error = ingest_news_window(&db, &runtime, "Starship", from, to, true)
+		.await
+		.unwrap_err();
+	assert!(error.contains("no reusable recorded response"));
+	assert_eq!(state.gdelt_hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn incomplete_headlines_do_not_create_confident_reprint_matches() {
+	let items: Vec<_> = [
+		"",
+		"12345",
+		"没有明确时间的报道称火箭起飞",
+		"Starship launch after twelve prior tests…",
+	]
+	.into_iter()
+	.flat_map(|title| {
+		[
+			make_news_item("https://a.test", title, "a.test", "2026-11-13T00:00:00Z"),
+			make_news_item("https://b.test", title, "b.test", "2026-11-13T00:00:00Z"),
+		]
+	})
+	.collect();
+	assert_eq!(cluster_near_copies(&items).len(), items.len());
 }

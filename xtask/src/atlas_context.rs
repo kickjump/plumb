@@ -14,6 +14,7 @@ use leptoskit_db::geo::Geography;
 use leptoskit_db::geo::Meters;
 use leptoskit_db::geo::Point;
 use plumb_atlas::context_ingest::ContextRuntime;
+use plumb_atlas::context_ingest::context_revision;
 use plumb_atlas::context_ingest::evaluate_events_coverage;
 use plumb_atlas::context_ingest::evaluate_news_coverage;
 use plumb_atlas::context_ingest::event_row_to_record;
@@ -25,6 +26,7 @@ use plumb_atlas::context_ingest::resolve_event_source_slug;
 use plumb_atlas::context_ingest::stored_events;
 use plumb_atlas::context_ingest::stored_gdelt_links;
 use plumb_atlas::context_ingest::validate_news_query;
+use plumb_atlas::context_ingest::verify_context_revision;
 use plumb_atlas::events::EVENT_QUERY_DEFAULT_LIMIT;
 use plumb_atlas::events::EVENT_QUERY_MAX_LIMIT;
 use plumb_atlas::events::EVENT_SOURCE_NOTE;
@@ -74,7 +76,10 @@ async fn cmd_collect_events(
 			.collect::<Vec<_>>()
 	});
 
-	let runtime = ContextRuntime::new_default()?;
+	let mut runtime = ContextRuntime::new_default()?;
+	if parse_bool_flag(flags, "offline") {
+		runtime.http = runtime.http.offline();
+	}
 	let started = Instant::now();
 	let summary = ingest_events_window(
 		db,
@@ -99,6 +104,12 @@ async fn cmd_collect_events(
 	);
 	for (slug, count) in summary.by_source {
 		println!("  {slug}: {count}");
+	}
+	if !summary.source_errors.is_empty() {
+		for (slug, error) in summary.source_errors {
+			eprintln!("  {slug}: collection failed — {error}");
+		}
+		return Err("One or more event sources failed".to_owned());
 	}
 	Ok(())
 }
@@ -130,6 +141,9 @@ async fn cmd_events(
 		.filter(|k| !k.is_empty())
 		.map(|list| list.iter().map(|k| k.as_str().to_owned()).collect());
 
+	let revision = context_revision(db)
+		.await
+		.map_err(|error| error.to_string())?;
 	let coverage =
 		evaluate_events_coverage(db, from, to, area, source_filter, min_magnitude).await?;
 	let started = Instant::now();
@@ -143,6 +157,7 @@ async fn cmd_events(
 		min_magnitude,
 	)
 	.await?;
+	verify_context_revision(db, revision).await?;
 	let query_ms = started.elapsed().as_secs_f64() * 1000.0;
 
 	if order_mode == "magnitude" {
@@ -325,6 +340,9 @@ async fn cmd_event_timeline(
 		.filter(|k| !k.is_empty())
 		.map(|list| list.iter().map(|k| k.as_str().to_owned()).collect());
 
+	let revision = context_revision(db)
+		.await
+		.map_err(|error| error.to_string())?;
 	let coverage =
 		evaluate_events_coverage(db, from, to, area, source_filter, min_magnitude).await?;
 	let started = Instant::now();
@@ -353,6 +371,7 @@ async fn cmd_event_timeline(
 		.all(db)
 		.await
 		.map_err(|e| format!("event timeline query failed: {e}"))?;
+	verify_context_revision(db, revision).await?;
 	let query_ms = started.elapsed().as_secs_f64() * 1000.0;
 
 	let mut by_day: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
@@ -413,7 +432,10 @@ async fn cmd_collect_news(
 
 	let force = parse_bool_flag(flags, "force");
 
-	let runtime = ContextRuntime::new_default()?;
+	let mut runtime = ContextRuntime::new_default()?;
+	if parse_bool_flag(flags, "offline") {
+		runtime.http = runtime.http.offline();
+	}
 	let started = Instant::now();
 	let summary = ingest_news_window(db, &runtime, query, from, to, !force).await?;
 	let db_bytes = fs::metadata(db_path).map_or(0, |m| m.len());
@@ -444,6 +466,9 @@ async fn cmd_news(db: &Db, db_path: &Path, flags: &BTreeMap<String, String>) -> 
 	let offset = parse_optional_u32(flags, "offset")?.unwrap_or(0);
 
 	let started = Instant::now();
+	let revision = context_revision(db)
+		.await
+		.map_err(|error| error.to_string())?;
 	let coverage = evaluate_news_coverage(db, &query_key, from, to).await?;
 	let mut rows = stored_gdelt_links(&query_key, from, to)
 		.order_by(|row| row.first_seen_at.desc())
@@ -453,6 +478,7 @@ async fn cmd_news(db: &Db, db_path: &Path, flags: &BTreeMap<String, String>) -> 
 		.all(db)
 		.await
 		.map_err(|error| format!("news query failed: {error}"))?;
+	verify_context_revision(db, revision).await?;
 	let query_ms = started.elapsed().as_secs_f64() * 1000.0;
 
 	let has_more = rows.len() > limit as usize;
@@ -666,4 +692,15 @@ fn parse_timestamp_end(raw: &str) -> Result<DateTime<Utc>, String> {
 	Err(format!(
 		"invalid timestamp `{raw}`; expected RFC 3339, YYYY-MM-DD, or `now`"
 	))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn date_only_end_includes_the_entire_last_millisecond() {
+		let end = parse_timestamp_end("2023-10-31").unwrap();
+		assert_eq!(end.to_rfc3339(), "2023-10-31T23:59:59.999+00:00");
+	}
 }

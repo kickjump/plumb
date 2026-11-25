@@ -28,6 +28,8 @@ use leptoskit_db::geo::Point;
 use leptoskit_rpc as rpc;
 
 #[cfg(feature = "service")]
+use crate::context_ingest::context_revision;
+#[cfg(feature = "service")]
 use crate::context_ingest::evaluate_events_coverage;
 #[cfg(feature = "service")]
 use crate::context_ingest::evaluate_news_coverage;
@@ -43,6 +45,8 @@ use crate::context_ingest::stored_events;
 use crate::context_ingest::stored_gdelt_links;
 #[cfg(feature = "service")]
 use crate::context_ingest::validate_news_query;
+#[cfg(feature = "service")]
+use crate::context_ingest::verify_context_revision;
 #[cfg(feature = "service")]
 use crate::events::EVENT_QUERY_DEFAULT_LIMIT;
 #[cfg(feature = "service")]
@@ -78,14 +82,10 @@ use crate::usgs::UsgsRadiusFilter;
 /// Maximum allowed radius in kilometres for spatial event queries (covers the entire globe).
 pub const MAX_EVENT_RADIUS_KM: f64 = 20_050.0;
 
-/// Returns dated events within `radius_km` of `(lat, lon)` and inside the
-/// inclusive time window `[from, to]`, filterable by kind, source, and minimum
-/// magnitude, ordered nearest first and most recent first on ties, bounded and
-/// paginated.
+/// Returns observations by indexed point and inclusive UTC time window.
 ///
-/// The returned `coverage` field explicitly distinguishes "nothing collected for
-/// this window" (`CoverageStatus::NotCollected`) from "collected, and nothing
-/// matched" (`CoverageStatus::Collected`).
+/// Continue the same query with the returned cursor. Each record says
+/// whether its point is an epicentre, a hazard point or a place hint.
 #[cfg_attr(
 	feature = "service",
 	expect(
@@ -119,6 +119,7 @@ pub async fn events_nearby(
 		lon,
 		radius_km,
 	};
+	let revision = context_revision(cx.db()).await?;
 	let coverage = evaluate_events_coverage(cx.db(), from, to, Some(area), source, min_magnitude)
 		.await
 		.map_err(rpc::Error::server)?;
@@ -194,6 +195,9 @@ pub async fn events_nearby(
 		.await
 		.map_err(rpc::Error::server)?;
 
+	verify_context_revision(cx.db(), revision)
+		.await
+		.map_err(rpc::Error::server)?;
 	Ok(EventsPage {
 		items,
 		limit,
@@ -205,12 +209,11 @@ pub async fn events_nearby(
 	})
 }
 
-/// Returns event counts per UTC day broken down by kind for the inclusive window
+/// Returns observation counts per UTC day broken down by kind for the inclusive window
 /// `[from, to]`, optionally restricted to a distance from `(lat, lon)`, specific
 /// kinds, a single source, or a minimum magnitude.
 ///
-/// The returned `coverage` field explicitly distinguishes "nothing collected for
-/// this window" from "collected, and nothing happened".
+/// Coverage describes the state of each catalogue for the requested scope.
 #[cfg_attr(
 	feature = "service",
 	expect(
@@ -258,6 +261,7 @@ pub async fn event_counts_by_day(
 		.filter(|k| !k.is_empty())
 		.map(|list| list.into_iter().map(|k| k.as_str().to_owned()).collect());
 
+	let revision = context_revision(cx.db()).await?;
 	let coverage = evaluate_events_coverage(cx.db(), from, to, spatial, source, min_magnitude)
 		.await
 		.map_err(rpc::Error::server)?;
@@ -295,6 +299,9 @@ pub async fn event_counts_by_day(
 		.await
 		.map_err(rpc::Error::server)?;
 
+	verify_context_revision(cx.db(), revision)
+		.await
+		.map_err(rpc::Error::server)?;
 	Ok(EventTimeline {
 		from,
 		to,
@@ -353,11 +360,7 @@ fn aggregate_event_counts(
 	(days, counts_by_kind, counts_by_source, slugs)
 }
 
-/// Reads already-stored news items for `query` within `[from, to]` without
-/// touching the network.
-///
-/// **Epistemic caveat:** A news item's existence is evidence that something was
-/// published, not that it happened.
+/// Reads GDELT links by first-seen date. Continue with the returned cursor.
 #[rpc::query(service = "atlas")]
 pub async fn stored_news_for_query(
 	cx: &rpc::QueryCx,
@@ -369,6 +372,7 @@ pub async fn stored_news_for_query(
 ) -> rpc::Result<NewsPage> {
 	validate_window(from, to)?;
 	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
+	let revision = context_revision(cx.db()).await?;
 	let coverage = evaluate_news_coverage(cx.db(), &query_key, from, to)
 		.await
 		.map_err(rpc::Error::server)?;
@@ -413,6 +417,9 @@ pub async fn stored_news_for_query(
 		.await
 		.map_err(rpc::Error::server)?;
 
+	verify_context_revision(cx.db(), revision)
+		.await
+		.map_err(rpc::Error::server)?;
 	Ok(NewsPage {
 		query: query_key,
 		from,
@@ -427,13 +434,7 @@ pub async fn stored_news_for_query(
 	})
 }
 
-/// Summarizes stored news coverage for `query` across `[from, to]`: items per
-/// day, distinct publishers, raw article count alongside the heuristic count of
-/// distinct near-copy story groups, and the groups themselves.
-///
-/// **Epistemic caveat:** A news item's existence is evidence that something was
-/// published, not that it happened. Near-copy grouping is a heuristic and its
-/// caveats are always returned alongside the counts.
+/// Summarizes indexed links, domains, first-seen days and headline clusters.
 #[rpc::query(service = "atlas")]
 pub async fn news_summary(
 	cx: &rpc::QueryCx,

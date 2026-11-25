@@ -567,6 +567,8 @@ pub struct EventCollectSummary {
 	pub by_source: BTreeMap<String, u64>,
 	/// Number of steps executed.
 	pub steps_executed: usize,
+	/// Requested sources that did not publish a window, with reasons.
+	pub source_errors: BTreeMap<String, String>,
 }
 
 /// Summary returned after collecting news items for a query and time window.

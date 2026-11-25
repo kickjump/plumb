@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use chrono::DateTime;
 use chrono::Duration;
+use chrono::NaiveDate;
 use chrono::Utc;
 use leptoskit_db::Connection;
 use leptoskit_db::Db;
@@ -51,6 +52,7 @@ use crate::events::validate_context_window;
 use crate::events::world_bbox;
 use crate::gdelt::DEFAULT_GDELT_URL;
 use crate::gdelt::GDELT_MAX_RECORDS;
+use crate::gdelt::ParsedGdeltArticle;
 use crate::gdelt::SOURCE_GDELT_DOC;
 use crate::gdelt::build_gdelt_artlist_url;
 use crate::gdelt::gdelt_source_record;
@@ -78,6 +80,7 @@ use crate::usgs::build_usgs_query_url;
 use crate::usgs::parse_usgs_geojson;
 use crate::usgs::usgs_source_record;
 use crate::wikipedia::DEFAULT_WIKIPEDIA_API_URL;
+use crate::wikipedia::ParsedWikipediaEvent;
 use crate::wikipedia::SOURCE_WIKIPEDIA_CURRENT_EVENTS;
 use crate::wikipedia::WikiPlaceCoord;
 use crate::wikipedia::attach_coordinates;
@@ -205,14 +208,17 @@ pub fn stored_gdelt_links(
 
 /// Returns the coverage ledger layer string for a USGS earthquake collection.
 pub fn usgs_coverage_layer(min_magnitude: Option<f64>, area: Option<UsgsRadiusFilter>) -> String {
-	let mut layer = LAYER_EVENTS_USGS.to_owned();
-	if let Some(mag) = min_magnitude {
-		layer.push_str(&format!(":min_mag={mag}"));
+	match (min_magnitude, area) {
+		(Some(mag), Some(area)) => {
+			format!(
+				"{LAYER_EVENTS_USGS}:min_mag={mag}:area={}",
+				radius_key(area)
+			)
+		}
+		(Some(mag), None) => format!("{LAYER_EVENTS_USGS}:min_mag={mag}"),
+		(None, Some(area)) => format!("{LAYER_EVENTS_USGS}:area={}", radius_key(area)),
+		(None, None) => LAYER_EVENTS_USGS.to_owned(),
 	}
-	if let Some(area) = area {
-		layer.push_str(&format!(":area={}", radius_key(area)));
-	}
-	layer
 }
 
 fn radius_key(area: UsgsRadiusFilter) -> String {
@@ -491,12 +497,8 @@ pub async fn evaluate_events_coverage(
 		.await
 		.map_err(|e| format!("failed to query event coverage: {e}"))?;
 
-	let mut coverage = WindowCoverage {
-		status: CoverageStatus::NotCollected,
-		note: String::new(),
-		entries: Vec::new(),
-		by_source: BTreeMap::new(),
-	};
+	let mut entries = Vec::new();
+	let mut states = BTreeMap::new();
 	let mut by_source = BTreeMap::<String, Vec<CoverageEntry>>::new();
 	for row in rows {
 		if scope_covers(&row.layer, area, min_magnitude) {
@@ -510,28 +512,37 @@ pub async fn evaluate_events_coverage(
 	for slug in requested {
 		let matching = by_source.remove(slug).unwrap_or_default();
 		let state = evaluate_window_coverage(from, to, matching);
-		coverage.by_source.insert(slug.to_owned(), state.status);
-		coverage.entries.extend(state.entries);
+		states.insert(slug.to_owned(), state.status);
+		entries.extend(state.entries);
 	}
-	if coverage
-		.by_source
+	let (status, note) = if states
 		.values()
 		.all(|state| *state == CoverageStatus::Collected)
 	{
-		coverage.status = CoverageStatus::Collected;
-		coverage.note = "All requested catalogues were collected for this scope.".to_owned();
-	} else if coverage
-		.by_source
+		(
+			CoverageStatus::Collected,
+			"All requested catalogues were collected for this scope.",
+		)
+	} else if states
 		.values()
 		.all(|state| *state == CoverageStatus::NotCollected)
 	{
-		coverage.note = "Nothing has been collected for this scope.".to_owned();
+		(
+			CoverageStatus::NotCollected,
+			"Nothing has been collected for this scope.",
+		)
 	} else {
-		coverage.status = CoverageStatus::Partial;
-		coverage.note =
-			"Some requested catalogue coverage is missing. See each source's state.".to_owned();
-	}
-	Ok(coverage)
+		(
+			CoverageStatus::Partial,
+			"Some requested catalogue coverage is missing. See each source's state.",
+		)
+	};
+	Ok(WindowCoverage {
+		status,
+		note: note.to_owned(),
+		entries,
+		by_source: states,
+	})
 }
 
 fn scope_covers(layer: &str, area: Option<UsgsRadiusFilter>, min_magnitude: Option<f64>) -> bool {
@@ -600,6 +611,39 @@ pub async fn evaluate_news_coverage(
 	Ok(coverage)
 }
 
+/// Returns a read revision for event and news queries. Each publication
+/// appends a ledger record in the same transaction as its data changes.
+///
+/// # Errors
+///
+/// Returns an error if the ledger cannot be read.
+pub async fn context_revision(db: &impl Read) -> leptoskit_db::Result<u64> {
+	AtlasCoverage::query()
+		.filter(|row| {
+			(row.layer.gte(LAYER_EVENTS_PREFIX.to_owned()) & row.layer.lt("events/v20".to_owned()))
+				| (row.layer.gte(LAYER_NEWS_GDELT_PREFIX.to_owned())
+					& row.layer.lt("news/gdelt/v2;".to_owned()))
+		})
+		.count(db)
+		.await
+}
+
+/// Requires all reads in a response to use the same publication revision.
+///
+/// # Errors
+///
+/// Returns a retry message if collection committed between reads.
+pub async fn verify_context_revision(db: &impl Read, revision: u64) -> Result<(), String> {
+	if context_revision(db)
+		.await
+		.map_err(|error| error.to_string())?
+		!= revision
+	{
+		return Err("Atlas collection changed while reading. Retry the query.".to_owned());
+	}
+	Ok(())
+}
+
 /// Returns indexed link counts and bounded headline and domain breakdowns.
 ///
 /// # Errors
@@ -611,8 +655,9 @@ pub async fn read_news_summary(
 	from: DateTime<Utc>,
 	to: DateTime<Utc>,
 ) -> Result<NewsSummary, String> {
-	// Read coverage first. A concurrent publication may add observations
-	// after this read but cannot make old empty results appear collected.
+	let revision = context_revision(db)
+		.await
+		.map_err(|error| error.to_string())?;
 	let coverage = evaluate_news_coverage(db, query_key, from, to).await?;
 	let total = stored_gdelt_links(query_key, from, to)
 		.count(db)
@@ -627,6 +672,7 @@ pub async fn read_news_summary(
 		.map_err(|error| error.to_string())?;
 	let items: Vec<_> = rows.into_iter().map(news_row_to_record).collect();
 	let sources = load_sources_by_slugs(db, &[SOURCE_GDELT_DOC.to_owned()]).await?;
+	verify_context_revision(db, revision).await?;
 
 	Ok(summarize_news_items(
 		query_key,
@@ -678,11 +724,10 @@ pub async fn ingest_usgs_events(
 	area: Option<UsgsRadiusFilter>,
 ) -> Result<u64, String> {
 	validate_context_window(from, to)?;
-	if area.is_some_and(|area| !exact_usgs_area(area)) {
-		return Err("USGS area requires coordinates to six decimals and a radius of 0.1–20,001.6 km to three decimals".to_owned());
-	}
-	if min_magnitude.is_some_and(|magnitude| !magnitude.is_finite()) {
-		return Err("USGS minimum magnitude must be finite".to_owned());
+	if !area.is_none_or(exact_usgs_area)
+		|| min_magnitude.is_some_and(|magnitude| !magnitude.is_finite())
+	{
+		return Err("USGS requires a finite minimum magnitude and, for a radius search, coordinates to six decimals and a radius of 0.1–20,001.6 km to three decimals".to_owned());
 	}
 	let mut offset = 1_u32;
 	let mut batches: Vec<(Vec<crate::usgs::ParsedUsgsEvent>, DateTime<Utc>)> = Vec::new();
@@ -903,66 +948,11 @@ pub async fn ingest_wikipedia_events(
 	validate_context_window(from, to)?;
 	let source = ensure_builtin_source(db, SOURCE_WIKIPEDIA_CURRENT_EVENTS).await?;
 	let days = dates_in_window(from, to);
-	let mut all_events = Vec::new();
-	let mut fetched_days = BTreeMap::new();
-	let mut gaps = Vec::new();
-
-	for day_chunk in days.chunks(crate::wikipedia::WIKIPEDIA_BATCH_SIZE) {
-		let titles: Vec<String> = day_chunk.iter().map(|&d| portal_page_title(d)).collect();
-		let url = build_wikitext_batch_url(&runtime.wikipedia_api_url, &titles)?;
-		let resp = runtime
-			.http
-			.get_cached(&url)
-			.await
-			.map_err(|e| format!("Wikipedia portal request failed: {e}"))?;
-		if resp.status != 200 {
-			return Err(format!(
-				"Unexpected Wikipedia portal HTTP status {}",
-				resp.status
-			));
-		}
-		let pages = parse_wikitext_batch_response(&resp.body, day_chunk)?;
-
-		for &date in day_chunk {
-			let Some((_, wikitext)) = pages.iter().find(|(page_date, _)| *page_date == date) else {
-				gaps.push(format!("{date}: daily revision missing or redirected"));
-				continue;
-			};
-			let events = parse_portal_day_wikitext(date, wikitext);
-			if !recognized_portal_day(wikitext, &events) {
-				gaps.push(format!("{date}: unrecognized daily listing"));
-				continue;
-			}
-			if date >= resp.fetched_at.date_naive() {
-				gaps.push(format!("{date}: fetched before the listing day closed"));
-			}
-			fetched_days.insert(date, resp.fetched_at);
-			all_events.extend(events);
-		}
-	}
-
-	// Batch-resolve coordinates for all linked Wikipedia place titles.
-	let place_titles = collect_candidate_place_titles(&all_events);
-	let mut coords: HashMap<String, WikiPlaceCoord> = HashMap::new();
-
-	for title_chunk in chunk_titles(&place_titles) {
-		let url = build_coordinates_batch_url(&runtime.wikipedia_api_url, &title_chunk)?;
-		let resp = runtime
-			.http
-			.get_cached(&url)
-			.await
-			.map_err(|e| format!("Wikipedia coordinates request failed: {e}"))?;
-		if resp.status != 200 {
-			return Err(format!(
-				"Unexpected Wikipedia GeoData HTTP status {}",
-				resp.status
-			));
-		}
-		let parsed_coords = parse_coordinates_batch_response(&resp.body)?;
-		coords.extend(parsed_coords);
-	}
-
-	attach_coordinates(&mut all_events, &coords);
+	let PortalCollection {
+		all_events,
+		fetched_days,
+		gaps,
+	} = fetch_portal_listings(runtime, &days).await?;
 
 	let located_count = all_events.iter().filter(|e| e.location.is_some()).count();
 	let earliest = all_events.iter().map(|e| e.occurred_at).min();
@@ -1030,6 +1020,84 @@ pub async fn ingest_wikipedia_events(
 	Ok(written)
 }
 
+struct PortalCollection {
+	all_events: Vec<ParsedWikipediaEvent>,
+	fetched_days: BTreeMap<NaiveDate, DateTime<Utc>>,
+	gaps: Vec<String>,
+}
+
+async fn fetch_portal_listings(
+	runtime: &ContextRuntime,
+	days: &[NaiveDate],
+) -> Result<PortalCollection, String> {
+	let mut all_events = Vec::new();
+	let mut fetched_days = BTreeMap::new();
+	let mut gaps = Vec::new();
+
+	for day_chunk in days.chunks(crate::wikipedia::WIKIPEDIA_BATCH_SIZE) {
+		let titles: Vec<String> = day_chunk.iter().map(|&d| portal_page_title(d)).collect();
+		let url = build_wikitext_batch_url(&runtime.wikipedia_api_url, &titles)?;
+		let resp = runtime
+			.http
+			.get_cached(&url)
+			.await
+			.map_err(|e| format!("Wikipedia portal request failed: {e}"))?;
+		if resp.status != 200 {
+			return Err(format!(
+				"Unexpected Wikipedia portal HTTP status {}",
+				resp.status
+			));
+		}
+		let pages = parse_wikitext_batch_response(&resp.body, day_chunk)?;
+
+		for &date in day_chunk {
+			let Some((_, wikitext)) = pages.iter().find(|(page_date, _)| *page_date == date) else {
+				gaps.push(format!("{date}: daily revision missing or redirected"));
+				continue;
+			};
+			let events = parse_portal_day_wikitext(date, wikitext);
+			if !recognized_portal_day(wikitext, &events) {
+				gaps.push(format!("{date}: unrecognized daily listing"));
+				continue;
+			}
+			if date >= resp.fetched_at.date_naive() {
+				gaps.push(format!("{date}: fetched before the listing day closed"));
+			}
+			fetched_days.insert(date, resp.fetched_at);
+			all_events.extend(events);
+		}
+	}
+
+	// Batch-resolve coordinates for all linked Wikipedia place titles.
+	let place_titles = collect_candidate_place_titles(&all_events);
+	let mut coords: HashMap<String, WikiPlaceCoord> = HashMap::new();
+
+	for title_chunk in chunk_titles(&place_titles) {
+		let url = build_coordinates_batch_url(&runtime.wikipedia_api_url, &title_chunk)?;
+		let resp = runtime
+			.http
+			.get_cached(&url)
+			.await
+			.map_err(|e| format!("Wikipedia coordinates request failed: {e}"))?;
+		if resp.status != 200 {
+			return Err(format!(
+				"Unexpected Wikipedia GeoData HTTP status {}",
+				resp.status
+			));
+		}
+		let parsed_coords = parse_coordinates_batch_response(&resp.body)?;
+		coords.extend(parsed_coords);
+	}
+
+	attach_coordinates(&mut all_events, &coords);
+
+	Ok(PortalCollection {
+		all_events,
+		fetched_days,
+		gaps,
+	})
+}
+
 /// Default list of event source slugs collected when no explicit subset is passed.
 pub const ALL_EVENT_SOURCES: [&str; 3] = [
 	SOURCE_USGS_EARTHQUAKES,
@@ -1063,7 +1131,8 @@ pub fn resolve_event_source_slug(name: &str) -> Result<&'static str, String> {
 ///
 /// # Errors
 ///
-/// Returns an error if any requested source fails to fetch or store.
+/// Returns an error for an invalid window or source selection. Source failures
+/// appear in the result and do not prevent other sources from being collected.
 pub async fn ingest_events_window(
 	db: &Db,
 	runtime: &ContextRuntime,
@@ -1090,27 +1159,34 @@ pub async fn ingest_events_window(
 	};
 
 	let mut by_source = BTreeMap::new();
+	let mut source_errors = BTreeMap::new();
 	let mut total = 0_u64;
 
 	for slug in &slugs {
-		let written = match *slug {
+		let result = match *slug {
 			SOURCE_USGS_EARTHQUAKES => {
-				ingest_usgs_events(db, runtime, from, to, min_magnitude, area).await?
+				ingest_usgs_events(db, runtime, from, to, min_magnitude, area).await
 			}
-			SOURCE_NASA_EONET => ingest_eonet_events(db, runtime, from, to).await?,
-			SOURCE_WIKIPEDIA_CURRENT_EVENTS => {
-				ingest_wikipedia_events(db, runtime, from, to).await?
-			}
-			_ => 0,
+			SOURCE_NASA_EONET => ingest_eonet_events(db, runtime, from, to).await,
+			SOURCE_WIKIPEDIA_CURRENT_EVENTS => ingest_wikipedia_events(db, runtime, from, to).await,
+			other => Err(format!("unknown event source {other}")),
 		};
-		by_source.insert((*slug).to_owned(), written);
-		total += written;
+		match result {
+			Ok(written) => {
+				by_source.insert((*slug).to_owned(), written);
+				total += written;
+			}
+			Err(error) => {
+				source_errors.insert((*slug).to_owned(), error);
+			}
+		}
 	}
 
 	Ok(EventCollectSummary {
 		events_written: total,
 		by_source,
 		steps_executed: slugs.len(),
+		source_errors,
 	})
 }
 
@@ -1150,85 +1226,10 @@ pub async fn ingest_news_window(
 		});
 	}
 
-	let mut pending = plan_gdelt_day_slices(from, to);
-	if pending.is_empty() {
-		return Err("GDELT collection requires at least one whole UTC second".to_owned());
-	}
-	pending.reverse();
-	let mut slices_executed = 0;
-	let mut articles = BTreeMap::new();
-
-	while let Some(slice) = pending.pop() {
-		let url = build_gdelt_artlist_url(
-			&runtime.gdelt_url,
-			query.trim(),
-			slice.start,
-			slice.end,
-			GDELT_MAX_RECORDS,
-		)?;
-		let response = if reuse {
-			runtime
-				.http
-				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-		} else {
-			runtime
-				.http
-				.get_fresh_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
-				.await
-		}
-		.map_err(|error| {
-			format!(
-				"GDELT slice {} through {} failed: {error}",
-				slice.start, slice.end
-			)
-		})?;
-		if response.status != 200 {
-			return Err(format!(
-				"Unexpected GDELT HTTP status {} for {}",
-				response.status, slice.start
-			));
-		}
-
-		if slice.start < response.fetched_at - Duration::days(90) {
-			return Err(format!(
-				"GDELT slice {} is outside the rolling index window at fetch time",
-				slice.start
-			));
-		}
-		if slice.end >= response.fetched_at {
-			return Err(format!(
-				"GDELT slice ending {} was fetched before it closed; refresh it with --force",
-				slice.end
-			));
-		}
-
-		slices_executed += 1;
-		let parsed = parse_gdelt_artlist_json(&response.body)?;
-		if parsed.len() >= GDELT_MAX_RECORDS as usize {
-			let Some((left, right)) = split_slice_in_half(slice) else {
-				return Err(format!(
-					"GDELT slice {} through {} still reached the record limit; collection was not published",
-					slice.start, slice.end
-				));
-			};
-			pending.push(right);
-			pending.push(left);
-			continue;
-		}
-
-		for article in parsed {
-			if article.first_seen_at < slice.start || article.first_seen_at > slice.end {
-				return Err(format!(
-					"GDELT returned an article outside the requested slice starting {}",
-					slice.start
-				));
-			}
-			articles
-				.entry(article.url.clone())
-				.or_insert((article, response.fetched_at));
-		}
-	}
+	let IndexedWindow {
+		articles,
+		slices_executed,
+	} = fetch_indexed_window(runtime, query, from, to, reuse).await?;
 
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
 	let source = ensure_builtin_source(&tx, SOURCE_GDELT_DOC).await?;
@@ -1292,5 +1293,128 @@ pub async fn ingest_news_window(
 		items_written: written,
 		slices_executed,
 		already_covered: false,
+	})
+}
+
+struct IndexedWindow {
+	articles: BTreeMap<String, (ParsedGdeltArticle, DateTime<Utc>)>,
+	slices_executed: usize,
+}
+
+async fn fetch_indexed_window(
+	runtime: &ContextRuntime,
+	query: &str,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+	reuse: bool,
+) -> Result<IndexedWindow, String> {
+	let mut pending = plan_gdelt_day_slices(from, to);
+	if pending.is_empty() {
+		return Err("GDELT collection requires at least one whole UTC second".to_owned());
+	}
+	pending.reverse();
+	let mut slices_executed = 0;
+	let mut articles = BTreeMap::new();
+
+	while let Some(slice) = pending.pop() {
+		let url = build_gdelt_artlist_url(
+			&runtime.gdelt_url,
+			query.trim(),
+			slice.start,
+			slice.end,
+			GDELT_MAX_RECORDS,
+		)?;
+		let response = if slice.start < Utc::now() - Duration::days(90) {
+			if !reuse {
+				return Err(format!(
+					"GDELT slice {} is outside the rolling index window; a live refresh would be incomplete",
+					slice.start
+				));
+			}
+			runtime
+				.http
+				.clone()
+				.offline()
+				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
+				.await
+				.map_err(|error| {
+					format!(
+						"GDELT slice {} is outside the rolling index window and has no reusable recording: {error}",
+						slice.start
+					)
+				})?
+		} else if reuse {
+			runtime
+				.http
+				.get_cached_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
+				.await
+				.map_err(|error| {
+					format!(
+						"GDELT slice {} through {} failed: {error}",
+						slice.start, slice.end
+					)
+				})?
+		} else {
+			runtime
+				.http
+				.get_fresh_bounded(&url, NEWS_MAX_RESPONSE_BYTES)
+				.await
+				.map_err(|error| {
+					format!(
+						"GDELT slice {} through {} failed: {error}",
+						slice.start, slice.end
+					)
+				})?
+		};
+		if response.status != 200 {
+			return Err(format!(
+				"Unexpected GDELT HTTP status {} for {}",
+				response.status, slice.start
+			));
+		}
+
+		if slice.start < response.fetched_at - Duration::days(90) {
+			return Err(format!(
+				"GDELT slice {} is outside the rolling index window at fetch time",
+				slice.start
+			));
+		}
+		if slice.end >= response.fetched_at {
+			return Err(format!(
+				"GDELT slice ending {} was fetched before it closed; refresh it with --force",
+				slice.end
+			));
+		}
+
+		slices_executed += 1;
+		let parsed = parse_gdelt_artlist_json(&response.body)?;
+		if parsed.len() >= GDELT_MAX_RECORDS as usize {
+			let Some((left, right)) = split_slice_in_half(slice) else {
+				return Err(format!(
+					"GDELT slice {} through {} still reached the record limit; collection was not published",
+					slice.start, slice.end
+				));
+			};
+			pending.push(right);
+			pending.push(left);
+			continue;
+		}
+
+		for article in parsed {
+			if article.first_seen_at < slice.start || article.first_seen_at > slice.end {
+				return Err(format!(
+					"GDELT returned an article outside the requested slice starting {}",
+					slice.start
+				));
+			}
+			articles
+				.entry(article.url.clone())
+				.or_insert((article, response.fetched_at));
+		}
+	}
+
+	Ok(IndexedWindow {
+		articles,
+		slices_executed,
 	})
 }

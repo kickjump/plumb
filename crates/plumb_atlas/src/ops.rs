@@ -113,12 +113,16 @@ pub async fn register_source(
 	cx: &rpc::MutationCx,
 	source: SourceRecord,
 ) -> rpc::Result<SourceRecord> {
-	if !matches!(
-		source.kind.as_str(),
-		"vector" | "terrain" | "imagery" | "events" | "news"
-	) {
+	if !matches!(source.kind.as_str(), "vector" | "terrain" | "imagery") {
 		return Err(rpc::Error::invalid(
-			"source kind must be one of `vector`, `terrain`, `imagery`, `events`, or `news`",
+			"public source registration accepts vector, terrain and imagery sources",
+		));
+	}
+	if crate::context_ingest::resolve_event_source_slug(&source.slug).is_ok()
+		|| source.slug == crate::gdelt::SOURCE_GDELT_DOC
+	{
+		return Err(rpc::Error::invalid(
+			"event and news catalogues are managed by the atlas",
 		));
 	}
 
@@ -156,7 +160,7 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 		slugs.insert(row.source_slug);
 	}
 
-	let events = crate::schema::AtlasEvent::query()
+	let events = crate::context_ingest::stored_events()
 		.filter(|row| row.location.intersects(&poly))
 		.limit(MAX_PAGE_LIMIT.into())
 		.all(cx.db())

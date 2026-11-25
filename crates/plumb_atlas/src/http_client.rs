@@ -170,6 +170,7 @@ type HostLastAttemptMap = Arc<Mutex<HashMap<String, HostAttemptSlot>>>;
 pub struct PoliteHttpClient {
 	client: Client,
 	config: HttpClientConfig,
+	offline: bool,
 	host_semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
 	host_min_intervals: Arc<Mutex<HashMap<String, Duration>>>,
 	host_last_attempt: HostLastAttemptMap,
@@ -214,6 +215,7 @@ impl PoliteHttpClient {
 		Ok(Self {
 			client,
 			config,
+			offline: false,
 			host_semaphores: Arc::new(Mutex::new(HashMap::new())),
 			host_min_intervals: Arc::new(Mutex::new(HashMap::new())),
 			host_last_attempt: Arc::new(Mutex::new(HashMap::new())),
@@ -221,8 +223,7 @@ impl PoliteHttpClient {
 		})
 	}
 
-	/// Creates a client with default polite settings, including GDELT's
-	/// documented 5-second request spacing.
+	/// Creates a client with ten-second spacing for event and news providers.
 	///
 	/// # Errors
 	///
@@ -253,6 +254,13 @@ impl PoliteHttpClient {
 	/// Returns the configured raw-response cache directory.
 	pub fn cache_dir(&self) -> &Path {
 		&self.config.cache_dir
+	}
+
+	/// Reads recorded raw responses and reports a cache miss without making a network request.
+	#[must_use]
+	pub fn offline(mut self) -> Self {
+		self.offline = true;
+		self
 	}
 
 	/// Returns the number of actual outbound network attempts issued by this client instance.
@@ -363,6 +371,11 @@ impl PoliteHttpClient {
 			&& max_bytes.is_none_or(|limit| hit.body.len() <= limit)
 		{
 			return Ok(hit);
+		}
+		if self.offline {
+			return Err(HttpError::Cache(format!(
+				"no reusable recorded response for {url}"
+			)));
 		}
 
 		let semaphore = self.host_semaphore(&host);

@@ -217,7 +217,6 @@ struct WikiQueryPayload {
 	normalized: Vec<WikiTitleMap>,
 	#[serde(default)]
 	redirects: Vec<WikiTitleMap>,
-	#[serde(default)]
 	pages: Vec<WikiPage>,
 }
 
@@ -435,17 +434,45 @@ pub fn parse_portal_day_wikitext(date: NaiveDate, wikitext: &str) -> Vec<ParsedW
 
 /// Checks that the current-events template and its listing format are recognizable.
 pub fn recognized_portal_day(wikitext: &str, events: &[ParsedWikipediaEvent]) -> bool {
-	wikitext.trim_start().starts_with("{{Current events")
-		&& (!events.is_empty()
-			|| wikitext.lines().all(|line| {
-				let line = line.trim();
-				line.is_empty()
-					|| line == "}}"
-					|| line.starts_with("{{Current events")
-					|| line.starts_with("<!--") && line.ends_with("-->")
-					|| extract_section_heading(line).is_some()
-					|| matches!(line, "|content=" | "|content =")
-			}))
+	let lines = portal_lines(wikitext);
+	lines
+		.first()
+		.is_some_and(|line| line.starts_with("{{Current events"))
+		&& lines.last().is_some_and(|line| line == "}}")
+		&& lines.iter().skip(1).all(|line| {
+			line == "}}"
+				|| extract_section_heading(line).is_some()
+				|| matches!(line.as_str(), "|content=" | "|content =")
+				|| (!events.is_empty() && line.starts_with('*'))
+		})
+}
+
+fn portal_lines(wikitext: &str) -> Vec<String> {
+	let mut lines = Vec::<String>::new();
+	let mut in_comment = false;
+	for raw in wikitext.lines() {
+		let line = raw.trim();
+		if in_comment || line.starts_with("<!--") {
+			in_comment = !line.contains("-->");
+			continue;
+		}
+		if line.is_empty() {
+			continue;
+		}
+		if raw.starts_with(char::is_whitespace)
+			&& !line.starts_with(['*', '{', '}', '|', '#', '<'])
+			&& extract_section_heading(line).is_none()
+			&& let Some(previous) = lines
+				.last_mut()
+				.filter(|previous| previous.starts_with('*'))
+		{
+			previous.push(' ');
+			previous.push_str(line);
+		} else {
+			lines.push(line.to_owned());
+		}
+	}
+	lines
 }
 
 type RawPortalBullet = (String, Vec<(String, Vec<String>)>, String);
@@ -454,7 +481,7 @@ fn collect_portal_bullets(wikitext: &str) -> Vec<RawPortalBullet> {
 	let mut current_section = String::new();
 	let mut stack: Vec<(usize, String, Vec<String>)> = Vec::new();
 	let mut raw_bullets = Vec::new();
-	let lines: Vec<&str> = wikitext.lines().collect();
+	let lines = portal_lines(wikitext);
 
 	for (idx, line) in lines.iter().enumerate() {
 		let trimmed = line.trim();
