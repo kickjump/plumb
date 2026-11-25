@@ -33,6 +33,10 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
 }
 
+#plumb-investigation [data-testid="sheet"] button[data-testid*="-preset-"] {
+	padding-inline: 4px;
+}
+
 [data-testid="map-pin"] {
 	visibility: hidden;
 	white-space: nowrap;
