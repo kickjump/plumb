@@ -4,6 +4,7 @@
 //! so query, mutation, and sign-in requests have somewhere to run. Only the
 //! native Wasm guest builds it.
 
+use std::cell::Cell;
 use std::cell::RefCell;
 
 use futures::executor::LocalPool;
@@ -17,6 +18,7 @@ use tests::guest;
 thread_local! {
 	static POOL: RefCell<LocalPool> = RefCell::new(LocalPool::new());
 	static SPAWNER: LocalSpawner = POOL.with_borrow(LocalPool::spawner);
+	static QUEUED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
@@ -29,8 +31,7 @@ impl any_spawner::CustomExecutor for Pool {
 	}
 
 	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
-		// Only fails once the pool is gone, when nothing runs any more.
-		let _ = SPAWNER.with(|spawner| spawner.spawn_local(task));
+		enqueue(task);
 	}
 
 	fn poll_local(&self) {}
@@ -45,11 +46,24 @@ pub fn start() {
 	let _ = any_spawner::Executor::init_local_custom_executor(Pool);
 }
 
+fn enqueue(task: impl Future<Output = ()> + 'static) {
+	// Only fails once the pool is gone, when nothing runs any more.
+	if SPAWNER.with(|spawner| spawner.spawn_local(task)).is_ok() {
+		QUEUED.set(true);
+	}
+}
+
 /// Gives query tasks and the SDK's guest tasks their turn after a host wake.
-/// The SDK's poll also settles the view.
+/// The SDK also settles the view, which can enqueue the first work for a screen.
 pub fn poll() {
-	POOL.with_borrow_mut(LocalPool::run_until_stalled);
-	guest::poll();
+	loop {
+		POOL.with_borrow_mut(LocalPool::run_until_stalled);
+		QUEUED.set(false);
+		guest::poll();
+		if !QUEUED.get() {
+			break;
+		}
+	}
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -90,11 +104,9 @@ mod tests {
 			let sdk = Rc::clone(&sdk);
 			async move { sdk.set(wait.await.unwrap()) }
 		});
-		SPAWNER.with(|spawner| {
+		enqueue({
 			let query = Rc::clone(&query);
-			spawner
-				.spawn_local(async move { query.set(query_wait.await.unwrap()) })
-				.unwrap();
+			async move { query.set(query_wait.await.unwrap()) }
 		});
 		poll();
 		assert_eq!((sdk.get(), query.get()), (0, 0));
@@ -103,5 +115,23 @@ mod tests {
 		query_reply.send(9).unwrap();
 		poll();
 		assert_eq!((sdk.get(), query.get()), (7, 9));
+	}
+
+	#[test]
+	fn work_started_by_the_sdk_turn_does_not_need_an_extra_host_wake() {
+		let (reply, wait) = oneshot::channel::<()>();
+		let submitted = Rc::new(Cell::new(false));
+		guest::spawn({
+			let submitted = Rc::clone(&submitted);
+			async move {
+				wait.await.unwrap();
+				enqueue(async move { submitted.set(true) });
+			}
+		});
+		poll();
+		assert!(!submitted.get());
+		reply.send(()).unwrap();
+		poll();
+		assert!(submitted.get());
 	}
 }
