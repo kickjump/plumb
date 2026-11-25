@@ -70,7 +70,7 @@ pub(super) fn heading(text: String, size: u32, level: u32) -> Element {
 }
 
 fn letter(text: String, size: u32, colour: Token) -> Element {
-	let Some((drawing, width, height)) = drawing(&text, size, colour) else {
+	let Some((paths, width, height)) = outlines(&text, size) else {
 		return Text(text).class(format!(
 			"text-[{}px] font-semibold {}",
 			size * 84 / 100,
@@ -84,17 +84,34 @@ fn letter(text: String, size: u32, colour: Token) -> Element {
 		))
 		.role(leptoskit::native::Role::Img)
 		.aria_label(text)
-		.child(layer(&drawing))
+		.children(
+			paths
+				.into_iter()
+				.filter(|path| !path.is_empty())
+				.map(|path| {
+					let tone = ink::tone(colour);
+					let mut drawing = InkDrawing::new(width, height, InkScaling::Fit);
+					drawing.push_fill(path.clone(), tone);
+					drawing.push_stroke(path, tone, size as f32 * 0.05);
+					layer(&drawing)
+				}),
+		)
 }
 
-fn drawing(text: &str, size: u32, colour: Token) -> Option<(InkDrawing, f64, f64)> {
+fn outlines(text: &str, size: u32) -> Option<(Vec<String>, f64, f64)> {
 	let scale = f64::from(size) / 1000.0;
+	let mut paths = Vec::new();
 	let mut data = String::new();
 	let mut advance = 32.0;
 	let seed = ink::seed(text) as usize;
 	for (index, c) in text.chars().enumerate() {
 		let outlines = glyphs::outlines(c)?;
 		let (width, path) = outlines[(seed + index) % outlines.len()];
+		// The native bridge caps each node's serialized properties at 64 KiB.
+		// Split at glyph boundaries, leaving headroom for encoding both paints.
+		if cfg!(feature = "native") && data.len() > 4096 {
+			paths.push(std::mem::take(&mut data));
+		}
 		let mut words = path.split_whitespace();
 		while let Some(command) = words.next() {
 			let pairs = match command {
@@ -119,12 +136,6 @@ fn drawing(text: &str, size: u32, colour: Token) -> Option<(InkDrawing, f64, f64
 		advance += f64::from(width) * 0.92 - 10.0;
 	}
 
-	let width = (advance + 24.0) * scale;
-	let height = 1200.0 * scale;
-	let mut drawing = InkDrawing::new(width, height, InkScaling::Fit);
-	let colour = ink::tone(colour);
-	drawing.push_fill(data.clone(), colour);
-	drawing.push_stroke(data, colour, size as f32 * 0.05);
-
-	Some((drawing, width, height))
+	paths.push(data);
+	Some((paths, (advance + 24.0) * scale, 1200.0 * scale))
 }
