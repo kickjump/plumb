@@ -82,7 +82,7 @@ pub(crate) fn stop_label(label: String, selected: bool) -> Element {
 }
 
 pub(crate) fn citation_label(title: String) -> Element {
-	CopyText(title).class("underline")
+	CopyText(title).class("font-semibold")
 }
 
 pub(crate) fn notice(text: &'static str) -> Element {

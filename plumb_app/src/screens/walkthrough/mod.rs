@@ -641,8 +641,8 @@ mod tests {
 				.len(),
 			2
 		);
-		tester.get_by_text(row).unwrap();
-		assert!(!tester.get_all_by_label(source).unwrap().is_empty());
+		tester.get_by_text(&row).unwrap();
+		assert!(!tester.get_all_by_label(&source).unwrap().is_empty());
 		tester.get_by_text(NO_CONTRARY_EVIDENCE_NOTE).unwrap();
 	}
 
