@@ -34,6 +34,7 @@ use plumb_atlas::events::CoverageStatus;
 use plumb_atlas::events::EventKind;
 use plumb_atlas::events::EventTimeline;
 use plumb_atlas::events::EventsPage;
+use plumb_atlas::events::NewsCursor;
 use plumb_atlas::events::NewsItemRecord;
 use plumb_atlas::events::NewsPage;
 use plumb_atlas::events::NewsSummary;
@@ -944,35 +945,7 @@ async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() 
 	assert_eq!(summary.groups[0].item_count, 3);
 	assert_eq!(summary.groups[0].distinct_domains, 3);
 
-	let (status, body) = rpc_post(
-		service_addr,
-		"stored_news_for_query",
-		json!({ "query": "Starship", "from": from, "to": to, "limit": 3 }),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let first: NewsPage = serde_json::from_str(&body).unwrap();
-	assert!(first.has_more);
-	assert!(first.items.iter().all(|item| item.published_at.is_none()));
-	let cursor = first.next.clone();
-	insert_link(&db, "https://new.test/after-page-one", to).await;
-
-	let (status, body) = rpc_post(
-		service_addr,
-		"stored_news_for_query",
-		json!({ "query": "  starship  ", "from": from, "to": to, "limit": 3, "after": first.next }),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let second: NewsPage = serde_json::from_str(&body).unwrap();
-	assert_eq!(second.items.len(), 3);
-	assert!(!second.has_more);
-	assert!(
-		first
-			.items
-			.iter()
-			.all(|item| second.items.iter().all(|other| item.url != other.url))
-	);
+	let cursor = verify_stored_news_pages(service_addr, &db, from, to).await;
 	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
 	ingest_news_window(&db, &runtime, "Another story", from, to, true)
 		.await
@@ -1002,6 +975,44 @@ async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() 
 	] {
 		assert!(sources.iter().any(|source| source.slug == expected));
 	}
+}
+
+async fn verify_stored_news_pages(
+	service_addr: SocketAddr,
+	db: &Db,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
+) -> NewsCursor {
+	let (status, body) = rpc_post(
+		service_addr,
+		"stored_news_for_query",
+		json!({ "query": "Starship", "from": from, "to": to, "limit": 3 }),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let first: NewsPage = serde_json::from_str(&body).unwrap();
+	assert!(first.has_more);
+	assert!(first.items.iter().all(|item| item.published_at.is_none()));
+	let cursor = first.next.expect("first page has a continuation cursor");
+	insert_link(db, "https://new.test/after-page-one", to).await;
+
+	let (status, body) = rpc_post(
+		service_addr,
+		"stored_news_for_query",
+		json!({ "query": "  starship  ", "from": from, "to": to, "limit": 3, "after": cursor }),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let second: NewsPage = serde_json::from_str(&body).unwrap();
+	assert_eq!(second.items.len(), 3);
+	assert!(!second.has_more);
+	assert!(
+		first
+			.items
+			.iter()
+			.all(|item| second.items.iter().all(|other| item.url != other.url))
+	);
+	cursor
 }
 
 async fn insert_link(db: &Db, url: &str, first_seen_at: DateTime<Utc>) {

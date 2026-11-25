@@ -770,14 +770,14 @@ mod tests {
 			.find_map(|line| line.strip_prefix("cargo xtask atlas collect-events "))
 			.unwrap();
 		let pairs: Vec<_> = args.split_whitespace().collect();
+		let (pairs, remainder) = pairs.as_chunks::<2>();
+		assert!(
+			remainder.is_empty(),
+			"each option in the example needs a value"
+		);
 		let flags = pairs
-			.chunks_exact(2)
-			.map(|pair| {
-				(
-					pair[0].trim_start_matches("--").to_owned(),
-					pair[1].to_owned(),
-				)
-			})
+			.iter()
+			.map(|&[name, value]| (name.trim_start_matches("--").to_owned(), value.to_owned()))
 			.collect();
 		let from = parse_timestamp_start(require_flag(&flags, "from").unwrap()).unwrap();
 		let to = parse_timestamp_end(require_flag(&flags, "to").unwrap()).unwrap();

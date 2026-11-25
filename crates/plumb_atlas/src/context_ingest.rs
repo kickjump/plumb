@@ -75,6 +75,7 @@ use crate::types::BBox;
 use crate::types::CoverageEntry;
 use crate::types::SourceRecord;
 use crate::usgs::DEFAULT_USGS_URL;
+use crate::usgs::ParsedUsgsEvent;
 use crate::usgs::SOURCE_USGS_EARTHQUAKES;
 use crate::usgs::USGS_MAX_PAGE_LIMIT;
 use crate::usgs::UsgsRadiusFilter;
@@ -741,51 +742,9 @@ pub async fn ingest_usgs_events(
 	if request_end < from {
 		return Ok(0);
 	}
-	let mut offset = 1_u32;
-	let mut batches: Vec<(Vec<crate::usgs::ParsedUsgsEvent>, DateTime<Utc>)> = Vec::new();
-	let mut covered_through = request_end;
-	let mut seen = BTreeSet::new();
+	let (pages, covered_through) =
+		fetch_usgs_pages(runtime, from, request_end, min_magnitude, area).await?;
 
-	loop {
-		let url = build_usgs_query_url(
-			&runtime.usgs_url,
-			from,
-			request_end,
-			min_magnitude,
-			area,
-			USGS_MAX_PAGE_LIMIT,
-			offset,
-		)?;
-		let resp = runtime
-			.http
-			.get_cached(&url)
-			.await
-			.map_err(|e| format!("USGS request failed: {e}"))?;
-		let parsed = match resp.status {
-			200 => parse_usgs_geojson(&resp.body)?,
-			204 => Vec::new(),
-			status => return Err(format!("Unexpected USGS HTTP status {status}")),
-		};
-		let page_len = parsed.len();
-		covered_through = observed_through(covered_through, resp.fetched_at);
-
-		for ev in &parsed {
-			if !seen.insert(ev.source_event_id.clone()) {
-				return Err(
-					"USGS result changed or repeated during pagination; collect a shorter window"
-						.to_owned(),
-				);
-			}
-		}
-		batches.push((parsed, resp.fetched_at));
-
-		if page_len < USGS_MAX_PAGE_LIMIT as usize {
-			break;
-		}
-		offset = offset
-			.checked_add(USGS_MAX_PAGE_LIMIT)
-			.ok_or_else(|| "USGS offset overflow; collect a shorter window".to_owned())?;
-	}
 	if covered_through < from {
 		return Ok(0);
 	}
@@ -795,8 +754,8 @@ pub async fn ingest_usgs_events(
 	let mut total_written = 0_u64;
 	let mut earliest: Option<DateTime<Utc>> = None;
 
-	for (parsed, fetched_at) in batches {
-		for ev in parsed
+	for UsgsPage { events, fetched_at } in pages {
+		for ev in events
 			.into_iter()
 			.filter(|event| (from..=covered_through).contains(&event.occurred_at))
 		{
@@ -849,6 +808,68 @@ pub async fn ingest_usgs_events(
 
 	tx.commit().await.map_err(|e| e.to_string())?;
 	Ok(total_written)
+}
+
+struct UsgsPage {
+	events: Vec<ParsedUsgsEvent>,
+	fetched_at: DateTime<Utc>,
+}
+
+async fn fetch_usgs_pages(
+	runtime: &ContextRuntime,
+	from: DateTime<Utc>,
+	request_end: DateTime<Utc>,
+	min_magnitude: Option<f64>,
+	area: Option<UsgsRadiusFilter>,
+) -> Result<(Vec<UsgsPage>, DateTime<Utc>), String> {
+	let mut offset = 1_u32;
+	let mut pages = Vec::new();
+	let mut covered_through = request_end;
+	let mut seen = BTreeSet::new();
+
+	loop {
+		let url = build_usgs_query_url(
+			&runtime.usgs_url,
+			from,
+			request_end,
+			min_magnitude,
+			area,
+			USGS_MAX_PAGE_LIMIT,
+			offset,
+		)?;
+		let resp = runtime
+			.http
+			.get_cached(&url)
+			.await
+			.map_err(|e| format!("USGS request failed: {e}"))?;
+		let events = match resp.status {
+			200 => parse_usgs_geojson(&resp.body)?,
+			204 => Vec::new(),
+			status => return Err(format!("Unexpected USGS HTTP status {status}")),
+		};
+		let page_len = events.len();
+		covered_through = observed_through(covered_through, resp.fetched_at);
+
+		for event in &events {
+			if !seen.insert(event.source_event_id.clone()) {
+				return Err(
+					"USGS result changed or repeated during pagination; collect a shorter window"
+						.to_owned(),
+				);
+			}
+		}
+		pages.push(UsgsPage {
+			events,
+			fetched_at: resp.fetched_at,
+		});
+
+		if page_len < USGS_MAX_PAGE_LIMIT as usize {
+			return Ok((pages, covered_through));
+		}
+		offset = offset
+			.checked_add(USGS_MAX_PAGE_LIMIT)
+			.ok_or_else(|| "USGS offset overflow; collect a shorter window".to_owned())?;
+	}
 }
 
 fn usgs_coverage_note(

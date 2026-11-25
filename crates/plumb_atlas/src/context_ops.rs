@@ -20,6 +20,8 @@ use std::collections::BTreeSet;
 use chrono::DateTime;
 use chrono::Utc;
 #[cfg(feature = "service")]
+use leptoskit_db::Read;
+#[cfg(feature = "service")]
 use leptoskit_db::geo::Geography;
 #[cfg(feature = "service")]
 use leptoskit_db::geo::Meters;
@@ -70,6 +72,8 @@ use crate::events::NearbyEvent;
 use crate::events::NewsCursor;
 use crate::events::NewsPage;
 use crate::events::NewsSummary as NewsSummaryReport;
+#[cfg(feature = "service")]
+use crate::events::WindowCoverage;
 #[cfg(feature = "service")]
 use crate::events::validate_context_window;
 #[cfg(feature = "service")]
@@ -141,7 +145,7 @@ pub async fn events_nearby(
 		.filter(|k| !k.is_empty())
 		.map(|list| list.into_iter().map(|k| k.as_str().to_owned()).collect());
 
-	let mut rows = stored_events()
+	let rows = stored_events()
 		.filter(|row| {
 			let mut expr = row.location.within_distance(&here, Meters(radius_m))
 				& row.occurred_at.gte(from)
@@ -176,6 +180,17 @@ pub async fn events_nearby(
 		.all(cx.db())
 		.await?;
 
+	shape_nearby_page(cx.db(), rows, limit, revision, coverage).await
+}
+
+#[cfg(feature = "service")]
+async fn shape_nearby_page(
+	db: &impl Read,
+	mut rows: Vec<(AtlasEvent, Meters)>,
+	limit: u32,
+	revision: u64,
+	coverage: WindowCoverage,
+) -> rpc::Result<EventsPage> {
 	let has_more = rows.len() > limit as usize;
 	rows.truncate(limit as usize);
 	let next = rows.last().filter(|_| has_more).map(|(row, distance)| {
@@ -200,11 +215,11 @@ pub async fn events_nearby(
 	}
 
 	let slug_list: Vec<String> = slugs.into_iter().collect();
-	let source_map = load_sources_by_slugs(cx.db(), &slug_list)
+	let source_map = load_sources_by_slugs(db, &slug_list)
 		.await
 		.map_err(rpc::Error::server)?;
 
-	verify_context_revision(cx.db(), revision)
+	verify_context_revision(db, revision)
 		.await
 		.map_err(rpc::Error::server)?;
 	Ok(EventsPage {
