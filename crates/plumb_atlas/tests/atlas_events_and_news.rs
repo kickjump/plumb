@@ -880,6 +880,8 @@ async fn events_and_news_background_jobs_resume_after_midway_failure() {
 			.any(|j| format!("{:?}", j.state) != "Done"),
 		"news job must not be Done immediately after midway crash"
 	);
+	// Atomic publication: no half-finished news rows are visible before the final publish step.
+	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
 
 	jobs.advance(Duration::from_secs(65)).await;
 	jobs.run_jobs_until_idle().await;
@@ -920,4 +922,111 @@ async fn events_and_news_background_jobs_resume_after_midway_failure() {
 		to: ts("2026-11-14T23:59:59Z"),
 		runtime_key: None,
 	};
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_pull_through_enforces_bounds_and_cooldown() {
+	let temp = tempfile::tempdir().expect("tempdir");
+	let (mock_addr, mock_state) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(mock_addr, temp.path());
+	let rt_key = format!("news-bounds-{}", uuid::Uuid::new_v4());
+	register_context_runtime(rt_key.clone(), runtime);
+
+	let db = test_db().await;
+	let service_addr = start_atlas_http(db.clone(), temp.path()).await;
+
+	// 1. Oversized query (> 120 chars) rejected before touching upstream.
+	let long_query = "a".repeat(121);
+	let (status, _body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": long_query,
+			"from": "2026-11-13T00:00:00Z",
+			"to": "2026-11-14T23:59:59Z",
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_ne!(status, 200);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+
+	// 2. Oversized pull-through window (> 14 days) rejected before touching upstream.
+	let (status, _body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": "Starship",
+			"from": "2026-10-01T00:00:00Z",
+			"to": "2026-11-15T23:59:59Z",
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_ne!(status, 200);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+
+	// 3. Oversized pagination offset (> 10,000) rejected before touching upstream.
+	let (status, _body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": "Starship",
+			"from": "2026-11-13T00:00:00Z",
+			"to": "2026-11-14T23:59:59Z",
+			"offset": 10_001,
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_ne!(status, 200);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 0);
+
+	// 4. Valid 2-day pull-through fetch succeeds and commits rows + coverage atomically.
+	let (status, body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": "Starship",
+			"from": "2026-11-13T00:00:00Z",
+			"to": "2026-11-14T23:59:59Z",
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let fetched_hits = mock_state.gdelt_hits.load(Ordering::SeqCst);
+	assert_eq!(fetched_hits, 2);
+
+	// 5. Repeat of the covered window serves from SQLite with 0 upstream hits (not blocked by cooldown).
+	let (status, body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": "Starship",
+			"from": "2026-11-13T00:00:00Z",
+			"to": "2026-11-14T23:59:59Z",
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let cached: NewsPage = serde_json::from_str(&body).unwrap();
+	assert!(!cached.fetched_from_upstream);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), fetched_hits);
+
+	// 6. Immediate uncollected window for the SAME query is blocked by the 300s cooldown with 0 hits.
+	let (status, _body) = rpc_post(
+		service_addr,
+		"news_for_query",
+		json!({
+			"query": "Starship",
+			"from": "2026-11-15T00:00:00Z",
+			"to": "2026-11-16T23:59:59Z",
+			"runtime_key": rt_key,
+		}),
+	)
+	.await;
+	assert_ne!(status, 200);
+	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), fetched_hits);
 }

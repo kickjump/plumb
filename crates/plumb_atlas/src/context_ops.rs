@@ -21,8 +21,12 @@
 use std::collections::BTreeMap;
 #[cfg(feature = "service")]
 use std::collections::BTreeSet;
+#[cfg(feature = "service")]
+use std::sync::OnceLock;
 
 use chrono::DateTime;
+#[cfg(feature = "service")]
+use chrono::Duration;
 use chrono::Utc;
 #[cfg(feature = "service")]
 use leptoskit_db::geo::Geography;
@@ -31,6 +35,10 @@ use leptoskit_db::geo::Meters;
 #[cfg(feature = "service")]
 use leptoskit_db::geo::Point;
 use leptoskit_rpc as rpc;
+#[cfg(feature = "service")]
+use tokio::sync::Mutex;
+#[cfg(feature = "service")]
+use tokio::sync::Semaphore;
 
 #[cfg(feature = "service")]
 use crate::context_ingest::ALL_EVENT_SOURCES;
@@ -39,17 +47,21 @@ use crate::context_ingest::ContextRuntime;
 #[cfg(feature = "service")]
 use crate::context_ingest::LAYER_EVENTS_PREFIX;
 #[cfg(feature = "service")]
+use crate::context_ingest::check_news_pull_through_guard;
+#[cfg(feature = "service")]
 use crate::context_ingest::evaluate_events_coverage;
 #[cfg(feature = "service")]
 use crate::context_ingest::evaluate_news_coverage;
 #[cfg(feature = "service")]
 use crate::context_ingest::event_row_to_record;
 #[cfg(feature = "service")]
-use crate::context_ingest::fetch_gdelt_window_articles;
+use crate::context_ingest::fetch_gdelt_slice_articles;
+#[cfg(feature = "service")]
+use crate::context_ingest::fetch_gdelt_window_articles_bounded;
 #[cfg(feature = "service")]
 use crate::context_ingest::ingest_eonet_events;
 #[cfg(feature = "service")]
-use crate::context_ingest::ingest_gdelt_slice;
+use crate::context_ingest::ingest_news_window;
 #[cfg(feature = "service")]
 use crate::context_ingest::ingest_usgs_events;
 #[cfg(feature = "service")]
@@ -61,9 +73,11 @@ use crate::context_ingest::news_coverage_layer;
 #[cfg(feature = "service")]
 use crate::context_ingest::news_row_to_record;
 #[cfg(feature = "service")]
-use crate::context_ingest::persist_news_batch_in_tx;
+use crate::context_ingest::persist_pull_through_news_batch_in_tx;
 #[cfg(feature = "service")]
 use crate::context_ingest::resolve_event_source_slug;
+#[cfg(feature = "service")]
+use crate::context_ingest::validate_news_query;
 #[cfg(feature = "service")]
 use crate::eonet::SOURCE_NASA_EONET;
 #[cfg(feature = "service")]
@@ -73,6 +87,8 @@ use crate::events::EVENT_QUERY_DEFAULT_LIMIT;
 #[cfg(feature = "service")]
 use crate::events::EVENT_QUERY_MAX_LIMIT;
 #[cfg(feature = "service")]
+use crate::events::EVENT_QUERY_MAX_OFFSET;
+#[cfg(feature = "service")]
 use crate::events::EventDayCount;
 use crate::events::EventKind;
 use crate::events::EventTimeline;
@@ -80,9 +96,19 @@ use crate::events::EventsPage;
 #[cfg(feature = "service")]
 use crate::events::NEWS_EPISTEMIC_NOTE;
 #[cfg(feature = "service")]
+use crate::events::NEWS_PULL_THROUGH_MAX_CONCURRENT;
+#[cfg(feature = "service")]
+use crate::events::NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL;
+#[cfg(feature = "service")]
+use crate::events::NEWS_PULL_THROUGH_MAX_UPSTREAM_PAGES;
+#[cfg(feature = "service")]
+use crate::events::NEWS_PULL_THROUGH_MAX_WINDOW_DAYS;
+#[cfg(feature = "service")]
 use crate::events::NEWS_QUERY_DEFAULT_LIMIT;
 #[cfg(feature = "service")]
 use crate::events::NEWS_QUERY_MAX_LIMIT;
+#[cfg(feature = "service")]
+use crate::events::NEWS_QUERY_MAX_OFFSET;
 #[cfg(feature = "service")]
 use crate::events::NearbyEvent;
 #[cfg(feature = "service")]
@@ -91,11 +117,7 @@ use crate::events::NewsPage;
 use crate::events::NewsSummary as NewsSummaryReport;
 use crate::events::UpsertNewsItemParams;
 #[cfg(feature = "service")]
-use crate::events::normalize_query_key;
-#[cfg(feature = "service")]
 use crate::events::summarize_news_items;
-#[cfg(feature = "service")]
-use crate::events::world_bbox;
 #[cfg(feature = "service")]
 use crate::gdelt::SOURCE_GDELT_DOC;
 #[cfg(feature = "service")]
@@ -103,11 +125,7 @@ use crate::gdelt::plan_gdelt_day_slices;
 #[cfg(feature = "service")]
 use crate::ingest::AtlasRuntime;
 #[cfg(feature = "service")]
-use crate::ingest::ensure_builtin_source;
-#[cfg(feature = "service")]
 use crate::ingest::load_sources_by_slugs;
-#[cfg(feature = "service")]
-use crate::ingest::record_coverage;
 #[cfg(feature = "service")]
 use crate::schema::AtlasEvent;
 #[cfg(feature = "service")]
@@ -122,6 +140,37 @@ use crate::wikipedia::SOURCE_WIKIPEDIA_CURRENT_EVENTS;
 
 /// Maximum allowed radius in kilometres for spatial event queries (covers the entire globe).
 pub const MAX_EVENT_RADIUS_KM: f64 = 20_050.0;
+
+#[cfg(feature = "service")]
+const NEWS_GATE_SLOTS: usize = 16;
+
+#[cfg(feature = "service")]
+struct NewsPullThroughLimiter {
+	active: Semaphore,
+	in_flight: [Mutex<()>; NEWS_GATE_SLOTS],
+}
+
+#[cfg(feature = "service")]
+impl NewsPullThroughLimiter {
+	fn gate(&self, query_key: &str) -> &Mutex<()> {
+		let mut hash = 0_usize;
+		for byte in query_key.as_bytes() {
+			hash = hash.wrapping_mul(31).wrapping_add(usize::from(*byte));
+		}
+		&self.in_flight[hash % NEWS_GATE_SLOTS]
+	}
+}
+
+#[cfg(feature = "service")]
+fn news_pull_through_limiter() -> &'static NewsPullThroughLimiter {
+	static LIMITER: OnceLock<NewsPullThroughLimiter> = OnceLock::new();
+	LIMITER.get_or_init(|| {
+		NewsPullThroughLimiter {
+			active: Semaphore::new(NEWS_PULL_THROUGH_MAX_CONCURRENT),
+			in_flight: std::array::from_fn(|_| Mutex::new(())),
+		}
+	})
+}
 
 /// Returns dated events within `radius_km` of `(lat, lon)` and inside the
 /// inclusive time window `[from, to]`, filterable by kind, source, and minimum
@@ -154,11 +203,11 @@ pub async fn events_nearby(
 ) -> rpc::Result<EventsPage> {
 	validate_point_and_radius(lat, lon, radius_km)?;
 	validate_window(from, to)?;
+	let offset = validate_offset(offset, EVENT_QUERY_MAX_OFFSET)?;
 
 	let limit = limit
 		.unwrap_or(EVENT_QUERY_DEFAULT_LIMIT)
 		.clamp(1, EVENT_QUERY_MAX_LIMIT);
-	let offset = offset.unwrap_or(0);
 	let here = Geography(Point::new(lon, lat));
 	let radius_m = radius_km * 1_000.0;
 	let kind_strings: Option<Vec<String>> = kinds
@@ -391,15 +440,12 @@ pub async fn stored_news_for_query(
 	#[serde(default)] offset: Option<u32>,
 ) -> rpc::Result<NewsPage> {
 	validate_window(from, to)?;
-	let query_key = normalize_query_key(&query);
-	if query_key.is_empty() {
-		return Err(rpc::Error::invalid("`query` must not be empty"));
-	}
+	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
+	let offset = validate_offset(offset, NEWS_QUERY_MAX_OFFSET)?;
 
 	let limit = limit
 		.unwrap_or(NEWS_QUERY_DEFAULT_LIMIT)
 		.clamp(1, NEWS_QUERY_MAX_LIMIT);
-	let offset = offset.unwrap_or(0);
 
 	let mut rows = AtlasNewsItem::query()
 		.filter(|row| {
@@ -454,8 +500,19 @@ pub async fn stored_news_for_query(
 	})
 }
 
+/// Internal query used by [`news_for_query`] to check database budget and
+/// per-query re-fetch cooldown before contacting upstream.
+#[rpc::query(service = "atlas")]
+pub async fn check_news_pull_through(cx: &rpc::QueryCx, query: String) -> rpc::Result<()> {
+	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
+	check_news_pull_through_guard(cx.db(), &query_key)
+		.await
+		.map_err(rpc::Error::invalid)
+}
+
 /// Internal mutation used by [`news_for_query`] to commit fetched news items
-/// and their coverage record inside one database transaction.
+/// and their coverage record inside one database transaction, enforcing the
+/// pull-through item and database budget caps.
 #[rpc::mutation(service = "atlas")]
 pub async fn store_news_batch(
 	cx: &rpc::MutationCx,
@@ -465,9 +522,16 @@ pub async fn store_news_batch(
 	items: Vec<UpsertNewsItemParams>,
 	slices_executed: u32,
 ) -> rpc::Result<u64> {
-	persist_news_batch_in_tx(cx.tx(), &query, from, to, items, slices_executed as usize)
-		.await
-		.map_err(rpc::Error::server)
+	persist_pull_through_news_batch_in_tx(
+		cx.tx(),
+		&query,
+		from,
+		to,
+		items,
+		slices_executed as usize,
+	)
+	.await
+	.map_err(rpc::Error::invalid)
 }
 
 /// Returns news items about `query` within `[from, to]`, bounded and paginated.
@@ -475,6 +539,15 @@ pub async fn store_news_batch(
 /// source (GDELT DOC 2.0) and stores the links and metadata (never full text)
 /// in the atlas; subsequent requests serve directly from SQLite with zero
 /// network requests.
+///
+/// Bounded against unbounded upstream or storage growth:
+/// - `query` must be 1..=120 chars with no control characters;
+/// - `offset` must be <= 10,000 and `limit` is clamped to 1..=1,000;
+/// - pull-through windows are capped at 14 days (and not beyond `now + 1 day`);
+/// - at most 20 upstream pages (4 MiB each) and 5,000 items per pull-through call;
+/// - at most 2 concurrent pull-through fetches, coalesced per normalized query;
+/// - 300-second cooldown before an uncollected window for the same query may re-fetch;
+/// - global stored news budget of 50,000 items.
 ///
 /// **Epistemic caveat:** A news item's existence is evidence that something was
 /// published, not that it happened.
@@ -489,10 +562,8 @@ pub async fn news_for_query(
 	#[serde(default)] runtime_key: Option<String>,
 ) -> rpc::Result<NewsPage> {
 	validate_window(from, to)?;
-	let query_key = normalize_query_key(&query);
-	if query_key.is_empty() {
-		return Err(rpc::Error::invalid("`query` must not be empty"));
-	}
+	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
+	let _ = validate_offset(offset, NEWS_QUERY_MAX_OFFSET)?;
 
 	let existing = cx
 		.query(StoredNewsForQuery {
@@ -508,10 +579,47 @@ pub async fn news_for_query(
 		return Ok(existing);
 	}
 
+	validate_news_pull_through_window(from, to)?;
+
+	let limiter = news_pull_through_limiter();
+	let Ok(_permit) = limiter.active.try_acquire() else {
+		return Err(rpc::Error::server(
+			"atlas news pull-through service is busy; retry shortly",
+		));
+	};
+	let _gate = limiter.gate(&query_key).lock().await;
+
+	// Re-check local coverage after acquiring the per-query gate so concurrent
+	// requests for the same uncollected query coalesce into one upstream fetch.
+	let after_gate = cx
+		.query(StoredNewsForQuery {
+			query: query_key.clone(),
+			from,
+			to,
+			limit,
+			offset,
+		})
+		.await?;
+	if after_gate.coverage.status == CoverageStatus::Collected {
+		return Ok(after_gate);
+	}
+
+	cx.query(CheckNewsPullThrough {
+		query: query_key.clone(),
+	})
+	.await?;
+
 	let runtime = resolve_action_runtime(runtime_key.as_deref())?;
-	let (items, slices_executed) = fetch_gdelt_window_articles(&runtime, &query, from, to)
-		.await
-		.map_err(rpc::Error::server)?;
+	let (items, slices_executed) = fetch_gdelt_window_articles_bounded(
+		&runtime,
+		&query,
+		from,
+		to,
+		Some(NEWS_PULL_THROUGH_MAX_UPSTREAM_PAGES),
+		Some(NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL),
+	)
+	.await
+	.map_err(rpc::Error::server)?;
 
 	cx.mutate(StoreNewsBatch {
 		query: query_key.clone(),
@@ -550,10 +658,7 @@ pub async fn news_summary(
 	to: DateTime<Utc>,
 ) -> rpc::Result<NewsSummaryReport> {
 	validate_window(from, to)?;
-	let query_key = normalize_query_key(&query);
-	if query_key.is_empty() {
-		return Err(rpc::Error::invalid("`query` must not be empty"));
-	}
+	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
 
 	let rows = AtlasNewsItem::query()
 		.filter(|row| {
@@ -750,10 +855,7 @@ pub async fn enqueue_news_ingest(
 	#[serde(default)] runtime_key: Option<String>,
 ) -> rpc::Result<EnqueuedIngest> {
 	validate_window(from, to)?;
-	let query_key = normalize_query_key(&query);
-	if query_key.is_empty() {
-		return Err(rpc::Error::invalid("`query` must not be empty"));
-	}
+	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
 
 	let job_id = cx
 		.enqueue(IngestNewsJob {
@@ -772,7 +874,8 @@ pub async fn enqueue_news_ingest(
 }
 
 /// Resumable background job collecting GDELT news slices day-by-day with
-/// persisted checkpoints.
+/// persisted checkpoints, then publishing all items and coverage together in
+/// one database transaction so readers never observe partial state.
 #[rpc::job(
 	service = "atlas",
 	queue = "ingest",
@@ -788,71 +891,39 @@ pub async fn ingest_news_job(
 	runtime_key: Option<String>,
 ) -> rpc::Result<u64> {
 	let runtime = resolve_job_context_runtime(cx, runtime_key.as_deref())?;
-	let query_key = normalize_query_key(&query);
-	let source = ensure_builtin_source(cx.db(), SOURCE_GDELT_DOC)
-		.await
-		.map_err(rpc::Error::server)?;
 	let slices = plan_gdelt_day_slices(from, to);
 	let total = slices.len().max(1);
-	let mut total_written = 0_u64;
-	let mut earliest: Option<DateTime<Utc>> = None;
 
 	for (idx, slice) in slices.iter().enumerate() {
 		let step_name = slice.step_name(idx);
 		cx.progress(format!("Fetching {step_name} ({}/{total})", idx + 1));
-		cx.progress_fraction(idx as f64 / total as f64);
+		cx.progress_fraction(idx as f64 / (total + 1) as f64);
 
-		let db = cx.db().clone();
 		let runtime_clone = runtime.clone();
-		let source_id = source.id;
-		let source_slug = source.slug.clone();
 		let query_clone = query.clone();
-		let query_key_clone = query_key.clone();
 		let slice_copy = *slice;
 
-		let (written, slice_earliest) = cx
-			.step(&step_name, async move || {
-				ingest_gdelt_slice(
-					&db,
-					&runtime_clone,
-					source_id,
-					&source_slug,
-					&query_clone,
-					&query_key_clone,
-					slice_copy,
-				)
+		cx.step(&step_name, async move || {
+			fetch_gdelt_slice_articles(&runtime_clone, &query_clone, slice_copy)
 				.await
+				.map(|(articles, ..)| articles.len() as u64)
 				.map_err(rpc::Error::retry)
-			})
-			.await?;
-
-		total_written += written;
-		if let Some(ts) = slice_earliest {
-			earliest = Some(earliest.map_or(ts, |prev| prev.min(ts)));
-		}
+		})
+		.await?;
 	}
 
-	cx.step("record_news_coverage", async || {
-		record_coverage(
-			cx.db(),
-			&source,
-			&news_coverage_layer(&query_key),
-			world_bbox(),
-			Some(from),
-			Some(to),
-			earliest,
-			"complete",
-			total_written as i64,
-			Some(format!(
-				"GDELT DOC 2.0 job for `{query_key}` across {} UTC day slice(s); {total_written} item(s) stored.",
-				slices.len(),
-			)),
-		)
-		.await
-		.map(|_| ())
-		.map_err(rpc::Error::server)
-	})
-	.await?;
+	cx.progress("Publishing news window atomically");
+	let db = cx.db().clone();
+	let runtime_pub = runtime.clone();
+	let query_pub = query.clone();
+	let total_written = cx
+		.step("publish_news_window", async move || {
+			ingest_news_window(&db, &runtime_pub, &query_pub, from, to, false)
+				.await
+				.map(|summary| summary.items_written)
+				.map_err(rpc::Error::server)
+		})
+		.await?;
 
 	cx.progress("News collection complete");
 	cx.progress_fraction(1.0);
@@ -864,6 +935,34 @@ fn validate_window(from: DateTime<Utc>, to: DateTime<Utc>) -> rpc::Result<()> {
 	if to < from {
 		return Err(rpc::Error::invalid(
 			"window end `to` must be greater than or equal to `from`",
+		));
+	}
+	Ok(())
+}
+
+#[cfg(feature = "service")]
+fn validate_offset(offset: Option<u32>, max_offset: u32) -> rpc::Result<u32> {
+	let value = offset.unwrap_or(0);
+	if value > max_offset {
+		return Err(rpc::Error::invalid(format!(
+			"`offset` must be at most {max_offset}"
+		)));
+	}
+	Ok(value)
+}
+
+#[cfg(feature = "service")]
+fn validate_news_pull_through_window(from: DateTime<Utc>, to: DateTime<Utc>) -> rpc::Result<()> {
+	let max_span = Duration::days(NEWS_PULL_THROUGH_MAX_WINDOW_DAYS);
+	if to - from > max_span {
+		return Err(rpc::Error::invalid(format!(
+			"pull-through news window exceeds the {NEWS_PULL_THROUGH_MAX_WINDOW_DAYS}-day limit; collect longer spans with a background job or CLI"
+		)));
+	}
+	let max_future = Utc::now() + Duration::days(1);
+	if to > max_future {
+		return Err(rpc::Error::invalid(
+			"pull-through news window end `to` must not be more than 1 day in the future",
 		));
 	}
 	Ok(())

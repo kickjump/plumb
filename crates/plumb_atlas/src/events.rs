@@ -23,11 +23,45 @@ pub const EVENT_QUERY_DEFAULT_LIMIT: u32 = 100;
 /// Hard upper bound on events returned in a single page.
 pub const EVENT_QUERY_MAX_LIMIT: u32 = 1_000;
 
+/// Maximum pagination offset accepted by event queries.
+pub const EVENT_QUERY_MAX_OFFSET: u32 = 10_000;
+
 /// Default maximum news items returned per page.
 pub const NEWS_QUERY_DEFAULT_LIMIT: u32 = 100;
 
 /// Hard upper bound on news items returned in a single page.
 pub const NEWS_QUERY_MAX_LIMIT: u32 = 1_000;
+
+/// Maximum pagination offset accepted by news queries.
+pub const NEWS_QUERY_MAX_OFFSET: u32 = 10_000;
+
+/// Maximum allowed length (in Unicode scalar values) of a news search query.
+pub const NEWS_QUERY_MAX_CHARS: usize = 120;
+
+/// Maximum inclusive time span (in days) that an anonymous pull-through
+/// `news_for_query` request may fetch from upstream in one call.
+pub const NEWS_PULL_THROUGH_MAX_WINDOW_DAYS: i64 = 14;
+
+/// Maximum upstream HTTP pages (UTC day slices plus any saturation splits)
+/// fetched in one pull-through `news_for_query` call.
+pub const NEWS_PULL_THROUGH_MAX_UPSTREAM_PAGES: usize = 20;
+
+/// Maximum news items persisted in one pull-through batch.
+pub const NEWS_PULL_THROUGH_MAX_ITEMS_PER_CALL: usize = 5_000;
+
+/// Minimum cooldown (in seconds) before an uncollected window for the same
+/// normalized query key may trigger another upstream pull-through fetch.
+pub const NEWS_REFETCH_COOLDOWN_SECS: i64 = 300;
+
+/// Maximum concurrent upstream pull-through news fetches allowed per service instance.
+pub const NEWS_PULL_THROUGH_MAX_CONCURRENT: usize = 2;
+
+/// Maximum total rows allowed in `atlas_news_items` before new pull-through
+/// fetches are rejected to bound database growth.
+pub const NEWS_CACHE_MAX_ITEMS: u64 = 50_000;
+
+/// Maximum upstream HTTP response size (bytes) accepted for one news API page (4 MiB).
+pub const NEWS_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Maximum excerpt length retained for any news item (never full article text).
 pub const MAX_NEWS_EXCERPT_CHARS: usize = 400;
