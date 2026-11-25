@@ -223,6 +223,7 @@ pub(crate) fn pump(state: &Rc<RefCell<State>>) {
 			}
 			downloads.failed = result.is_err();
 			downloads.running = None;
+			inner.globe.camera_mut().invalidate();
 			inner.request_frame();
 		});
 		return;
@@ -268,6 +269,7 @@ pub(crate) fn pump(state: &Rc<RefCell<State>>) {
 				.set_ground_photo(photo, detailed, regional)
 				.is_err()
 		});
+		inner.globe.camera_mut().invalidate();
 		inner.request_frame();
 	});
 }

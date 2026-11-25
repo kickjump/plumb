@@ -254,6 +254,7 @@ impl WebGlobe {
 			.map_or(state.globe.selected_seconds(), |photo| photo.captured);
 		let changed = state.ground_downloads.step(centre, base, later);
 		if changed {
+			state.globe.camera_mut().invalidate();
 			state.request_frame();
 		}
 		changed
