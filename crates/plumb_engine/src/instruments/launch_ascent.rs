@@ -22,6 +22,12 @@
 //! * Upper-stage engines cut off the moment the path's lowest and highest points both reach the
 //!   target orbit (found by bisection inside the step).
 //! * A rocket that cannot lift itself stays on the pad, burning propellant, until it is light enough.
+//! * **Re-planned steering.** The two numbers of the pitch programme (`vertical_rise_time` and
+//!   `final_climb_angle`) are *starting values*. Unless `steering_search` is switched off, each
+//!   evaluation first searches for the plan that needs the least propellant for these exact inputs
+//!   ([`plan_steering`]: a scan of six climb angles, then a nine-step pattern search), so that a
+//!   push on thrust or mass shows what the vehicle could do, not what a plan tuned for the nominal
+//!   numbers does. The search is deterministic and never returns a plan worse than the one it started from.
 //!
 //! The model is a budget-level trajectory, not flight software: real vehicles use closed-loop
 //! guidance tuned to each flight.
@@ -142,9 +148,10 @@ pub(crate) fn spec() -> InstrumentSpec {
 			.help("The compass direction the rocket heads after lifting off, clockwise from north: 90° is due east, which borrows the most from the Earth's spin."),
 		InputSpec::setting("target_perigee_altitude", "Target orbit: lowest height", Unit::Kilometre, (0.0, 1.0e8), 200e3).help("The height of the target orbit's lowest point above the sea (perigee)."),
 		InputSpec::setting("target_apogee_altitude", "Target orbit: highest height", Unit::Kilometre, (0.0, 1.0e8), 200e3).help("The height of the target orbit's highest point above the sea (apogee)."),
-		InputSpec::quantity("vertical_rise_time", "Time rising straight up", Unit::Second, (0.0, 60.0), (5.0, 9.0, 15.0)).help("A rocket climbs straight up for a few seconds to clear the tower and the thickest air before tipping over.").source(Source::note("Typical of Falcon 9 and Saturn V launch timelines")),
+		InputSpec::quantity("vertical_rise_time", "Time rising straight up", Unit::Second, (0.0, 60.0), (5.0, 9.0, 15.0)).help("A rocket climbs straight up for a few seconds to clear the tower and the thickest air before tipping over. The starting value of the steering search (the plan is re-planned unless the search is switched off).").source(Source::note("Typical of Falcon 9 and Saturn V launch timelines")),
 		InputSpec::setting("propellant_at_staging", "Propellant kept in the first stage", Unit::Tonne, (0.0, 1.0e7), 0.0).help("Propellant deliberately not burned by the first stage, kept for flying it back (a booster that returns to the pad must keep some). Zero means the stage burns everything."),
-		InputSpec::quantity("final_climb_angle", "Climb angle when the first stage burns out", Unit::Radian, (0.1, 1.5), (rad(15.0), rad(28.0), rad(45.0))).help("The steering plan tips the rocket over smoothly so that its path is this far above the horizon when the first stage runs out (the flight-path angle). Lower means a flatter, faster-sideways climb.").source(Source::note("Modelling choice; real first stages end at roughly 20 to 40 degrees")),
+		InputSpec::quantity("final_climb_angle", "Climb angle when the first stage burns out", Unit::Radian, (0.1, 1.5), (rad(15.0), rad(28.0), rad(45.0))).help("The steering plan tips the rocket over smoothly so that its path is this far above the horizon when the first stage runs out (the flight-path angle). Lower means a flatter, faster-sideways climb. The starting value of the steering search.").source(Source::note("Modelling choice; real first stages end at roughly 20 to 40 degrees")),
+		InputSpec::setting("steering_search", "Re-plan the steering for these numbers", Unit::Flag, (0.0, 1.0), 1.0).help("1 means the instrument searches for the steering plan (rise time and final climb angle) that needs the least propellant for the inputs you gave, so that pushing thrust or mass shows what the vehicle could do, not what a plan tuned for other numbers does. 0 means it flies exactly the plan given by the two inputs above."),
 		InputSpec::quantity("staging_delay", "Gap between stages", Unit::Second, (0.0, 30.0), (1.0, 3.0, 8.0)).help("Time between the first stage cutting off and the next stage's engines lighting, during which the vehicle just coasts.").source(Source::note("Modelling estimate; real vehicles use roughly one to eight seconds")),
 	]);
 	inputs.extend(place_inputs("launch", "Launch site", 28.5, -80.6));
@@ -155,7 +162,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		claim: "The vehicle reaches the target orbit with its propellant, flown with a simple steering plan.".to_owned(),
 		inputs,
 		limits: vec![
-			"The steering plan is a simple fixed recipe, not the closed-loop guidance real rockets fly; a real flight can do slightly better or worse, so a result near the edge says little.".to_owned(),
+			"The steering plan is a simple recipe whose two numbers are searched for each evaluation, not the closed-loop guidance real rockets fly; a real flight can do slightly better or worse, so a result near the edge says little.".to_owned(),
 			"Earth is a perfect sphere with a point-mass gravity field; the real bulge changes gravity by 0.5% and shifts the orbit slightly.".to_owned(),
 			"There is no wind, weather or seasonal change of air density.".to_owned(),
 			"Thrust follows a fixed mass flow and a simple loss of efficiency in thick air; engine start-up, shut-down ramps, throttling, and boil-off are ignored.".to_owned(),
@@ -174,6 +181,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 
 /// Everything fixed for one flight.
 struct Flight<'a> {
+	dt: f64,
 	stages: &'a [Stage],
 	cd0: f64,
 	area: f64,
@@ -352,41 +360,60 @@ enum Ending {
 	TimedOut,
 }
 
-pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
-	let stages = read_stages(r);
-	if stages.len() < 2 {
-		return Err(EngineError::inconsistent(
-			"reaching orbit needs at least two stages with propellant: a single stage cannot be flown by this steering plan",
-		));
-	}
-	let payload = r.v("payload_mass");
-	let (lat0, lon0) = (r.v("launch_latitude"), r.v("launch_longitude"));
-	let target_p = r.v("target_perigee_altitude");
-	let target_a = r.v("target_apogee_altitude");
-	if target_p > target_a {
-		return Err(EngineError::inconsistent(
-			"the lowest height of the target orbit is above its highest height",
-		));
-	}
-	let diameter = r.v("diameter");
+/// Everything fixed about a flight except the steering plan.
+struct Setup<'a> {
+	stages: &'a [Stage],
+	payload: f64,
+	site: (f64, f64),
+	target_p: f64,
+	target_a: f64,
+	cd0: f64,
+	area: f64,
+	azimuth: f64,
+	reserved_stage1: f64,
+	staging_delay: f64,
+}
+
+/// What one simulated flight produced.
+struct Flown {
+	ending: Ending,
+	y: State,
+	t: f64,
+	track: Track,
+	total_mass: f64,
+	tw0: f64,
+	max_q: (f64, f64, f64, f64),
+	max_accel: f64,
+	separations: Vec<Event>,
+	liftoff_t: f64,
+	g_loss: f64,
+	d_loss: f64,
+	s_loss: f64,
+	cutoff: Option<(Event, usize)>,
+	used_in_stage: f64,
+}
+
+/// Fly one steering plan: `vertical` seconds straight up, then a path angle that falls to
+/// `final_angle` at first-stage burn-out, integrated with step `dt`. `keep_track` stores the path.
+fn fly(setup: &Setup<'_>, vertical: f64, final_angle: f64, dt: f64, keep_track: bool) -> Flown {
+	let stages = setup.stages;
+	let (lat0, lon0) = setup.site;
+	let (target_p, target_a) = (setup.target_p, setup.target_a);
+	let (staging_delay, reserved_stage1) = (setup.staging_delay, setup.reserved_stage1);
+	let payload = setup.payload;
 	let flight = Flight {
-		stages: &stages,
-		cd0: r.v("drag_coefficient"),
-		area: PI * diameter * diameter / 4.0,
-		azimuth: r.v("launch_azimuth"),
-		vertical: r.v("vertical_rise_time"),
-		final_angle: r.v("final_climb_angle"),
-		burn1: (stages[0].prop - r.v("propellant_at_staging")).max(1.0)
+		stages,
+		cd0: setup.cd0,
+		area: setup.area,
+		azimuth: setup.azimuth,
+		vertical,
+		final_angle,
+		burn1: (stages[0].prop - reserved_stage1).max(1.0)
 			/ (stages[0].thrust_vac / (G0 * stages[0].isp_vac)),
 		liftoff: Cell::new(0.0),
 		hold_alt: target_p,
+		dt,
 	};
-	let staging_delay = r.v("staging_delay");
-	let reserved_stage1 = r
-		.v("propellant_at_staging")
-		.clamp(0.0, stages[0].prop * 0.95);
-	let sp = spec();
-
 	// Initial state on the pad.
 	let r0 = Vec3::new(cos(lat0) * cos(lon0), cos(lat0) * sin(lon0), sin(lat0)) * R_EARTH;
 	let v0 = spin().cross(r0);
@@ -398,10 +425,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		site: (lat0, lon0),
 	};
 	let record = |track: &mut Track, t: f64, y: &State| {
-		let e = track.event(t, y);
-		track
-			.points
-			.push(GeoPoint::from_rad(e.lat, e.lon, e.alt, t));
+		if keep_track {
+			let e = track.event(t, y);
+			track
+				.points
+				.push(GeoPoint::from_rad(e.lat, e.lon, e.alt, t));
+		}
 	};
 	record(&mut track, 0.0, &y);
 
@@ -429,7 +458,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				ending = Ending::TimedOut;
 				break 'flight;
 			}
-			let dt = DT.min(prop_left / mdot);
+			let dt = flight.dt.min(prop_left / mdot);
 			if dt <= 1e-9 {
 				break;
 			}
@@ -528,7 +557,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			y[6] -= s.dry + reserve;
 			let mut coast = 0.0;
 			while coast < staging_delay - 1e-9 {
-				let dt = DT.min(staging_delay - coast);
+				let dt = flight.dt.min(staging_delay - coast);
 				y = flight.step(stage_idx, false, t, &y, dt);
 				t += dt;
 				coast += dt;
@@ -537,6 +566,158 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		}
 		stage_idx += 1;
 	}
+	Flown {
+		ending,
+		y,
+		t,
+		track,
+		total_mass,
+		tw0,
+		max_q,
+		max_accel,
+		separations,
+		liftoff_t,
+		g_loss,
+		d_loss,
+		s_loss,
+		cutoff,
+		used_in_stage,
+	}
+}
+
+/// How good a flight was, as the share of the last stage's propellant it needed: lower is better,
+/// and any flight that reaches orbit scores at most 1. A flight that falls short scores above 1
+/// by the extra propellant its shortfall would need; one that falls back to the ground or never
+/// finishes scores far above that, earlier falls worse.
+fn plan_score(setup: &Setup<'_>, f: &Flown) -> f64 {
+	let stages = setup.stages;
+	match f.ending {
+		Ending::Crashed => return 100.0 - f.t / MAX_TIME,
+		Ending::TimedOut => return 50.0,
+		Ending::Orbit | Ending::OutOfPropellant => {}
+	}
+	let final_stage = f.cutoff.map_or(stages.len() - 1, |c| c.1);
+	let loaded = stages[final_stage].prop;
+	let needed = if f.ending == Ending::Orbit {
+		f.used_in_stage
+	} else {
+		let a_t = 0.5 * (2.0 * R_EARTH + setup.target_p + setup.target_a);
+		let rn = pos(&f.y).norm();
+		let dv = (vis_viva(rn, a_t) - vel(&f.y).norm()).max(0.0);
+		f.used_in_stage + f.y[6] * (exp(dv / (G0 * stages[final_stage].isp_vac)) - 1.0)
+	};
+	needed / loaded
+}
+
+/// Steering plans tried when the plan is searched: climb angles at burn-out, radians.
+const ANGLE_SCAN: [f64; 6] = [0.20, 0.30, 0.42, 0.56, 0.74, 0.95];
+/// Most plans tried per search after the scan.
+const REFINE_STEPS: usize = 9;
+/// Time step of the flights flown while searching, s. Twice the step of the final flight.
+const SEARCH_DT: f64 = 0.5;
+
+/// Re-plan the steering for these inputs: a small, deterministic search for the plan that needs
+/// the least propellant, started from the plan the inputs give.
+///
+/// It scans six final climb angles at the given rise time, then refines the best by pattern
+/// search (up and down in rise time and angle, halving the step when nothing improves). The plan it
+/// returns is never worse than the one it started from. Without this, a vehicle whose thrust or
+/// mass is pushed would keep a plan tuned for the original numbers and fail earlier than it really would.
+fn plan_steering(setup: &Setup<'_>, vertical0: f64, angle0: f64) -> (f64, f64) {
+	let try_plan = |v: f64, a: f64| plan_score(setup, &fly(setup, v, a, SEARCH_DT, false));
+	let clamp_plan = |v: f64, a: f64| (v.clamp(0.0, 40.0), a.clamp(0.12, 1.4));
+	let (v0, a0) = clamp_plan(vertical0, angle0);
+	let mut best = (v0, a0, try_plan(v0, a0));
+	for a in ANGLE_SCAN {
+		let s = try_plan(v0, a);
+		if s < best.2 {
+			best = (v0, a, s);
+		}
+	}
+	let (mut dv, mut da) = (3.0, 0.08);
+	let mut tried = 0;
+	while tried < REFINE_STEPS && dv > 0.4 {
+		let mut improved = false;
+		for (v, a) in [
+			(best.0 + dv, best.1),
+			(best.0 - dv, best.1),
+			(best.0, best.1 + da),
+			(best.0, best.1 - da),
+		] {
+			let (v, a) = clamp_plan(v, a);
+			if (v, a) == (best.0, best.1) || tried >= REFINE_STEPS {
+				continue;
+			}
+			tried += 1;
+			let s = try_plan(v, a);
+			if s < best.2 {
+				best = (v, a, s);
+				improved = true;
+			}
+		}
+		if !improved {
+			dv *= 0.5;
+			da *= 0.5;
+		}
+	}
+	(best.0, best.1)
+}
+
+pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
+	let stages = read_stages(r);
+	if stages.len() < 2 {
+		return Err(EngineError::inconsistent(
+			"reaching orbit needs at least two stages with propellant: a single stage cannot be flown by this steering plan",
+		));
+	}
+	let payload = r.v("payload_mass");
+	let (lat0, lon0) = (r.v("launch_latitude"), r.v("launch_longitude"));
+	let target_p = r.v("target_perigee_altitude");
+	let target_a = r.v("target_apogee_altitude");
+	if target_p > target_a {
+		return Err(EngineError::inconsistent(
+			"the lowest height of the target orbit is above its highest height",
+		));
+	}
+	let setup = Setup {
+		stages: &stages,
+		payload,
+		site: (lat0, lon0),
+		target_p,
+		target_a,
+		cd0: r.v("drag_coefficient"),
+		area: PI * r.v("diameter") * r.v("diameter") / 4.0,
+		azimuth: r.v("launch_azimuth"),
+		reserved_stage1: r
+			.v("propellant_at_staging")
+			.clamp(0.0, stages[0].prop * 0.95),
+		staging_delay: r.v("staging_delay"),
+	};
+	let sp = spec();
+	let (vertical, final_angle) = (r.v("vertical_rise_time"), r.v("final_climb_angle"));
+	let (vertical, final_angle) = if r.v("steering_search") >= 0.5 {
+		plan_steering(&setup, vertical, final_angle)
+	} else {
+		(vertical, final_angle)
+	};
+	let reserved_stage1 = setup.reserved_stage1;
+	let Flown {
+		ending,
+		y,
+		t,
+		track,
+		total_mass,
+		tw0,
+		max_q,
+		max_accel,
+		separations,
+		liftoff_t,
+		g_loss,
+		d_loss,
+		s_loss,
+		cutoff,
+		used_in_stage,
+	} = fly(&setup, vertical, final_angle, DT, true);
 	let last = track.event(t, &y);
 	let cutoff_event = cutoff.map_or(last, |c| c.0);
 	let (perigee, apogee, a_final, energy) = orbit_of(&y);
@@ -921,6 +1102,7 @@ mod tests {
 
 	fn flight(stages: &[Stage]) -> Flight<'_> {
 		Flight {
+			dt: DT,
 			stages,
 			cd0: 0.3,
 			area: 10.5,

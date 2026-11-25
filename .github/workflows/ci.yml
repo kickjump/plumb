@@ -12,28 +12,69 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  rust:
+  sdk:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      cli-path: ${{ steps.pin.outputs.path }}
+      cli-key: ${{ steps.pin.outputs.key }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Classify pull request changes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Compare the tested merge against its base without a server-side file limit.
+          # A push, unexpected checkout, or failed diff leaves the build enabled.
+          scope=all
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git rev-parse --verify 'HEAD^2' >/dev/null &&
+             [[ "$(git rev-parse 'HEAD^1')" == "$BASE_SHA" ]] &&
+             git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-paths"; then
+            scope=docs
+            while IFS= read -r -d '' file; do
+              case "${file,,}" in
+                *.md|*.markdown) ;;
+                *)
+                  case "$file" in
+                    design/*) ;;
+                    crates/*) scope=crates ;;
+                    *) scope=all; break ;;
+                  esac
+                  ;;
+              esac
+            done < "$RUNNER_TEMP/changed-paths"
+          fi
+          printf 'scope=%s\n' "$scope" | tee -a "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain
-        run: rustup show
-      - name: Install Linux host libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libssl-dev cmake clang libclang-dev \
-            libgtk-4-dev libasound2-dev
-      - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.scope != 'docs'
+        run: &install-toolchain |
+          trap 'df -h /' EXIT
+          df -h /
+          rustup show
       - name: Check the SDK pin
-        id: sdk
+        if: steps.scope.outputs.scope != 'docs'
+        id: pin
+        env:
+          CLI_KEY_PREFIX: leptoskit-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
         run: |
+          trap 'df -h /' EXIT
+          df -h /
           rev="$(cargo run --locked --quiet --package xtask -- lk --revision)"
-          printf 'rev=%s\n' "$rev" >> "$GITHUB_OUTPUT"
-          printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$rev" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2016
           git ls-files -z -- Cargo.lock '**/Cargo.lock' |
             xargs -0 awk -v rev="$rev" '
@@ -48,17 +89,115 @@ jobs:
                 if (!packages || packages != sources || invalid) exit 1
                 printf "%d LeptosKit packages from git revision %s\n", packages, rev
               }'
-      - uses: actions/cache@v5
+          printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$rev" >> "$GITHUB_OUTPUT"
+          printf 'key=%s-%s\n' "$CLI_KEY_PREFIX" "$rev" >> "$GITHUB_OUTPUT"
+      - name: Cache the pinned CLI
+        if: steps.scope.outputs.scope != 'docs'
+        id: cli
+        uses: actions/cache@v5
         with:
-          path: ${{ steps.sdk.outputs.path }}
-          key: leptoskit-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.rev }}-${{ hashFiles('rust-toolchain.toml') }}
+          path: ${{ steps.pin.outputs.path }}
+          key: ${{ steps.pin.outputs.key }}
+      - name: Free runner disk space
+        if: steps.scope.outputs.scope != 'docs' && steps.cli.outputs.cache-hit != 'true'
+        run: &free-disk-space |
+          trap 'df -h /' EXIT
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Build the pinned CLI
+        if: steps.scope.outputs.scope != 'docs' && steps.cli.outputs.cache-hit != 'true'
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo xtask lk -- --version
+
+  check:
+    needs: sdk
+    if: needs.sdk.outputs.scope != 'docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Free runner disk space
+        run: *free-disk-space
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: *install-toolchain
+      - name: Install Linux host libraries
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev
+      - &restore-cli
+        name: Restore the pinned CLI
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ needs.sdk.outputs.cli-path }}
+          key: ${{ needs.sdk.outputs.cli-key }}
+          fail-on-cache-miss: true
+      - name: Cache check dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+      - run: cargo fmt --all --check
+      # Also generates the Linux host's Rust registrant.
+      - name: Run LeptosKit lint
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo xtask lk -- lint --deny-warnings
+      - name: Run workspace Clippy
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
+      - name: Run workspace tests
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
+      - name: Compile the browser crates
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_globe --features plumb_globe/web
+
+  build:
+    needs: sdk
+    if: needs.sdk.outputs.scope != 'docs' && needs.sdk.outputs.scope != 'crates'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Free runner disk space
+        run: *free-disk-space
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: *install-toolchain
+      - *restore-cli
+      - name: Cache build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+          workspaces: |
+            . -> target
+            . -> .leptoskit/web/target
       - name: Install web build tools
         run: |
+          trap 'df -h /' EXIT
+          df -h /
           archive="$RUNNER_TEMP/binaryen.tgz"
           curl --fail --silent --show-error --location --retry 3 \
             https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz -o "$archive"
           echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum --check --strict
           tar -xzf "$archive" -C "$RUNNER_TEMP"
+          rm "$archive"
           echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
           archive="$RUNNER_TEMP/esbuild.tgz"
           curl --fail --silent --show-error --location --retry 3 \
@@ -66,11 +205,15 @@ jobs:
           echo "4ac0a36a8573ef6b612263661e7c77343a38789485344e1875cf33a498292310  $archive" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/esbuild"
           tar -xzf "$archive" -C "$RUNNER_TEMP/esbuild"
+          rm "$archive"
           echo "$RUNNER_TEMP/esbuild/package/bin" >> "$GITHUB_PATH"
-      - run: cargo fmt --all --check
-      # Also generates the Linux host's Rust registrant.
-      - run: cargo xtask lk -- lint --deny-warnings
-      - run: cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
-      - run: cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
-      - run: cargo xtask lk -- build --platform web --release
-      - run: cargo xtask lk -- build --platform extension
+      - name: Build the release web app
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo xtask lk -- build --platform web --release
+      - name: Build the extension
+        run: |
+          trap 'df -h /' EXIT
+          df -h /
+          cargo xtask lk -- build --platform extension
