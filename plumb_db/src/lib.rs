@@ -44,7 +44,7 @@ impl leptoskit_auth::OnSignUp for User {
 			(Some(name), _) => name.clone(),
 			(None, Some(email)) => {
 				email
-					.to_string()
+					.as_ref()
 					.split('@')
 					.next()
 					.unwrap_or_default()

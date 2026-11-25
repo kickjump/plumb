@@ -1,5 +1,11 @@
 //! Platform host registration generated from this runner's dependencies.
-#[cfg(target_os = "ios")]
+#![cfg(target_os = "ios")]
+
+// LeptosKit discovers the Swift plugins through their Cargo metadata.
+use leptoskit_plugin_passkeys as _;
+use leptoskit_plugin_secure_store as _;
+use leptoskit_plugin_web_auth as _;
+
 include!(concat!(
 	env!("CARGO_MANIFEST_DIR"),
 	"/../.leptoskit/ios/registrant.rs"

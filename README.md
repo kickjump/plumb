@@ -75,13 +75,13 @@ On macOS, select the Xcode SDK explicitly when building from a shell that does n
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo xtask lk -- build --platform macos
 ```
 
-| Platform  | Scaffold                    | Verification on this Mac             |
-| --------- | --------------------------- | ------------------------------------ |
-| Web       | SSR and Wasm hydration      | Release build and local smoke test   |
-| iOS       | SwiftUI host                | Built an arm64 simulator app        |
-| Android   | Gradle and Kotlin host      | APK build attempted                  |
-| macOS     | SwiftUI host                | App build attempted                  |
-| Windows   | Win32 host                  | Windows and MSVC build required     |
-| Linux     | GTK 4 host                  | Linux host checked in CI            |
-| Extension | Chromium and Firefox popup  | Built both, passed the Chromium smoke test |
-| HarmonyOS | Not started                 | Experimental separate starter        |
+| Platform  | Scaffold                   | Verification on this Mac                                           |
+| --------- | -------------------------- | ------------------------------------------------------------------ |
+| Web       | SSR and Wasm hydration     | Served the release build and checked the home and account routes    |
+| iOS       | SwiftUI host               | Built an arm64 simulator app                                        |
+| Android   | Gradle and Kotlin host     | Built and inspected an arm64 debug APK                              |
+| macOS     | SwiftUI host               | Built and launched the native app                                   |
+| Windows   | Win32 host                 | Build requires Windows and MSVC                                     |
+| Linux     | GTK 4 host                 | GTK host checks run in Linux CI                                     |
+| Extension | Chromium and Firefox popup | Built both packages and passed the Chromium popup and worker checks |
+| HarmonyOS | Not started                | Experimental separate starter                                       |
