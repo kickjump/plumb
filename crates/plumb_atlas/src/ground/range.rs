@@ -1,3 +1,4 @@
+use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -95,7 +96,9 @@ fn allowed_asset(url: &Url) -> bool {
 		&& url.password().is_none()
 		&& url.query().is_none()
 		&& url.fragment().is_none()
-		&& url.path().ends_with(".tif")
+		&& FilePath::new(url.path())
+			.extension()
+			.is_some_and(|extension| extension.eq_ignore_ascii_case("tif"))
 		&& match url.host_str() {
 			Some("sentinel-cogs.s3.us-west-2.amazonaws.com") => {
 				url.path().starts_with("/sentinel-s2-l2a-cogs/")
@@ -168,7 +171,7 @@ async fn serve_range(
 		loop {
 			match upstream.chunk().await {
 				Ok(Some(chunk)) if chunk.len() <= budget - body.len() => {
-					body.extend_from_slice(&chunk)
+					body.extend_from_slice(&chunk);
 				}
 				Ok(None) => break,
 				_ => return StatusCode::BAD_GATEWAY.into_response(),

@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
 use chrono::DateTime;
 use chrono::Datelike;
 use chrono::NaiveDate;
@@ -606,5 +609,3 @@ mod tests {
 		);
 	}
 }
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
