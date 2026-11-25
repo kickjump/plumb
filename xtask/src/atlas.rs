@@ -18,6 +18,9 @@ use plumb_atlas::MIGRATIONS;
 use plumb_atlas::elevation::DEFAULT_TERRAIN_ZOOM;
 use plumb_atlas::elevation::sample_terrarium_png_at_lat_lon;
 use plumb_atlas::elevation::xyz_for_lat_lon;
+use plumb_atlas::elevation::xyz_tiles_for_bbox;
+use plumb_atlas::feature_tiles::feature_tile;
+use plumb_atlas::feature_wire::FEATURE_ZOOM;
 use plumb_atlas::ingest::AtlasRuntime;
 use plumb_atlas::ingest::fetch_or_get_gibs_tile;
 use plumb_atlas::ingest::ingest_osm_history;
@@ -45,6 +48,7 @@ usage: cargo xtask atlas <command> [options]
 commands:
     ingest-osm      --bbox W,S,E,N --from DATE --to DATE [--window-days N] [--db PATH]
     ingest-terrain  --bbox W,S,E,N [--zoom Z] [--db PATH]
+    build-features  --bbox W,S,E,N [--db PATH]
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]
     coverage        [--bbox W,S,E,N] [--layer LAYER] [--db PATH]
     sources         [--bbox W,S,E,N] [--db PATH]
@@ -95,6 +99,7 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 	match subcommand {
 		"ingest-osm" => cmd_ingest_osm(&db, &flags).await,
 		"ingest-terrain" => cmd_ingest_terrain(&db, &flags).await,
+		"build-features" => cmd_build_features(&db, &flags).await,
 		"fetch-gibs" => cmd_fetch_gibs(&db, &flags).await,
 		"coverage" => cmd_coverage(&db, &flags).await,
 		"sources" => cmd_sources(&db, &flags).await,
@@ -103,6 +108,23 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 		"sample-terrain" => cmd_sample_terrain(&db, &flags).await,
 		other => Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}")),
 	}
+}
+
+async fn cmd_build_features(db: &Db, flags: &BTreeMap<String, String>) -> Result<(), String> {
+	let bbox = BBox::parse_csv(require_flag(flags, "bbox")?)?;
+	let mut covered = 0;
+	let mut missing = 0;
+	let mut bytes = 0;
+	for tile in xyz_tiles_for_bbox(bbox, FEATURE_ZOOM) {
+		if let Some(tile) = feature_tile(db, tile).await? {
+			covered += 1;
+			bytes += tile.byte_len;
+		} else {
+			missing += 1;
+		}
+	}
+	println!("Feature tiles: {covered} covered, {missing} unsurveyed, {bytes} bytes");
+	Ok(())
 }
 
 async fn cmd_ingest_osm(db: &Db, flags: &BTreeMap<String, String>) -> Result<(), String> {

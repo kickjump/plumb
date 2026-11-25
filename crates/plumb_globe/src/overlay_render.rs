@@ -108,6 +108,26 @@ impl OverlayRenderer {
 			pass.draw(0..4, 0..self.strokes.len() as u32);
 		}
 	}
+
+	pub(crate) fn draw_over(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+		if self.strokes.is_empty() {
+			return;
+		}
+		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+			label: Some("overlays above place"),
+			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+				view: target,
+				depth_slice: None,
+				resolve_target: None,
+				ops: wgpu::Operations {
+					load: wgpu::LoadOp::Load,
+					store: wgpu::StoreOp::Store,
+				},
+			})],
+			..Default::default()
+		});
+		self.draw(&mut pass);
+	}
 }
 
 fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {

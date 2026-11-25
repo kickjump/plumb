@@ -12,3 +12,5 @@ node_modules/
 /android/local.properties
 /android/gradle/wrapper/gradle-wrapper.jar
 /plumb.sqlite3*
+# Globe renders the hand-drawn prototype can load; see design/README.md
+/design/prototype/backdrops/

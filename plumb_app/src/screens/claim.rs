@@ -4,12 +4,15 @@ use leptoskit::prelude::*;
 use leptoskit::rpc::client::call;
 use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::breaks::CountBreaks;
-use plumb_backend::rpc::breaks::FindBreakPoint;
 use plumb_backend::rpc::breaks::SaveBreak;
-use plumb_engine::Crossing;
+use plumb_engine::BreakGoal;
+use plumb_engine::BreakPoint;
+use plumb_engine::BreakPointRequest;
 use plumb_engine::Finding;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
+use plumb_engine::Span;
+use plumb_engine::analysis::Direction;
 use plumb_engine::describe;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::Claim;
@@ -55,8 +58,16 @@ struct Run {
 #[derive(Clone, Default)]
 struct Search {
 	serial: u64,
-	key: Option<String>,
+	active: Option<(String, PresetKind)>,
 	message: Option<String>,
+}
+
+impl Search {
+	fn status(&self) -> Option<Element> {
+		self.active
+			.as_ref()
+			.map(|_| Status("Finding the break point… Press the preset again to cancel."))
+	}
 }
 
 #[derive(Clone, Default)]
@@ -86,7 +97,7 @@ impl Play {
 	fn changed(&self) {
 		self.search.update(|search| {
 			search.serial += 1;
-			search.key = None;
+			search.active = None;
 			search.message = None;
 		});
 		let inputs = self.inputs();
@@ -145,10 +156,8 @@ impl Play {
 		&self,
 		dial: RwSignal<DialState>,
 		kind: PresetKind,
-		case_slug: &str,
-		claim_id: &str,
 		goal: Goal,
-		offline: bool,
+		plausible: Option<Span>,
 	) {
 		if kind == PresetKind::Reported {
 			dial.update(|dial| {
@@ -157,7 +166,11 @@ impl Play {
 			self.changed();
 			return;
 		}
-		if offline {
+		// These guests run the engine on their UI turn. A full search can take seconds.
+		if cfg!(all(
+			target_arch = "wasm32",
+			any(feature = "native", feature = "extension")
+		)) {
 			if kind == PresetKind::Limit {
 				dial.update(|dial| {
 					dial.apply(kind);
@@ -165,12 +178,22 @@ impl Play {
 				self.changed();
 			} else {
 				self.search.update(|search| {
-					search.message = Some("Reconnect to find the break point.".into())
+					search.message =
+						Some("Open this claim in Plumb on the web to find a break point.".into());
 				});
 			}
 			return;
 		}
 		let dial_spec = dial.with_untracked(|dial| dial.spec().clone());
+		let active = (dial_spec.key.clone(), kind);
+		if self
+			.search
+			.with_untracked(|search| search.active.as_ref() == Some(&active))
+		{
+			self.cancel_search(None);
+			return;
+		}
+
 		let already_target = self.run.with_untracked(|run| {
 			!run.updating
 				&& run
@@ -179,52 +202,107 @@ impl Play {
 					.is_ok_and(|finding| finding.verdict == goal.target())
 		});
 		if already_target && kind == PresetKind::Flip {
-			self.search.update(|search| {
-				search.message = Some("These dials have already reached that verdict.".into())
-			});
+			self.cancel_search(Some(
+				"These dials have already reached that verdict.".into(),
+			));
 			return;
 		}
 		let serial = self.search.with_untracked(|search| search.serial) + 1;
 		self.search.set(Search {
 			serial,
-			key: Some(dial_spec.key.clone()),
+			active: Some(active),
 			message: None,
 		});
 		let mut inputs = self.inputs();
 		if already_target {
 			inputs.set(&dial_spec.key, dial_spec.reported);
 		}
-		let request = call(FindBreakPoint {
-			case_slug: case_slug.into(),
-			claim_id: claim_id.into(),
-			key: dial_spec.key.clone(),
+		let request = BreakPointRequest {
+			instrument: self.instrument,
 			inputs,
+			key: dial_spec.key,
+			goal: match goal {
+				Goal::Break => BreakGoal::Breaks,
+				Goal::Save => BreakGoal::Holds,
+			},
+			reported: Some(dial_spec.reported),
+			plausible,
+		};
+
+		#[cfg(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		))]
+		{
+			let play = self.clone();
+			spawn(async move {
+				if !play.search_is_current(serial) {
+					return;
+				}
+				let result = super::compute::search(&request).await;
+				play.finish_search(serial, dial, kind, result.map_err(|_| ()));
+			});
+		}
+		#[cfg(not(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		)))]
+		{
+			let result = plumb_engine::break_point(&request);
+			self.finish_search(serial, dial, kind, result.map_err(|_| ()));
+		}
+	}
+
+	fn cancel_search(&self, message: Option<String>) {
+		self.search.update(|search| {
+			search.serial += 1;
+			search.active = None;
+			search.message = message;
 		});
-		let play = self.clone();
-		spawn(async move {
-			let result = request.await;
-			if !play
-				.search
-				.try_with_untracked(|search| search.serial == serial)
-				.unwrap_or(false)
-			{
-				return;
-			}
-			play.finish_search(dial, kind, result.map_err(|_| ()));
-		});
+		#[cfg(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		))]
+		super::compute::cancel_search();
+	}
+
+	fn search_is_current(&self, serial: u64) -> bool {
+		self.search
+			.try_with_untracked(|search| search.serial == serial)
+			.unwrap_or(false)
 	}
 
 	fn finish_search(
 		&self,
+		serial: u64,
 		dial: RwSignal<DialState>,
 		kind: PresetKind,
-		crossing: Result<Option<Crossing>, ()>,
+		result: Result<BreakPoint, ()>,
 	) {
-		let crossing = match crossing {
-			Ok(crossing) => crossing,
+		if !self.search_is_current(serial) {
+			return;
+		}
+		let crossing = match result {
+			Ok(point) if point.already_met && kind == PresetKind::Flip => {
+				self.search.update(|search| {
+					search.active = None;
+					search.message = Some("These dials have already reached that verdict.".into());
+				});
+				return;
+			}
+			Ok(point) => {
+				match point.nearest {
+					Some(Direction::Above) => point.above,
+					Some(Direction::Below) => point.below,
+					None => None,
+				}
+			}
 			Err(()) => {
 				self.search.update(|search| {
-					search.key = None;
+					search.active = None;
 					search.message = Some("The break point couldn't be found. Try again.".into());
 				});
 				return;
@@ -250,7 +328,7 @@ impl Play {
 			self.changed();
 		} else {
 			self.search.update(|search| {
-				search.key = None;
+				search.active = None;
 				search.message = Some("Nothing on this dial reaches that verdict with the other dials where they are.".into());
 			});
 		}
@@ -312,6 +390,12 @@ pub(super) fn physics_claim(
 		baseline: check.inputs.clone(),
 		instrument: check.instrument,
 		run: remember_keyed(&key, || {
+			#[cfg(all(
+				target_arch = "wasm32",
+				feature = "hydrate",
+				not(feature = "extension")
+			))]
+			super::compute::warm();
 			Run {
 				inputs: check.inputs.clone(),
 				finding: Ok(baseline.clone()),
@@ -455,23 +539,24 @@ pub(super) fn physics_claim(
 			),
 			picker,
 		]));
+		body = body.children(search.status().map(|status| Body(vec![status])));
 		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
 			let signal = *signal;
-			let case_slug = document.slug.clone();
-			let claim_id = claim.id.clone();
+			let plausible = check
+				.assumptions
+				.get(&dial.spec().key)
+				.map(|entry| entry.plausible);
 			let changed = play.clone();
 			let set = play.clone();
 			let action = DialActions {
 				changed: Arc::new(move || changed.changed()),
-				preset: Arc::new(move |kind| {
-					set.preset(signal, kind, &case_slug, &claim_id, goal, offline)
-				}),
+				preset: Arc::new(move |kind| set.preset(signal, kind, goal, plausible)),
 				flip_label: if goal == Goal::Break {
 					"Breaks here"
 				} else {
 					"Holds here"
 				},
-				searching: search.key.as_deref() == Some(dial.spec().key.as_str()),
+				searching: false,
 			};
 			let visibility = if index == active {
 				""
@@ -494,9 +579,7 @@ pub(super) fn physics_claim(
 			"This check has no adjustable inputs.".into(),
 		)]));
 	}
-	if let Some(message) = search.message {
-		body = body.child(Body(vec![Status(message)]));
-	}
+	body = body.children(search_notice(search.message));
 	let mut source_ids = claim.source_ids.clone();
 	for assumption in check.assumptions.values() {
 		for source in &assumption.source_ids {
@@ -652,9 +735,180 @@ fn readout(
 	}
 }
 
+fn search_notice(message: Option<String>) -> Option<Element> {
+	message.map(|message| Body(vec![Status(message)]))
+}
+
 fn spawn(task: impl Future<Output = ()> + 'static) {
 	#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
 	leptoskit::guest::spawn(task);
 	#[cfg(not(all(target_arch = "wasm32", feature = "native", not(feature = "web"))))]
 	leptoskit::leptos::task::spawn_local(task);
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit_testing::Queries;
+	use leptoskit_testing::WidgetTester;
+	use plumb_shared::case::ClaimCheck;
+
+	use super::*;
+
+	fn harbour() -> (Play, RwSignal<DialState>) {
+		let fixture = crate::screens::data::fixture();
+		let ClaimCheck::Physics(check) = &fixture.document.claims[0].check else {
+			panic!("expected harbour physics");
+		};
+		let dials = dial_specs(check)
+			.into_iter()
+			.map(|spec| RwSignal::new(DialState::new(spec)))
+			.collect::<Vec<_>>();
+		let distance = dials
+			.iter()
+			.copied()
+			.find(|dial| dial.with_untracked(|dial| dial.spec().key == "distance"))
+			.unwrap();
+		let play = Play {
+			dials,
+			baseline: check.inputs.clone(),
+			instrument: check.instrument,
+			run: RwSignal::new(Run {
+				inputs: check.inputs.clone(),
+				finding: Ok(fixture.findings["sound-delay"].clone()),
+				revision: 0,
+				updating: false,
+			}),
+			search: RwSignal::new(Search::default()),
+		};
+		(play, distance)
+	}
+
+	fn pending(play: &Play, serial: u64) {
+		play.search.set(Search {
+			serial,
+			active: Some(("distance".into(), PresetKind::Flip)),
+			message: None,
+		});
+	}
+
+	#[test]
+	fn pending_search_is_visible_and_pressing_the_same_preset_cancels_it() {
+		let _owner = crate::ui::testing::owner();
+		let (play, distance) = harbour();
+		let search = play.search;
+		let mut tester = WidgetTester::new(
+			move || search.get().status().unwrap_or_else(View),
+			390.0,
+			844.0,
+		)
+		.unwrap();
+		let message = "Finding the break point… Press the preset again to cancel.";
+
+		pending(&play, 1);
+		tester.pump();
+		assert!(tester.get_by_text(message).is_ok());
+
+		play.preset(distance, PresetKind::Flip, Goal::Break, None);
+		play.finish_search(1, distance, PresetKind::Flip, Err(()));
+		tester.pump();
+		assert!(tester.get_by_text(message).is_err());
+		assert_eq!(distance.with_untracked(DialState::value), 3000.0);
+		assert!(
+			search.with_untracked(|search| search.active.is_none() && search.message.is_none())
+		);
+	}
+
+	#[test]
+	fn local_presets_find_the_crossing_and_use_its_side_of_the_range() {
+		let _owner = crate::ui::testing::owner();
+		let (play, distance) = harbour();
+
+		play.preset(distance, PresetKind::Flip, Goal::Break, None);
+		assert!(distance.with_untracked(|dial| (3080.0..3090.0).contains(&dial.value())));
+		assert_eq!(
+			play.run
+				.with_untracked(|run| run.finding.as_ref().unwrap().verdict),
+			Goal::Break.target()
+		);
+
+		play.preset(distance, PresetKind::Reported, Goal::Break, None);
+		play.preset(distance, PresetKind::Limit, Goal::Break, None);
+		distance.with_untracked(|dial| assert_eq!(dial.value(), dial.spec().possible_high));
+	}
+
+	#[test]
+	fn a_superseded_search_cannot_move_the_dial_or_replace_the_message() {
+		let _owner = crate::ui::testing::owner();
+		let (play, distance) = harbour();
+		let crossing = plumb_engine::break_point(&BreakPointRequest {
+			instrument: play.instrument,
+			inputs: play.inputs(),
+			key: "distance".into(),
+			goal: BreakGoal::Breaks,
+			reported: None,
+			plausible: None,
+		})
+		.unwrap();
+		pending(&play, 1);
+
+		play.preset(distance, PresetKind::Reported, Goal::Break, None);
+		play.finish_search(1, distance, PresetKind::Flip, Ok(crossing));
+		play.finish_search(1, distance, PresetKind::Flip, Err(()));
+
+		assert!(
+			play.search
+				.with_untracked(|search| search.message.is_none())
+		);
+		assert_eq!(distance.with_untracked(DialState::value), 3000.0);
+	}
+
+	#[test]
+	fn unsuccessful_searches_leave_the_dial_and_show_the_reason() {
+		let _owner = crate::ui::testing::owner();
+		let (play, distance) = harbour();
+		let search = play.search;
+		let mut tester = WidgetTester::new(
+			move || search_notice(search.get().message).unwrap_or_else(View),
+			390.0,
+			844.0,
+		)
+		.unwrap();
+		let point = BreakPoint {
+			instrument: play.instrument,
+			key: "distance".into(),
+			label: "Distance".into(),
+			start_value: 3000.0,
+			reported: 3000.0,
+			plausible: Span::new(2700.0, 3000.0, 3300.0),
+			start_verdict: Goal::Save.target(),
+			goal: BreakGoal::Breaks,
+			already_met: false,
+			below: None,
+			above: None,
+			nearest: None,
+			summary: String::new(),
+		};
+
+		pending(&play, 1);
+		play.finish_search(1, distance, PresetKind::Flip, Ok(point));
+		tester.pump();
+		assert!(
+			tester
+				.get_by_text(
+					"Nothing on this dial reaches that verdict with the other dials where they are."
+				)
+				.is_ok()
+		);
+		assert_eq!(distance.with_untracked(DialState::value), 3000.0);
+
+		pending(&play, 2);
+		play.finish_search(2, distance, PresetKind::Flip, Err(()));
+		tester.pump();
+		assert!(
+			tester
+				.get_by_text("The break point couldn't be found. Try again.")
+				.is_ok()
+		);
+		assert_eq!(distance.with_untracked(DialState::value), 3000.0);
+	}
 }

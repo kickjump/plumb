@@ -1,2 +1,2 @@
 [build]
-cargo_profile = "globe-web"
+cargo_profile = "release"
