@@ -42,7 +42,7 @@ impl Default for Engine {
 	}
 }
 
-/// Creates the plugin from LeptosKit's configured options.
+/// Creates the plugin from `LeptosKit`'s configured options.
 ///
 /// # Errors
 /// The plugin takes no options.
@@ -121,11 +121,11 @@ fn run(method: MethodId, payload: &[u8], stop: &CancellationToken) -> Result<Rep
 	match method {
 		EVALUATE => {
 			let (instrument, inputs): (InstrumentId, Inputs) = decode(payload)?;
-			encode(plumb_engine::evaluate(instrument, &inputs).map_err(|error| error.to_string()))
+			encode(&plumb_engine::evaluate(instrument, &inputs).map_err(|error| error.to_string()))
 		}
 		SEARCH => {
 			let request: BreakPointRequest = decode(payload)?;
-			encode(plumb_engine::break_point(&request).map_err(|error| error.to_string()))
+			encode(&plumb_engine::break_point(&request).map_err(|error| error.to_string()))
 		}
 		SCAN => {
 			let (instrument, mut inputs, key, values): (InstrumentId, Inputs, String, Vec<f64>) =
@@ -144,7 +144,7 @@ fn run(method: MethodId, payload: &[u8], stop: &CancellationToken) -> Result<Rep
 						.map(|finding| finding.verdict),
 				);
 			}
-			encode(Ok(verdicts))
+			encode(&Ok(verdicts))
 		}
 		_ => Err(Error::Unavailable),
 	}
@@ -162,8 +162,8 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 	serde_json::from_slice(bytes).map_err(|_| Error::InvalidArgument)
 }
 
-fn encode<T: Serialize>(result: Result<T, String>) -> Result<Reply, Error> {
-	serde_json::to_vec(&result)
+fn encode<T: Serialize>(result: &Result<T, String>) -> Result<Reply, Error> {
+	serde_json::to_vec(result)
 		.map(|bytes| Reply::from(Bytes::from(bytes)))
 		.map_err(|_| Error::Native)
 }
