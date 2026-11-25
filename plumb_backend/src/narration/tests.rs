@@ -136,7 +136,10 @@ impl Harness {
 			"{path}: {}",
 			String::from_utf8_lossy(&bytes)
 		);
-		if actual.is_success() || !path.starts_with("/rpc/") {
+
+		if bytes.is_empty() {
+			Value::Null
+		} else if actual.is_success() || !path.starts_with("/rpc/") {
 			serde_json::from_slice(&bytes).unwrap()
 		} else {
 			Value::String(String::from_utf8(bytes.to_vec()).unwrap())
@@ -145,7 +148,7 @@ impl Harness {
 
 	async fn sign_in(&self, name: &str) -> (String, Id<Account>) {
 		let email = format!("{name}@example.test");
-		self.post("/auth/email/send", None, json!({"email": email}), 200)
+		self.post("/auth/email/send", None, json!({"email": email}), 204)
 			.await;
 		let message = self.mailbox.latest_to(&email).unwrap();
 		let code = message.subject.rsplit(' ').next().unwrap();
@@ -222,7 +225,7 @@ async fn starship_voiceover_follows_playback_and_reuses_unchanged_audio() {
 		.as_array_mut()
 		.unwrap()
 	{
-		if let Some(ids) = step["hypothesis_ids"].as_array_mut() {
+		if let Some(ids) = step.get_mut("hypothesis_ids").and_then(Value::as_array_mut) {
 			ids.retain(|id| id != "guidance-fault");
 		}
 	}

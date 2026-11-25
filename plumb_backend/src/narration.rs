@@ -137,8 +137,8 @@ where
 		.route(
 			"/walkthrough/narrate",
 			post(narrate)
-				.layer(DefaultBodyLimit::max(2048))
-				.layer(Extension(narrator)),
+				.route_layer(DefaultBodyLimit::max(2048))
+				.route_layer(Extension(narrator)),
 		)
 		.route("/walkthrough-audio/{slug}/{file}", get(serve_audio))
 }
