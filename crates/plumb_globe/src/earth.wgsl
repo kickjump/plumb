@@ -304,6 +304,14 @@ fn photograph_and_context(angles: vec2f, photo: vec4f) -> vec3f {
     return mix(context, photo.rgb, photo.a);
 }
 
+fn photographed_display(point: vec3f, scale: vec3f) -> vec3f {
+    let normal = normalize(point / scale);
+    let w = length(normal.xy);
+    let angles = vec2f(atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8)), atan2(normal.z, w));
+    let photo = ground_photograph(angles);
+    return display_photo(photograph_and_context(angles, photo) * photo_exposure(normal));
+}
+
 fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec3f {
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let normal = normalize(point / scale);
@@ -447,19 +455,11 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     let far = select(shell, -sqrt(max(0.0, ground)), hit);
     if far <= near { return encode_display(halo, in.position.xy); }
     let point = tangent_offset + far * ray;
-    var observed_display = vec3f(0.0);
     var observed_weight = 0.0;
     if hit && frame.photo.y >= 0.0 {
         observed_weight = photo_context_weight();
     }
-    if observed_weight > 0.0 {
-        let normal = normalize(point / scale);
-        let w = length(normal.xy);
-        let angles = vec2f(atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8)), atan2(normal.z, w));
-        let photo = ground_photograph(angles);
-        observed_display = display_photo(photograph_and_context(angles, photo) * photo_exposure(normal));
-        if observed_weight >= 0.999 { return vec4f(observed_display, 1.0); }
-    }
+    if observed_weight >= 0.999 { return vec4f(photographed_display(point, scale), 1.0); }
     let angle = clamp(dot(ray, sun), -1.0, 1.0);
     let g = 0.80;
     let aerosol = 0.90 * 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * angle, 1.5)
@@ -508,5 +508,6 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     }
 
     let display = encode_display(night_exposure * (color + halo), in.position.xy);
-    return vec4f(mix(display.rgb, observed_display, observed_weight), display.a);
+    if observed_weight <= 0.0 { return display; }
+    return vec4f(mix(display.rgb, photographed_display(point, scale), observed_weight), display.a);
 }
