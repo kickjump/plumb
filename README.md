@@ -115,6 +115,7 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
+- **Dated ground photos:** `atlas_ground_photos` indexes complete single-date cut-outs by footprint and acquisition time. JPEG detail and overview bytes live in `atlas_tiles` under their SHA-256 addresses.
 - **Raw response cache:** OpenStreetMap and Copernicus downloads are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`. An OpenStreetMap collection publishes its feature updates and completed survey in one transaction.
 
 ```bash
@@ -139,6 +140,36 @@ tag are estimated from levels or building type and carry an estimate flag.
 The resolver coalesces concurrent builds and records an HTTP 422 result for a
 survey revision that exceeds the tile budget. The client validates counts, roof
 indices, and expanded geometry as it reads each payload.
+
+Collect a ground photograph deliberately with GDAL 3 on the operator’s PATH.
+The rectangle is west, south, east, north in WGS84 degrees. The optional
+overview covers a wider rectangle from the same acquisition.
+
+```bash
+cargo xtask atlas ingest-ground --source sentinel-2 --bbox 34.43,31.37,34.51,31.44 \
+  --overview 34.20,31.16,34.76,31.60 --from 2023-10-11 --to 2023-10-14 \
+  --scene S2B_36RXV_20231012_0_L2A --limit 1
+```
+
+Sentinel-2 uses Earth Search and the public COG bucket. The displayed cloud
+percentage counts Sentinel classification codes 8–10 over the published
+rectangle. The NAIP option accepts one to four public Source Cooperative
+quarter-quad IDs such as `tx_m_2509707_ne_14_060_20241014` via `--scene`. Each
+quad must have the same flight day and pixel size. NAIP time of day and cloud
+percentage are left unknown. The source catalogue stores the licences and
+the readout supplies the dataset credit.
+
+Collection accepts up to 370 days, six photos, 24 Sentinel catalogue results
+and a 0.5° detail box or 1.2° overview box. GDAL reads range windows from
+allowlisted cloud-optimized TIFFs. Only cut-outs are retained. Each successful
+collection atomically publishes both JPEG resolutions and their manifest.
+
+`GET /ground/{latitude}/{longitude}/{unix_seconds}` accepts signed integer
+coordinates in units of 0.0001° and returns at most 32 nearby acquisitions.
+An empty array means no photo is collected at the point.
+`GET /ground-image/{sha256}` only serves existing content-addressed JPEGs.
+Both endpoints validate addresses before querying and hold no upstream
+fetch or write path.
 
 Terrain and GIBS URLs revalidate with an ETag after five minutes. GIBS requests
 accept the layer's published date range through today. The pull-through cache

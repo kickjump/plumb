@@ -254,3 +254,24 @@ leptoskit_db::export_schema!();
 /// Every committed SQLite migration for the atlas service.
 #[cfg(feature = "service")]
 pub static MIGRATIONS: &[leptoskit_db::Migration] = leptoskit_db::migrations!("migrations");
+
+/// Discoverable metadata for an atomically published, single-date photo cut-out.
+#[table(name = "atlas_ground_photos", index(captured_at))]
+pub struct AtlasGroundPhoto {
+	/// Primary key.
+	pub id: Id<Self>,
+	/// Hash of the acquisition and cut-out metadata.
+	#[db(unique, min_len = 64, max_len = 64)]
+	pub capture_key: String,
+	/// Registered imagery source.
+	#[db(on_delete = restrict)]
+	pub source_id: Id<AtlasSource>,
+	/// Largest delivered footprint, indexed for discovery.
+	#[db(geo(index))]
+	pub footprint: Geography<Polygon>,
+	/// Publisher's acquisition time, or start of the acquisition date.
+	pub captured_at: Timestamp,
+	/// Display metadata and content-addressed image descriptions.
+	#[db(private)]
+	pub manifest: Json<crate::ground_wire::GroundCapture>,
+}

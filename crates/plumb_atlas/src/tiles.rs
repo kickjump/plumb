@@ -85,6 +85,8 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 
 	Router::new()
 		.route("/features/{z}/{x}/{y}", get(get_feature_tile))
+		.route("/ground/{latitude}/{longitude}/{at}", get(discover_ground))
+		.route("/ground-image/{digest}", get(get_ground_image))
 		.route(
 			"/tiles/{layer}/{time_key}/{z}/{x}/{y}",
 			get(get_stored_tile),
@@ -141,6 +143,64 @@ async fn get_feature_tile(
 				"feature tile could not be built",
 			)
 		}
+	}
+}
+
+async fn discover_ground(
+	State(state): State<Arc<TileRouterState>>,
+	Path((latitude, longitude, at)): Path<(String, String, String)>,
+) -> Response {
+	let Some((bbox, at)) = crate::ground::discovery_address(&latitude, &longitude, &at) else {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid photo discovery address");
+	};
+	let Ok(_permit) = state.active.try_acquire() else {
+		return busy();
+	};
+	match crate::ground::discover(&state.db, bbox, at).await {
+		Ok(photos) => {
+			(
+				[
+					(header::CACHE_CONTROL, "no-cache"),
+					(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+				],
+				leptoskit_axum::axum::Json(photos),
+			)
+				.into_response()
+		}
+		Err(_) => tile_status(StatusCode::INTERNAL_SERVER_ERROR, "photo discovery failed"),
+	}
+}
+
+async fn get_ground_image(
+	State(state): State<Arc<TileRouterState>>,
+	Path(digest): Path<String>,
+	headers: HeaderMap,
+) -> Response {
+	if !crate::ground_wire::valid_digest(&digest) {
+		return tile_status(StatusCode::BAD_REQUEST, "invalid photo address");
+	}
+	let Ok(_permit) = state.active.try_acquire() else {
+		return busy();
+	};
+	let key = tile_key(crate::ground::LAYER, &digest, 0, 0, 0);
+	match AtlasTile::query()
+		.filter(|row| {
+			row.tile_key.eq(key)
+				& row
+					.byte_len
+					.lte(crate::ground_wire::MAX_CAPTURE_BYTES as i64)
+		})
+		.first(&state.db)
+		.await
+	{
+		Ok(Some(tile)) if tile.etag == digest => {
+			let mut response = tile_response(tile, true, true, &headers);
+			response.headers_mut().remove("x-atlas-acquired-at");
+			response.headers_mut().remove("x-atlas-source");
+			response
+		}
+		Ok(_) => tile_status(StatusCode::NOT_FOUND, "photo not collected"),
+		Err(_) => tile_status(StatusCode::INTERNAL_SERVER_ERROR, "photo lookup failed"),
 	}
 }
 

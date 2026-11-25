@@ -25,6 +25,9 @@ mod native {
 
 	use plumb_globe::Camera;
 	use plumb_globe::Globe;
+	use plumb_globe::GroundCapture;
+	use plumb_globe::GroundImage;
+	use plumb_globe::GroundLighting;
 	use plumb_globe::PlaceStyle;
 	use plumb_globe::PlaceTileData;
 	use plumb_globe::Position;
@@ -32,6 +35,9 @@ mod native {
 	use plumb_globe::RgbaImage;
 	use plumb_globe::TextureSet;
 	use plumb_globe::Viewpoint;
+	use plumb_globe::closest_ground_capture;
+	use plumb_globe::ground_catalogue_url;
+	use plumb_globe::ground_jpeg_size;
 	use time::OffsetDateTime;
 	use time::format_description::well_known::Rfc3339;
 
@@ -40,7 +46,7 @@ mod native {
 	use crate::support::Gpu;
 	use crate::support::Target;
 
-	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery] [--atlas=URL] [--sketch]";
+	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery] [--atlas=URL] [--capture-at=RFC3339] [--computed-shadows] [--no-ground] [--sketch]";
 	const FRAMES: u32 = 240;
 
 	pub fn run() -> Result<(), Box<dyn Error>> {
@@ -120,7 +126,7 @@ mod native {
 			return Err(format!("screenshot exceeds adapter limit of {max_size} pixels").into());
 		}
 
-		let textures = textures(&gpu)?;
+		let textures = textures(&gpu, options.atlas.is_some() && !options.no_ground)?;
 		let target = Target::new(&gpu.device, width, height);
 		let mut globe = Globe::new(
 			&gpu.device,
@@ -136,7 +142,7 @@ mod native {
 			.camera()
 			.unproject(glam::DVec2::new(f64::from(width), f64::from(height)) * 0.5)
 			.unwrap_or(viewpoint.position);
-		load_sources(&mut globe, &options, centre)?;
+		load_sources(&mut globe, &options, centre, utc.unix_timestamp())?;
 		render(
 			output,
 			&gpu,
@@ -153,8 +159,24 @@ mod native {
 		globe: &mut Globe,
 		options: &Options,
 		centre: Position,
+		seconds: i64,
 	) -> Result<(), Box<dyn Error>> {
 		if let Some(atlas) = &options.atlas {
+			if !options.sketch && !options.no_ground {
+				globe.enable_compact_imagery();
+				if globe.camera().position().altitude < 160_000.0 {
+					let capture_at = options
+						.capture_at
+						.as_deref()
+						.map(|value| OffsetDateTime::parse(value, &Rfc3339))
+						.transpose()?
+						.map_or(seconds, OffsetDateTime::unix_timestamp);
+					load_ground(globe, atlas, centre, capture_at)?;
+				}
+			}
+			if options.computed_shadows {
+				globe.set_ground_lighting(GroundLighting::ComputedShadows);
+			}
 			load_place(globe, atlas)?;
 			if options.sketch {
 				globe.set_place_style(PlaceStyle::Sketch);
@@ -204,6 +226,9 @@ mod native {
 		atlas: Option<String>,
 		imagery: bool,
 		sketch: bool,
+		no_ground: bool,
+		computed_shadows: bool,
+		capture_at: Option<String>,
 	}
 
 	fn arguments() -> Options {
@@ -213,10 +238,14 @@ mod native {
 				options.scene = Some(name.to_owned());
 			} else if let Some(url) = arg.strip_prefix("--atlas=") {
 				options.atlas = Some(url.to_owned());
+			} else if let Some(value) = arg.strip_prefix("--capture-at=") {
+				options.capture_at = Some(value.to_owned());
 			} else {
 				match arg.as_str() {
 					"--imagery" => options.imagery = true,
 					"--sketch" => options.sketch = true,
+					"--no-ground" => options.no_ground = true,
+					"--computed-shadows" => options.computed_shadows = true,
 					_ => options.positional.push(arg),
 				}
 			}
@@ -269,7 +298,67 @@ mod native {
 		Ok(())
 	}
 
-	fn textures(gpu: &Gpu) -> Result<TextureSet, Box<dyn Error>> {
+	fn load_ground(
+		globe: &mut Globe,
+		atlas: &str,
+		at: Position,
+		seconds: i64,
+	) -> Result<(), Box<dyn Error>> {
+		let catalogue = get_ground(&ground_catalogue_url(atlas, at, seconds), 84_000)?;
+		let captures: Vec<GroundCapture> = serde_json::from_slice(&catalogue)?;
+		let Some(photo) =
+			closest_ground_capture(&captures, at, seconds).filter(|photo| photo.valid())
+		else {
+			println!("Ground: no collected photograph here");
+			return Ok(());
+		};
+		let load = |image: &GroundImage| -> Result<image::RgbaImage, Box<dyn Error>> {
+			let url = format!(
+				"{}/ground-image/{}",
+				atlas.trim_end_matches('/'),
+				image.digest
+			);
+			let bytes = get_ground(&url, image.bytes)?;
+			if bytes.len() != image.bytes as usize || ground_jpeg_size(&bytes) != Some(image.size) {
+				return Err("atlas photo does not match its manifest".into());
+			}
+			Ok(image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)?.into_rgba8())
+		};
+		let detail = load(&photo.detail)?;
+		let overview = photo.overview.as_ref().map(load).transpose()?;
+		let bytes = photo.detail.bytes + photo.overview.as_ref().map_or(0, |image| image.bytes);
+		let texture_bytes =
+			detail.as_raw().len() + overview.as_ref().map_or(0, |image| image.as_raw().len());
+		globe.set_ground_photo(photo.clone(), rgba(&detail), overview.as_ref().map(rgba))?;
+		println!(
+			"Ground: {bytes} JPEG bytes, {texture_bytes} GPU texture bytes, {}",
+			serde_json::to_string(photo)?
+		);
+		Ok(())
+	}
+
+	fn get_ground(url: &str, maximum: u32) -> Result<Vec<u8>, Box<dyn Error>> {
+		let result = Command::new("curl")
+			.args([
+				"-q",
+				"-fsS",
+				"--max-time",
+				"20",
+				"--user-agent",
+				"map-data-client/1.0",
+				"--max-filesize",
+				&maximum.to_string(),
+				"--",
+				url,
+			])
+			.output()?;
+		if !result.status.success() {
+			return Err("atlas photo request failed".into());
+		}
+		Ok(result.stdout)
+	}
+
+	fn textures(gpu: &Gpu, compact: bool) -> Result<TextureSet, Box<dyn Error>> {
 		let assets =
 			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated/globe/standard");
 
@@ -277,9 +366,18 @@ mod native {
 			return Err("run cargo xtask assets first".into());
 		}
 
-		let day = image::open(assets.join("day.jpg"))?.into_rgba8();
-		let night = image::open(assets.join("night.jpg"))?.into_rgba8();
-		let surface = image::open(assets.join("surface.png"))?.into_rgba8();
+		let load = |name| -> Result<image::RgbaImage, image::ImageError> {
+			let image = image::open(assets.join(name))?;
+			Ok(if compact {
+				image.resize(1024, 1024, image::imageops::FilterType::Triangle)
+			} else {
+				image
+			}
+			.into_rgba8())
+		};
+		let day = load("day.jpg")?;
+		let night = load("night.jpg")?;
+		let surface = load("surface.png")?;
 		Ok(TextureSet::from_rgba8(
 			&gpu.device,
 			&gpu.queue,

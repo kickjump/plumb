@@ -4870,6 +4870,8 @@ dependencies = [
  "image",
  "js-sys",
  "pollster",
+ "serde",
+ "serde_json",
  "time",
  "wasm-bindgen",
  "wasm-bindgen-futures",

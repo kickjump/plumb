@@ -968,3 +968,126 @@ async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
 		cached.fetched_at
 	);
 }
+
+#[tokio::test]
+async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
+	use leptoskit_db::Json;
+	use plumb_atlas::ground_wire::GroundCapture;
+	use plumb_atlas::ground_wire::GroundImage;
+	use plumb_atlas::ingest::StoreTileParams;
+	use plumb_atlas::ingest::ensure_builtin_source;
+	use plumb_atlas::ingest::store_tile;
+	use plumb_atlas::schema::NewAtlasGroundPhoto;
+	use sha2::Digest;
+	use sha2::Sha256;
+
+	let temp = tempfile::tempdir().unwrap();
+	let (upstream, mock) = start_mock_upstream(Vec::new()).await;
+	let runtime = AtlasRuntime {
+		http: test_http(temp.path()),
+		overpass_url: format!("http://{upstream}/overpass/api/interpreter"),
+		copernicus_base_url: format!("http://{upstream}/dem"),
+		gibs_base_url: format!("http://{upstream}/gibs"),
+	};
+	let path = temp.path().join("ground-test.sqlite3");
+	let db = Db::connect(&format!("sqlite://{}", path.display()))
+		.await
+		.unwrap();
+	db.migrate(MIGRATIONS).await.unwrap();
+	let service = start_atlas_http(db.clone(), runtime).await;
+	let client = reqwest::Client::new();
+	let base = format!("http://{service}{PREFIX}");
+	let acquired = ts("2023-10-12T08:31:34Z");
+	let catalogue = format!("{base}/ground/314000/344700/{}", acquired.timestamp());
+	let contents = || {
+		async {
+			let response = client.get(&catalogue).send().await.unwrap();
+			assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+			response.json::<Vec<GroundCapture>>().await.unwrap()
+		}
+	};
+	assert!(contents().await.is_empty());
+	let mut jpeg = Vec::new();
+	image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+		.encode(&[22, 33, 44], 1, 1, image::ExtendedColorType::Rgb8)
+		.unwrap();
+	let digest = hex::encode(Sha256::digest(&jpeg));
+	let image = GroundImage {
+		digest: digest.clone(),
+		bounds: [34.42, 31.35, 34.53, 31.45],
+		size: [1, 1],
+		bytes: jpeg.len() as u32,
+		metres_per_pixel: 10.0,
+	};
+	let photo = GroundCapture {
+		scene: "recorded-cutout".to_owned(),
+		source: "Sentinel-2 MSI".to_owned(),
+		licence: "Copernicus Sentinel Data Legal Notice".to_owned(),
+		credit: "Contains modified Copernicus Sentinel data 2023".to_owned(),
+		captured: acquired.timestamp(),
+		date_only: false,
+		native_metres: 10.0,
+		cloud_percent: Some(2.0),
+		overview_cloud_percent: None,
+		detail: image,
+		overview: None,
+	};
+	let bbox = BBox::new(34.42, 31.35, 34.53, 31.45).unwrap();
+	let source = ensure_builtin_source(&db, "sentinel-2").await.unwrap();
+	let tx = db.begin().await.unwrap();
+	store_tile(
+		&tx,
+		source.id,
+		&source.slug,
+		StoreTileParams {
+			layer: "ground-jpeg-v1".to_owned(),
+			time_key: digest.clone(),
+			z: 0,
+			x: 0,
+			y: 0,
+			format: "jpeg".to_owned(),
+			content_type: "image/jpeg".to_owned(),
+			acquired_at: acquired,
+			actual_layer: None,
+			actual_time: None,
+			data: jpeg.clone(),
+		},
+	)
+	.await
+	.unwrap();
+	NewAtlasGroundPhoto {
+		capture_key: digest.clone(),
+		source_id: source.id,
+		footprint: bbox.to_geography_polygon(),
+		captured_at: acquired,
+		manifest: Json(photo.clone()),
+	}
+	.insert(&tx)
+	.await
+	.unwrap();
+	let image_url = format!("{base}/ground-image/{digest}");
+	assert!(contents().await.is_empty());
+	assert_eq!(
+		client.get(&image_url).send().await.unwrap().status(),
+		StatusCode::NOT_FOUND
+	);
+	tx.commit().await.unwrap();
+	assert_eq!(contents().await, vec![photo]);
+	let response = client.get(&image_url).send().await.unwrap();
+	assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+	assert_eq!(
+		response.headers()[header::CACHE_CONTROL],
+		"public, max-age=31536000, immutable"
+	);
+	assert_eq!(response.bytes().await.unwrap().as_ref(), jpeg);
+	for bad in [
+		"ground/900001/0/0",
+		"ground/0/0/future",
+		"ground-image/invalid.jpg",
+	] {
+		let response = client.get(format!("{base}/{bad}")).send().await.unwrap();
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	}
+	assert_eq!(mock.gibs_hits.load(Ordering::SeqCst), 0);
+}

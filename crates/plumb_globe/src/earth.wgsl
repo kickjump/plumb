@@ -5,6 +5,9 @@ struct Frame {
     right: vec4f,    // W is the polar-to-equatorial radius ratio.
     up: vec4f,       // W is the view-path sample budget.
     imagery: vec4f,  // Coarse, fine and night matrix levels, then an enabled flag.
+    photo_detail: vec4f,
+    photo_overview: vec4f,
+    photo: vec4f, // Opacity, detail weight, overview available, computed shadow overlay.
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -16,6 +19,8 @@ struct Frame {
 @group(0) @binding(6) var optical_columns: texture_2d<f32>;
 @group(0) @binding(7) var tile_atlas: texture_2d<f32>;
 @group(0) @binding(8) var tile_pages: texture_2d<f32>;
+@group(0) @binding(9) var ground_detail: texture_2d<f32>;
+@group(0) @binding(10) var ground_overview: texture_2d<f32>;
 
 const PI = 3.14159265359;
 const RADIUS_M = 6378137.0;
@@ -208,14 +213,14 @@ fn tile_sample(uv: vec2f, level: i32, night: bool) -> vec4f {
     let slot = round(page.rg * 255.0) - vec2f(1.0, 0.0);
     let local = fract(coordinate);
     let texel = clamp(local * 512.0, vec2f(0.5), vec2f(511.5));
-    var sample = textureSampleLevel(tile_atlas, column_sampler, (slot * 512.0 + texel) / 4096.0, 0.0);
+    var sample = textureSampleLevel(tile_atlas, column_sampler, (slot * 512.0 + texel) / vec2f(textureDimensions(tile_atlas)), 0.0);
     if page.b > 0.0 {
         let edges = u32(round(page.b * 255.0));
         let span = f32(1u << u32(level));
         let width = min(1.0, 1.25 * span - f32(address.x));
         let dx = min(select(1.0, local.x, (edges & 1u) != 0u), select(1.0, width - local.x, (edges & 2u) != 0u));
         let dy = min(select(1.0, local.y, (edges & 4u) != 0u), select(1.0, 1.0 - local.y, (edges & 8u) != 0u));
-        sample.a *= smoothstep(0.0, 0.025, min(dx, dy));
+        sample.a *= smoothstep(0.0, 0.18, min(dx, dy));
     }
     sample.a *= page.a;
     return sample;
@@ -241,6 +246,37 @@ fn daily_sample(uv: vec2f) -> vec4f {
         sample = tile_over(sample, tile_sample(uv, 0, false));
     }
     return sample;
+}
+
+fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f) -> vec4f {
+    let uv = (angles - vec2f(bounds.x, bounds.w))
+        / vec2f(bounds.z - bounds.x, bounds.y - bounds.w);
+    let inward = min(uv, 1.0 - uv);
+    let margin = min(inward.x, inward.y);
+    if margin <= 0.0 { return vec4f(0.0); }
+    // A rounded feather keeps the corner from reading as a right-angled image window.
+    let corner = length(max(vec2f(0.0), vec2f(0.16) - inward));
+    let weight = (1.0 - smoothstep(0.0, 0.16, corner));
+    return vec4f(textureSampleLevel(image, column_sampler, uv, 0.0).rgb, weight);
+}
+
+fn ground_photograph(angles: vec2f) -> vec4f {
+    if frame.photo.x <= 0.0 { return vec4f(0.0); }
+    var detail = vec4f(0.0);
+    if frame.photo.y > 0.0 {
+        detail = photo_sample(ground_detail, frame.photo_detail, angles);
+        detail.a *= frame.photo.y;
+    }
+    if detail.a < 1.0 && frame.photo.z > 0.0 {
+        detail = tile_over(detail, photo_sample(ground_overview, frame.photo_overview, angles));
+    }
+    detail.a *= frame.photo.x;
+    return detail;
+}
+
+fn display_photo(sample: vec3f) -> vec3f {
+    if frame.sun.w > 0.5 { return sample; }
+    return display_srgb(sample);
 }
 
 fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec3f {
@@ -385,6 +421,15 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     let near = max(-centre, -shell);
     let far = select(shell, -sqrt(max(0.0, ground)), hit);
     if far <= near { return encode_display(halo, in.position.xy); }
+    let point = tangent_offset + far * ray;
+    var photo = vec4f(0.0);
+    if hit && frame.photo.x > 0.0 {
+        let normal = normalize(point / scale);
+        let w = length(normal.xy);
+        let angles = vec2f(atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8)), atan2(normal.z, w));
+        photo = ground_photograph(angles);
+        if photo.a >= 0.999 { return vec4f(display_photo(photo.rgb), 1.0); }
+    }
     let angle = clamp(dot(ray, sun), -1.0, 1.0);
     let g = 0.80;
     let aerosol = 0.90 * 0.25 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * angle, 1.5)
@@ -419,7 +464,7 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     var color = forward_exposure * vec3f(scattered.r, green, scattered.b);
     if hit {
         let coverage = smoothstep(-0.5, 0.5, ground / ground_pixel);
-        color += reflectance(tangent_offset + far * ray, -physical_ray, sun, transmit(path.columns)) * coverage;
+        color += reflectance(point, -physical_ray, sun, transmit(path.columns)) * coverage;
     } else {
         let height = max(0.0, (sqrt(side2) - 1.0) * RADIUS_M);
         if height > 63000.0 {
@@ -432,5 +477,6 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
         color += disc * transmit(path.columns);
     }
 
-    return encode_display(night_exposure * (color + halo), in.position.xy);
+    let display = encode_display(night_exposure * (color + halo), in.position.xy);
+    return vec4f(mix(display.rgb, display_photo(photo.rgb), photo.a), display.a);
 }

@@ -36,6 +36,8 @@ use crate::TextureSet;
 use crate::Viewpoint;
 use crate::render::image_texture;
 use crate::web_anchors::Anchors;
+use crate::web_ground::GroundDownloads;
+pub use crate::web_ground::GroundReadout;
 use crate::web_imagery::Downloads;
 use crate::web_imagery::{self};
 use crate::web_places::PlaceDownloads;
@@ -93,6 +95,7 @@ pub(crate) struct State {
 	pub(crate) downloads: Downloads,
 	pub(crate) atlas_base: Option<String>,
 	pub(crate) place_downloads: PlaceDownloads,
+	pub(crate) ground_downloads: GroundDownloads,
 	canvas: HtmlCanvasElement,
 	anchors: Anchors,
 	css_per_pixel: DVec2,
@@ -138,7 +141,7 @@ impl WebGlobe {
 	) -> Result<Self, JsValue> {
 		let window = web_sys::window().ok_or_else(|| error("no browser window"))?;
 		let gpu = CanvasGpu::open(&canvas).await?;
-		let textures = load(&window, &gpu.device, &gpu.queue, textures).await?;
+		let textures = load(&window, &gpu.device, &gpu.queue, textures, u32::MAX).await?;
 		let camera = Camera::new(initial, 1, 1);
 		let globe = Globe::new(
 			&gpu.device,
@@ -156,6 +159,7 @@ impl WebGlobe {
 			downloads: Downloads::default(),
 			atlas_base: None,
 			place_downloads: PlaceDownloads::default(),
+			ground_downloads: GroundDownloads::default(),
 			canvas,
 			anchors: Anchors::default(),
 			css_per_pixel: DVec2::ONE,
@@ -174,6 +178,7 @@ impl WebGlobe {
 				state.borrow_mut().advance(now);
 				web_imagery::pump(&state);
 				crate::web_places::pump(&state);
+				crate::web_ground::pump(&state);
 				state.borrow_mut().draw(now)
 			});
 			if let Some(timing) = timing {
@@ -199,7 +204,10 @@ impl WebGlobe {
 
 	/// Changes the UTC illumination in Unix seconds.
 	pub fn set_time(&self, unix_seconds: f64) {
-		self.update(|globe| globe.set_time(unix_seconds));
+		let mut state = self.inner.borrow_mut();
+		state.ground_downloads.unpin();
+		state.globe.set_time(unix_seconds);
+		state.request_frame();
 	}
 
 	/// Starts streaming public, dated NASA imagery for the current camera and date.
@@ -215,18 +223,53 @@ impl WebGlobe {
 		if inner.atlas_base.as_deref() != Some(atlas_base) {
 			inner.downloads = Downloads::default();
 			inner.place_downloads = PlaceDownloads::default();
+			inner.ground_downloads = GroundDownloads::default();
 			inner.globe.reset_atlas();
 			inner.atlas_base = Some(atlas_base.to_owned());
 		}
 		inner.globe.enable_places();
-		let imagery = inner.globe.enable_imagery();
+		let imagery = inner.globe.enable_compact_imagery();
 		inner.request_frame();
 		imagery
 	}
 
-	/// Retries failed terrain and feature tile downloads.
+	/// Reports the dated photograph visible at the centre and available capture steps.
+	pub fn ground_readout(&self) -> GroundReadout {
+		let state = self.inner.borrow();
+		state.ground_downloads.readout(
+			crate::web_ground::centre(&state),
+			state.globe.selected_seconds(),
+			state.globe.camera().position().altitude,
+			state.globe.ground_photo(),
+		)
+	}
+
+	/// Moves to the previous or next photograph while preserving the investigation minute.
+	pub fn step_ground_photo(&self, later: bool) -> bool {
+		let mut state = self.inner.borrow_mut();
+		let centre = crate::web_ground::centre(&state);
+		let base = state
+			.globe
+			.ground_photo()
+			.map_or(state.globe.selected_seconds(), |photo| photo.captured);
+		let changed = state.ground_downloads.step(centre, base, later);
+		if changed {
+			state.request_frame();
+		}
+		changed
+	}
+
+	/// Switches between photograph lighting and an overlay of calculated shadow predictions.
+	pub fn set_ground_lighting(&self, lighting: crate::GroundLighting) {
+		self.update(|globe| globe.set_ground_lighting(lighting));
+	}
+
+	/// Retries failed terrain, feature and ground photo downloads.
 	pub fn retry_failed_place_tiles(&self) {
-		self.update(Globe::retry_failed_place_tiles);
+		let mut state = self.inner.borrow_mut();
+		state.ground_downloads.retry();
+		state.globe.retry_failed_place_tiles();
+		state.request_frame();
 	}
 
 	/// Sets the near-field surface and building materials.
@@ -381,6 +424,18 @@ impl WebGlobe {
 	///
 	/// Returns an error for failed requests or image decoding.
 	pub async fn load_textures(&self, urls: TextureUrls<'_>) -> Result<(), JsValue> {
+		self.load_textures_bounded(urls, u32::MAX).await
+	}
+
+	/// Loads a texture tier with each dimension limited to the supplied edge.
+	///
+	/// # Errors
+	/// Returns an error for failed requests or image decoding.
+	pub async fn load_textures_bounded(
+		&self,
+		urls: TextureUrls<'_>,
+		edge: u32,
+	) -> Result<(), JsValue> {
 		let (window, device, queue) = {
 			let state = self.inner.borrow();
 			(
@@ -389,7 +444,7 @@ impl WebGlobe {
 				state.gpu.queue.clone(),
 			)
 		};
-		let textures = load(&window, &device, &queue, urls).await?;
+		let textures = load(&window, &device, &queue, urls, edge.max(1)).await?;
 		self.update(|globe| globe.set_textures(&textures));
 		Ok(())
 	}
@@ -903,14 +958,15 @@ async fn load(
 	device: &wgpu::Device,
 	queue: &wgpu::Queue,
 	urls: TextureUrls<'_>,
+	edge: u32,
 ) -> Result<TextureSet, JsValue> {
 	let day = window.fetch_with_str(urls.day);
 	let night = window.fetch_with_str(urls.night);
 	let surface = window.fetch_with_str(urls.surface);
 	Ok(TextureSet {
-		day: upload(window, device, queue, day, true).await?,
-		night: upload(window, device, queue, night, false).await?,
-		surface: upload(window, device, queue, surface, false).await?,
+		day: upload(window, device, queue, day, true, edge).await?,
+		night: upload(window, device, queue, night, false, edge).await?,
+		surface: upload(window, device, queue, surface, false, edge).await?,
 	})
 }
 
@@ -920,6 +976,7 @@ async fn upload(
 	queue: &wgpu::Queue,
 	fetching: js_sys::Promise,
 	srgb: bool,
+	edge: u32,
 ) -> Result<wgpu::TextureView, JsValue> {
 	let response: Response = JsFuture::from(fetching).await?.dyn_into()?;
 
@@ -937,7 +994,7 @@ async fn upload(
 	options.set_premultiply_alpha(web_sys::PremultiplyAlpha::None);
 	let decode = || window.create_image_bitmap_with_blob_and_image_bitmap_options(&blob, &options);
 	let mut bitmap: ImageBitmap = JsFuture::from(decode()?).await?.dyn_into()?;
-	let limit = device.limits().max_texture_dimension_2d;
+	let limit = device.limits().max_texture_dimension_2d.min(edge);
 
 	if bitmap.width().max(bitmap.height()) > limit {
 		let factor = f64::from(limit) / f64::from(bitmap.width().max(bitmap.height()));

@@ -17,6 +17,9 @@ pub mod feature_tiles;
 pub mod feature_wire;
 pub mod gibs;
 #[cfg(feature = "service")]
+pub mod ground;
+pub mod ground_wire;
+#[cfg(feature = "service")]
 pub mod http_client;
 #[cfg(feature = "service")]
 pub mod ingest;

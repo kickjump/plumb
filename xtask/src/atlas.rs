@@ -21,6 +21,8 @@ use plumb_atlas::elevation::xyz_for_lat_lon;
 use plumb_atlas::elevation::xyz_tiles_for_bbox;
 use plumb_atlas::feature_tiles::feature_tile;
 use plumb_atlas::feature_wire::FEATURE_ZOOM;
+use plumb_atlas::ground::GroundCollection;
+use plumb_atlas::ground::collect_ground;
 use plumb_atlas::ingest::AtlasRuntime;
 use plumb_atlas::ingest::fetch_or_get_gibs_tile;
 use plumb_atlas::ingest::ingest_osm_history;
@@ -48,6 +50,8 @@ usage: cargo xtask atlas <command> [options]
 commands:
     ingest-osm      --bbox W,S,E,N --from DATE --to DATE [--window-days N] [--db PATH]
     ingest-terrain  --bbox W,S,E,N [--zoom Z] [--db PATH]
+    ingest-ground   --source sentinel-2|naip --bbox W,S,E,N --from DATE --to DATE
+                    [--overview W,S,E,N] [--scene ID] [--limit N] [--max-scene-cloud N] [--db PATH]
     build-features  --bbox W,S,E,N [--db PATH]
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]
     coverage        [--bbox W,S,E,N] [--layer LAYER] [--db PATH]
@@ -67,7 +71,9 @@ pub fn run(args: &[String]) -> ExitCode {
 		return ExitCode::SUCCESS;
 	};
 
-	if matches!(subcommand.as_str(), "help" | "--help" | "-h") {
+	if matches!(subcommand.as_str(), "help" | "--help" | "-h")
+		|| matches!(rest, [flag] if flag == "--help" || flag == "-h")
+	{
 		print!("{ATLAS_USAGE}");
 		return ExitCode::SUCCESS;
 	}
@@ -94,6 +100,9 @@ pub fn run(args: &[String]) -> ExitCode {
 async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 	let flags = parse_flags(args)?;
 	let db_path = flags.get("db").map_or_else(default_db_path, PathBuf::from);
+	if subcommand == "ingest-ground" {
+		return cmd_ingest_ground(&db_path, &flags).await;
+	}
 	let db = open_atlas_db(&db_path).await?;
 
 	match subcommand {
@@ -108,6 +117,56 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 		"sample-terrain" => cmd_sample_terrain(&db, &flags).await,
 		other => Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}")),
 	}
+}
+
+async fn cmd_ingest_ground(path: &Path, flags: &BTreeMap<String, String>) -> Result<(), String> {
+	for flag in flags.keys() {
+		if !matches!(
+			flag.as_str(),
+			"db" | "source"
+				| "bbox"
+				| "overview"
+				| "from"
+				| "to"
+				| "scene"
+				| "limit"
+				| "max-scene-cloud"
+		) {
+			return Err(format!("unrecognized option --{flag}"));
+		}
+	}
+	let number = |key, default| {
+		flags.get(key).map_or(Ok(default), |raw| {
+			raw.parse::<u8>().map_err(|_| format!("invalid --{key}"))
+		})
+	};
+	let request = GroundCollection {
+		source: require_flag(flags, "source")?.to_owned(),
+		detail: BBox::parse_csv(require_flag(flags, "bbox")?)?,
+		overview: flags
+			.get("overview")
+			.map(|raw| BBox::parse_csv(raw))
+			.transpose()?,
+		from: parse_timestamp(require_flag(flags, "from")?)?,
+		to: parse_timestamp(require_flag(flags, "to")?)?,
+		limit: number("limit", 2)?,
+		max_scene_cloud: number("max-scene-cloud", 65)?,
+		scene: flags.get("scene").cloned(),
+	};
+	request.validate()?;
+	let db = open_atlas_db(path).await?;
+	let runtime = AtlasRuntime::new_default()?;
+	let captures = collect_ground(&db, &runtime.http, &request).await?;
+	if captures.is_empty() {
+		println!("No qualifying photograph covers the requested cut-out.");
+	}
+	for capture in captures {
+		println!(
+			"{}",
+			serde_json::to_string(&capture).map_err(|error| error.to_string())?
+		);
+	}
+	Ok(())
 }
 
 async fn cmd_build_features(db: &Db, flags: &BTreeMap<String, String>) -> Result<(), String> {

@@ -2,6 +2,8 @@ use bytemuck::Pod;
 use bytemuck::Zeroable;
 
 use crate::Camera;
+use crate::GroundCapture;
+use crate::GroundLighting;
 use crate::ImageryRequests;
 use crate::ImagerySource;
 use crate::Observation;
@@ -14,6 +16,7 @@ use crate::atmosphere::optical_columns;
 use crate::camera::Frame;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::SCALE;
+use crate::ground::GroundPhoto;
 use crate::imagery::Decoded;
 use crate::imagery::Stream;
 use crate::imagery::ViewLevels;
@@ -110,6 +113,8 @@ pub struct Globe {
 	columns: wgpu::TextureView,
 	textures: TextureSet,
 	imagery: Option<(Stream, Atlas)>,
+	ground: Option<GroundPhoto>,
+	ground_lighting: GroundLighting,
 	date: Option<time::Date>,
 	unix_seconds: f64,
 	places: Option<Place>,
@@ -134,6 +139,7 @@ struct Uniform {
 	right: [f32; 4],
 	up: [f32; 4],
 	imagery: [f32; 4],
+	photo: [[f32; 4]; 3],
 }
 
 impl Globe {
@@ -177,7 +183,12 @@ impl Globe {
 			[&earth_sampler, &column_sampler],
 			textures,
 			&columns,
-			[&textures.day, &textures.surface],
+			[
+				&textures.day,
+				&textures.surface,
+				&textures.day,
+				&textures.day,
+			],
 		);
 
 		Self {
@@ -191,6 +202,8 @@ impl Globe {
 			columns,
 			textures: textures.clone(),
 			imagery: None,
+			ground: None,
+			ground_lighting: GroundLighting::Photograph,
 			date: imagery::utc_date(unix_seconds),
 			unix_seconds,
 			places: None,
@@ -268,6 +281,7 @@ impl Globe {
 
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	pub(crate) fn reset_atlas(&mut self) {
+		self.clear_ground_photo();
 		self.places = None;
 		self.imagery = None;
 		self.place_renderer = None;
@@ -359,6 +373,76 @@ impl Globe {
 		}
 	}
 
+	/// Uploads one capture and its optional overview. A later capture replaces both images together.
+	///
+	/// # Errors
+	/// Returns an error if the images do not match the bounded manifest or the device limits.
+	pub fn set_ground_photo(
+		&mut self,
+		capture: GroundCapture,
+		detail: RgbaImage<'_>,
+		overview: Option<RgbaImage<'_>>,
+	) -> Result<(), &'static str> {
+		let matches = |expected: &crate::GroundImage, image: RgbaImage<'_>| {
+			expected.size == [image.width, image.height]
+				&& image.width.max(image.height) <= self.device.limits().max_texture_dimension_2d
+				&& u64::from(image.width) * u64::from(image.height) * 4 == image.bytes.len() as u64
+		};
+		let overview_matches = match (&capture.overview, overview) {
+			(Some(expected), Some(image)) => matches(expected, image),
+			(None, None) => true,
+			_ => false,
+		};
+		if !capture.valid() || !matches(&capture.detail, detail) || !overview_matches {
+			return Err("invalid ground photograph dimensions or byte count");
+		}
+		self.clear_ground_photo();
+		let upload = |image: RgbaImage<'_>| {
+			upload_rgba(
+				&self.device,
+				&self.queue,
+				image.width,
+				image.height,
+				true,
+				image.bytes,
+			)
+		};
+		let detailed = upload(detail);
+		let regional = overview.map_or_else(|| detailed.clone(), upload);
+		self.ground = Some(GroundPhoto {
+			meta: capture,
+			views: [detailed, regional],
+		});
+		self.rebind_textures();
+		Ok(())
+	}
+
+	/// Removes the dated ground photograph and releases its two textures.
+	pub fn clear_ground_photo(&mut self) {
+		if self.ground.take().is_some() {
+			self.rebind_textures();
+		}
+	}
+
+	/// Returns the local photograph's metadata, when loaded in Plain style.
+	pub fn ground_photo(&self) -> Option<&GroundCapture> {
+		self.ground
+			.as_ref()
+			.filter(|_| self.place_style == crate::PlaceStyle::Plain)
+			.map(|photo| &photo.meta)
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn selected_seconds(&self) -> i64 {
+		self.unix_seconds.floor() as i64
+	}
+
+	/// Changes whether calculated shadow markings are shown on top of the photograph.
+	pub fn set_ground_lighting(&mut self, lighting: GroundLighting) {
+		self.ground_lighting = lighting;
+		self.camera.invalidate();
+	}
+
 	/// Replaces the surface imagery and requests a new frame.
 	pub fn set_textures(&mut self, textures: &TextureSet) {
 		self.textures = textures.clone();
@@ -370,6 +454,12 @@ impl Globe {
 			[&self.textures.day, &self.textures.surface],
 			|(_, atlas)| [&atlas.tiles_view, &atlas.page_view],
 		);
+		let photo_views = self
+			.ground
+			.as_ref()
+			.map_or([&self.textures.day; 2], |ground| {
+				[&ground.views[0], &ground.views[1]]
+			});
 		self.bindings = bind_group(
 			&self.device,
 			&self.pipeline,
@@ -377,7 +467,7 @@ impl Globe {
 			[&self.earth_sampler, &self.column_sampler],
 			&self.textures,
 			&self.columns,
-			tile_views,
+			[tile_views[0], tile_views[1], photo_views[0], photo_views[1]],
 		);
 		self.camera.invalidate();
 	}
@@ -387,14 +477,27 @@ impl Globe {
 	/// Requires a device with at least 4096 × 4096 textures.
 	/// Returns false when the device cannot hold the atlas.
 	pub fn enable_imagery(&mut self) -> bool {
+		self.enable_imagery_layout(false)
+	}
+
+	/// Enables a 16-tile, 16 MiB GIBS cache for renderers with a local photo budget.
+	pub fn enable_compact_imagery(&mut self) -> bool {
+		self.enable_imagery_layout(true)
+	}
+
+	fn enable_imagery_layout(&mut self, compact: bool) -> bool {
 		if self.device.limits().max_texture_dimension_2d < 4096 {
 			return false;
 		}
 
 		if self.imagery.is_none() {
 			self.imagery = Some((
-				Stream::new(imagery::capacity(Quality::High)),
-				Atlas::new(&self.device),
+				Stream::new(if compact {
+					16
+				} else {
+					imagery::capacity(Quality::High)
+				}),
+				Atlas::new(&self.device, compact),
 			));
 			self.rebind_textures();
 		}
@@ -419,7 +522,7 @@ impl Globe {
 			&self.camera,
 			date,
 			self.sun,
-			imagery::capacity(self.quality),
+			imagery::capacity(self.quality).min(atlas.capacity()),
 			|tile| atlas.contains(tile),
 		);
 
@@ -658,6 +761,13 @@ impl Globe {
 				.as_vec4()
 				.to_array(),
 			imagery,
+			photo: self
+				.ground
+				.as_ref()
+				.filter(|_| self.place_style != crate::PlaceStyle::Sketch)
+				.map_or([[0.0; 4]; 3], |ground| {
+					ground.uniform(self.camera.position().altitude, self.ground_lighting)
+				}),
 		}
 	}
 }
@@ -669,7 +779,7 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderP
 	});
 	let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 		label: Some("Earth frame and images"),
-		entries: &std::array::from_fn::<_, 9, _>(|binding| {
+		entries: &std::array::from_fn::<_, 11, _>(|binding| {
 			wgpu::BindGroupLayoutEntry {
 				binding: binding as u32,
 				visibility: wgpu::ShaderStages::FRAGMENT,
@@ -729,7 +839,7 @@ fn bind_group(
 	samplers: [&wgpu::Sampler; 2],
 	textures: &TextureSet,
 	columns: &wgpu::TextureView,
-	tile_views: [&wgpu::TextureView; 2],
+	tile_views: [&wgpu::TextureView; 4],
 ) -> wgpu::BindGroup {
 	use wgpu::BindingResource::Sampler;
 	use wgpu::BindingResource::TextureView;
@@ -773,6 +883,14 @@ fn bind_group(
 			wgpu::BindGroupEntry {
 				binding: 8,
 				resource: TextureView(tile_views[1]),
+			},
+			wgpu::BindGroupEntry {
+				binding: 9,
+				resource: TextureView(tile_views[2]),
+			},
+			wgpu::BindGroupEntry {
+				binding: 10,
+				resource: TextureView(tile_views[3]),
 			},
 		],
 	})

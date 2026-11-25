@@ -400,3 +400,55 @@ fn flat_terrain_matches_the_analytic_globe_at_low_sun() {
 		"analytic {analytic:?}, terrain {terrain:?}",
 	);
 }
+
+#[test]
+fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
+	use plumb_globe::GroundCapture;
+	use plumb_globe::GroundImage;
+
+	let Some(mut scene) = Scene::new(ROTTERDAM, DAY) else {
+		return;
+	};
+	let photo = GroundCapture {
+		scene: "synthetic".to_owned(),
+		source: "fixture".to_owned(),
+		licence: "fixture".to_owned(),
+		credit: "fixture".to_owned(),
+		captured: DAY,
+		date_only: false,
+		native_metres: 10.0,
+		cloud_percent: Some(0.0),
+		overview_cloud_percent: None,
+		detail: GroundImage {
+			digest: "a".repeat(64),
+			bounds: [4.45, 51.89, 4.51, 51.95],
+			size: [1, 1],
+			bytes: 24,
+			metres_per_pixel: 10.0,
+		},
+		overview: None,
+	};
+	let original = scene.pixel();
+	scene
+		.globe
+		.set_ground_photo(
+			photo,
+			RgbaImage {
+				width: 1,
+				height: 1,
+				bytes: &[112, 157, 91, 255],
+			},
+			None,
+		)
+		.unwrap();
+	let under_daylight = scene.pixel();
+	assert_ne!(original, under_daylight);
+	assert!(under_daylight[0].abs_diff(112) <= 1);
+	assert!(under_daylight[1].abs_diff(157) <= 1);
+	assert!(under_daylight[2].abs_diff(91) <= 1);
+	scene.globe.enable_places();
+	scene.load_ground(0);
+	assert_eq!(scene.pixel(), under_daylight);
+	scene.globe.set_time((DAY + 12 * 3600) as f64);
+	assert_eq!(scene.pixel(), under_daylight);
+}
