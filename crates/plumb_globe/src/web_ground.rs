@@ -63,6 +63,8 @@ pub struct GroundReadout {
 	pub loading: bool,
 	/// The request failed. Absence of a collection is reported separately.
 	pub failed: bool,
+	/// The visible point has a completed ground catalogue request.
+	pub searched: bool,
 	/// A strictly earlier acquisition is available.
 	pub previous: bool,
 	/// A strictly later acquisition is available.
@@ -171,6 +173,9 @@ impl GroundDownloads {
 			lighting,
 			loading: self.running.is_some(),
 			failed: self.failed,
+			searched: self.catalogue.is_some()
+				&& !self.failed
+				&& (self.running.is_none() || self.wanted.is_some()),
 			previous: self.neighbour(centre, current, false).is_some(),
 			next: self.neighbour(centre, current, true).is_some(),
 		}
@@ -180,7 +185,7 @@ impl GroundDownloads {
 pub(crate) fn centre(state: &State) -> Position {
 	let camera = state.globe.camera();
 	camera
-		.unproject(camera.viewport() * 0.5)
+		.unproject(camera.focus_pixel())
 		.unwrap_or_else(|| camera.position())
 }
 

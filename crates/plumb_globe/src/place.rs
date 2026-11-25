@@ -297,12 +297,13 @@ impl Place {
 
 	pub(crate) fn focus(camera: &Camera) -> Position {
 		camera
-			.unproject(camera.viewport() * 0.45 + DVec2::new(camera.viewport().x * 0.05, 0.0))
+			.unproject(camera.focus_pixel())
 			.unwrap_or_else(|| camera.position())
 	}
 
-	pub(crate) fn requests(&mut self, camera: &Camera) -> Vec<PlaceTile> {
-		let Some(focus) = (Self::opacity(camera) > 0.0)
+	pub(crate) fn requests(&mut self, camera: &Camera, probe: bool) -> Vec<PlaceTile> {
+		let visible = Self::opacity(camera) > 0.0;
+		let Some(focus) = (visible || probe)
 			.then(|| Self::focus(camera))
 			.filter(|point| point.latitude.abs() < MERCATOR_LIMIT)
 		else {
@@ -311,8 +312,17 @@ impl Place {
 		};
 
 		let mut wanted = Vec::with_capacity(18);
-		for z in [TERRAIN_ZOOM, FEATURE_ZOOM] {
+		let zooms: &[u8] = if visible {
+			&[TERRAIN_ZOOM, FEATURE_ZOOM]
+		} else {
+			&[TERRAIN_ZOOM]
+		};
+		for &z in zooms {
 			let center = PlaceTile::locate(PlaceTile::world(focus, z), z);
+			if !visible {
+				wanted.push(center);
+				break;
+			}
 			let mut tiles = Vec::with_capacity(9);
 			for (x, y) in [
 				(0, 0),
@@ -625,4 +635,23 @@ fn heights(bytes: &[u8]) -> Option<Box<[f32]>> {
 			})
 			.collect()
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn distant_app_view_probes_only_the_terrain_at_its_inset_focus() {
+		let focus = Position::new(25.9967, -97.1581, 130_000.0);
+		let mut camera = Camera::new(crate::Viewpoint::nadir(focus), 390, 844);
+		camera.set_insets(crate::Insets {
+			bottom: 480.0,
+			..crate::Insets::default()
+		});
+		let mut place = Place::new(0);
+		assert_eq!(place.requests(&camera, false), Vec::<PlaceTile>::new());
+		let expected = PlaceTile::locate(PlaceTile::world(focus, TERRAIN_ZOOM), TERRAIN_ZOOM);
+		assert_eq!(place.requests(&camera, true), vec![expected]);
+	}
 }

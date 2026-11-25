@@ -11,12 +11,14 @@ use leptos::prelude::LocalStorage;
 use leptos::prelude::Set;
 use leptos::prelude::StoredValue;
 use leptos::prelude::UpdateValue;
+use leptos::prelude::WithUntracked;
 use leptos::prelude::WithValue;
 use leptos::prelude::on_cleanup;
 use plumb_globe::Camera;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
 use plumb_globe::EQUATORIAL_RADIUS;
+use plumb_globe::ImagerySource;
 use plumb_globe::Path;
 use plumb_globe::PathPoint;
 use plumb_globe::Ring;
@@ -24,6 +26,7 @@ use plumb_globe::StrokeStyle;
 use plumb_globe::Viewpoint;
 use plumb_globe::web::AnchorAlignment;
 use plumb_globe::web::AnchorOptions;
+use plumb_globe::web::GroundReadout;
 use plumb_globe::web::TextureUrls;
 use plumb_globe::web::WebGlobe;
 use wasm_bindgen::JsCast;
@@ -32,7 +35,6 @@ use wasm_bindgen::closure::Closure;
 use web_sys::HtmlCanvasElement;
 use web_sys::HtmlElement;
 use web_sys::PointerEvent;
-use web_sys::WheelEvent;
 
 use super::Anchor;
 use super::Availability;
@@ -44,6 +46,7 @@ use super::Position;
 use super::Scene;
 use super::Tap;
 use super::Tone;
+use super::imagery_label::format_imagery;
 
 const INSTANT: TextureUrls<'_> = TextureUrls {
 	day: "/assets/generated/globe/instant/day.jpg",
@@ -58,8 +61,10 @@ const STANDARD: TextureUrls<'_> = TextureUrls {
 };
 
 const STARS: &str = "/assets/generated/globe/stars.bin";
-const INSTANT_WIDTH: u32 = 768;
-const STANDARD_WIDTH: u32 = 4096;
+const ATLAS_BASE: &str = "/_leptoskit/services/atlas";
+const INSTANT_WIDTH: f64 = 768.0;
+const STANDARD_WIDTH: f64 = 4096.0;
+const CASE_APPROACH: f64 = 3_500.0;
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r##"
 export function layoutSceneLabels() {
@@ -122,10 +127,16 @@ export function layoutSceneLabels() {
 			: "none");
 	}
 }
+export function recordGlobeFrame(submit, interval, altitude) {
+	const samples = globalThis.__plumbGlobeFrames;
+	if (Array.isArray(samples) && samples.length < 2048) samples.push([submit, interval, altitude]);
+}
 "##)]
 extern "C" {
 	#[wasm_bindgen::prelude::wasm_bindgen(js_name = layoutSceneLabels)]
 	fn layout_scene_labels();
+	#[wasm_bindgen::prelude::wasm_bindgen(js_name = recordGlobeFrame)]
+	fn record_globe_frame(submit: f64, interval: f64, altitude: f64);
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +150,8 @@ struct Session {
 	presented: RefCell<Option<Scene>>,
 	queued: RefCell<Option<Scene>>,
 	frame_size: Cell<[f64; 2]>,
-	texture_width: Cell<u32>,
+	approach: Cell<Option<(Viewpoint, f64)>>,
+	readout: RefCell<Option<(GroundReadout, Option<ImagerySource>)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -163,6 +175,7 @@ impl Renderer {
 
 	pub(super) fn fly_to(self, position: Position, seconds: f64) {
 		self.with(|session| {
+			session.approach.set(None);
 			session
 				.host
 				.fly_to(Viewpoint::nadir(position.into()), seconds)
@@ -174,6 +187,7 @@ impl Renderer {
 			let positions: Vec<_> = positions.iter().copied().map(Into::into).collect();
 
 			if !positions.is_empty() {
+				session.approach.set(None);
 				session.host.set_insets(plumb_globe::Insets {
 					left: padding.left,
 					top: padding.top,
@@ -187,6 +201,72 @@ impl Renderer {
 
 	pub(super) fn set_time(self, unix_seconds: f64) {
 		self.with(|session| session.host.set_time(unix_seconds));
+	}
+
+	pub(super) fn step_ground_photo(self, later: bool) {
+		self.with(|session| {
+			session.host.step_ground_photo(later);
+		});
+	}
+
+	fn cancel_approach(self) {
+		self.with(|session| session.approach.set(None));
+	}
+
+	fn after_frame(self, globe: GlobeHandle, timing: plumb_globe::web::FrameTiming) {
+		self.with(|session| {
+			let camera = session.host.camera_position();
+			record_globe_frame(
+				timing.submit_ms,
+				timing.interval_ms.unwrap_or(0.0),
+				camera.altitude,
+			);
+			if let Some((destination, previous_floor)) = session.approach.get() {
+				let floor = session
+					.host
+					.minimum_altitude()
+					.max(destination.position.altitude);
+				let longitude = (camera.longitude - destination.position.longitude + 180.0)
+					.rem_euclid(360.0)
+					- 180.0;
+				let near =
+					(camera.latitude - destination.position.latitude).hypot(longitude) < 0.02;
+				if floor > previous_floor {
+					session.approach.set(Some((destination, floor)));
+				} else if near && floor + 1.0 < previous_floor {
+					session.approach.set(
+						(floor > destination.position.altitude).then_some((destination, floor)),
+					);
+					let seconds = if web_sys::window()
+						.as_ref()
+						.is_some_and(prefers_reduced_motion)
+					{
+						0.0
+					} else {
+						0.45
+					};
+					session.host.fly_to(destination, seconds);
+				}
+			}
+
+			let ground = session.host.ground_readout();
+			let satellite = session.host.centre_imagery();
+			let mut cache = session.readout.borrow_mut();
+			if cache
+				.as_ref()
+				.is_some_and(|(previous, source)| *previous == ground && *source == satellite)
+			{
+				return;
+			}
+			let label = format_imagery(&ground, satellite.as_ref());
+			*cache = Some((ground, satellite));
+			if globe
+				.imagery
+				.with_untracked(|old| old.as_ref() != Some(&label))
+			{
+				globe.imagery.set(Some(label));
+			}
+		});
 	}
 
 	pub(super) fn set_overlay(self, id: u32, overlay: &Overlay) {
@@ -356,28 +436,24 @@ fn prefers_reduced_motion(window: &web_sys::Window) -> bool {
 		.is_some_and(|query| query.matches())
 }
 
-fn scene_viewpoint(
-	scene: &Scene,
-	[width, height]: [f64; 2],
-	padding: Insets,
-	texture_width: u32,
-) -> Viewpoint {
+fn scene_viewpoint(scene: &Scene, [width, height]: [f64; 2], padding: Insets) -> Viewpoint {
 	let centre = scene
 		.positions
 		.first()
 		.copied()
 		.unwrap_or(Position::new(26.0, -90.0, 0.0));
 	let mut view = Viewpoint::nadir(centre.into());
+	// A case overview opens at the case place. Its cross-regional claim pins
+	// remain on the map, while claim routes frame their own evidence geometry.
+	if scene
+		.key
+		.split_once(':')
+		.is_some_and(|(_, tab)| matches!(tab, "claims" | "explanations" | "unknowns"))
+	{
+		view.position.altitude = CASE_APPROACH;
+		return view;
+	}
 	let focal_length = height / (2.0 * (view.field_of_view.to_radians() / 2.0).tan());
-	// Allow one standard texel per CSS pixel at nadir. The instant tier is an
-	// overview and may reach four CSS pixels per texel if the upgrade fails.
-	let pixels_per_texel = if texture_width == INSTANT_WIDTH {
-		4.0
-	} else {
-		1.0
-	};
-	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / f64::from(texture_width);
-	let minimum = focal_length * texel_metres / pixels_per_texel;
 	let free_width = width - padding.left - padding.right;
 	let free_height = height - padding.top - padding.bottom;
 	let narrow = width < f64::from(crate::ui::sheet::PANEL_FROM);
@@ -398,7 +474,7 @@ fn scene_viewpoint(
 	} else {
 		0.0
 	};
-	view.position.altitude = fit.max(compose).max(minimum);
+	view.position.altitude = fit.max(if scene.world { compose } else { CASE_APPROACH });
 	view
 }
 
@@ -478,10 +554,17 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 			padding.top = 84.0;
 		}
 		session.host.set_insets(globe_insets(padding));
-		session.host.fly_to(
-			scene_viewpoint(&scene, size, padding, session.texture_width.get()),
-			seconds,
+		let destination = scene_viewpoint(&scene, size, padding);
+		session.approach.set(
+			(destination.position.altitude < 144_000.0).then_some((
+				destination,
+				session
+					.host
+					.minimum_altitude()
+					.max(destination.position.altitude),
+			)),
 		);
+		session.host.fly_to(destination, seconds);
 	}
 
 	*last = Some(scene);
@@ -537,6 +620,7 @@ pub(super) fn mount(globe: GlobeHandle) {
 		globe.renderer.0.try_update_value(|value| value.take());
 		globe.availability.try_set(Availability::Loading);
 		globe.tap.try_set(None);
+		globe.imagery.try_set(None);
 	});
 
 	// spawn_local polls on a microtask after the shared tree has hydrated or mounted.
@@ -547,7 +631,7 @@ pub(super) fn mount(globe: GlobeHandle) {
 
 async fn start(globe: GlobeHandle) {
 	let renderer = globe.renderer;
-	let (canvas, host) = match attach(renderer).await {
+	let (canvas, host) = match attach(globe).await {
 		Ok(viewport) => viewport,
 		Err(status) => {
 			globe.availability.set(status);
@@ -555,6 +639,10 @@ async fn start(globe: GlobeHandle) {
 		}
 	};
 	let host = Rc::new(host);
+	host.enable_atlas(ATLAS_BASE);
+	host.limit_zoom_to_resolution(
+		std::f64::consts::TAU * EQUATORIAL_RADIUS / (4.0 * INSTANT_WIDTH),
+	);
 	let taps = match TapListener::new(canvas, &host, globe) {
 		Ok(listener) => listener,
 		Err(error) => {
@@ -572,7 +660,8 @@ async fn start(globe: GlobeHandle) {
 			presented: RefCell::default(),
 			queued: RefCell::default(),
 			frame_size: Cell::default(),
-			texture_width: Cell::new(INSTANT_WIDTH),
+			approach: Cell::default(),
+			readout: RefCell::default(),
 		})
 	});
 	globe.availability.set(Availability::Ready);
@@ -580,14 +669,7 @@ async fn start(globe: GlobeHandle) {
 	let (textures, stars) = futures::join!(host.load_textures(STANDARD), host.load_stars(STARS));
 
 	if textures.is_ok() {
-		renderer.with(|session| {
-			session.texture_width.set(STANDARD_WIDTH);
-			let scene = session.presented.borrow().clone();
-			if let Some(scene) = scene {
-				session.frame_size.set([0.0; 2]);
-				draw_scene(globe, session, scene);
-			}
-		});
+		host.limit_zoom_to_resolution(std::f64::consts::TAU * EQUATORIAL_RADIUS / STANDARD_WIDTH);
 	}
 
 	for error in [textures, stars].into_iter().filter_map(Result::err) {
@@ -595,7 +677,8 @@ async fn start(globe: GlobeHandle) {
 	}
 }
 
-async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Availability> {
+async fn attach(globe: GlobeHandle) -> Result<(HtmlCanvasElement, WebGlobe), Availability> {
+	let renderer = globe.renderer;
 	let window = web_sys::window().ok_or(Availability::Unavailable)?;
 	let gpu = js_sys::Reflect::get(window.navigator().as_ref(), &JsValue::from_str("gpu"))
 		.map_err(|_| Availability::NoWebGpu)?;
@@ -615,9 +698,10 @@ async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Ava
 		INSTANT,
 		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 24_000_000.0)),
 		js_sys::Date::now() / 1000.0,
-		move |_| {
+		move |timing| {
 			renderer.advance_reveals(clock.now());
 			layout_scene_labels();
+			renderer.after_frame(globe, timing);
 		},
 	)
 	.await
@@ -642,7 +726,7 @@ type PointerListener = Closure<dyn FnMut(PointerEvent)>;
 struct TapListener {
 	canvas: HtmlCanvasElement,
 	listener: PointerListener,
-	wheel: Closure<dyn FnMut(WheelEvent)>,
+	wheel: Closure<dyn FnMut()>,
 }
 
 impl TapListener {
@@ -657,18 +741,10 @@ impl TapListener {
 		let target = canvas.clone();
 		let host = Rc::downgrade(host);
 		let listener: PointerListener = Closure::new(move |event: PointerEvent| {
-			// The globe host has no minimum-altitude setting. Keep pans and prevent
-			// a second touch from starting an unbounded pinch on the base imagery.
-			if event.type_() == "pointerdown"
-				&& !event.is_primary()
-				&& event.pointer_type() == "touch"
-			{
-				event.stop_immediate_propagation();
-				return;
-			}
 			let pixel = [f64::from(event.client_x()), f64::from(event.client_y())];
 
 			if event.type_() == "pointerdown" {
+				globe.renderer.cancel_approach();
 				start.set(
 					(event.is_primary() && event.button() == 0)
 						.then_some((event.pointer_id(), pixel)),
@@ -699,12 +775,7 @@ impl TapListener {
 				globe.tap.set(Some(Tap { pixel, overlay }));
 			}
 		});
-		let wheel = Closure::new(|event: WheelEvent| {
-			if event.delta_y() < 0.0 {
-				event.prevent_default();
-				event.stop_immediate_propagation();
-			}
-		});
+		let wheel = Closure::new(move || globe.renderer.cancel_approach());
 		let subscription = Self {
 			canvas,
 			listener,

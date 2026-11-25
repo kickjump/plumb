@@ -233,6 +233,22 @@ impl WebGlobe {
 		imagery
 	}
 
+	/// Limits zoom using the loaded ground data, or the bundled imagery's nominal
+	/// metres per texel while finer data is unavailable.
+	pub fn limit_zoom_to_resolution(&self, bundled_metres_per_texel: f64) {
+		self.update(|globe| globe.set_bundled_metres(bundled_metres_per_texel));
+	}
+
+	/// Returns the current loaded-data altitude floor in metres.
+	pub fn minimum_altitude(&self) -> f64 {
+		self.inner.borrow().globe.camera().minimum_altitude()
+	}
+
+	/// Returns the camera position, including its current ellipsoidal altitude.
+	pub fn camera_position(&self) -> Position {
+		self.inner.borrow().globe.camera().position()
+	}
+
 	/// Reports the dated photograph visible at the centre and available capture steps.
 	pub fn ground_readout(&self) -> GroundReadout {
 		let state = self.inner.borrow();
@@ -307,7 +323,7 @@ impl WebGlobe {
 		let inner = self.inner.borrow();
 		let camera = inner.globe.camera();
 		camera
-			.unproject(camera.viewport() * 0.5)
+			.unproject(camera.focus_pixel())
 			.map(|position| inner.globe.place_coverage_at(position))
 	}
 
@@ -316,7 +332,7 @@ impl WebGlobe {
 		let inner = self.inner.borrow();
 		let camera = inner.globe.camera();
 		camera
-			.unproject(camera.viewport() * 0.5)
+			.unproject(camera.focus_pixel())
 			.map(|position| inner.globe.imagery_at(position))
 	}
 

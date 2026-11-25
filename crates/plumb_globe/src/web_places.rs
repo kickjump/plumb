@@ -104,6 +104,7 @@ async fn fetch(
 	let options = RequestInit::new();
 	options.set_credentials(web_sys::RequestCredentials::Omit);
 	options.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
+	options.set_redirect(web_sys::RequestRedirect::Error);
 	options.set_signal(Some(&controller.signal()));
 	let response: Response = JsFuture::from(window.fetch_with_str_and_init(url, &options))
 		.await?

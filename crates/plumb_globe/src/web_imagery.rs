@@ -98,6 +98,8 @@ async fn fetch(
 	options.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
 	if atlas_base.is_none() {
 		options.set_cache(web_sys::RequestCache::NoStore);
+	} else {
+		options.set_redirect(web_sys::RequestRedirect::Error);
 	}
 	options.set_signal(Some(&controller.signal()));
 	let url = atlas_base.map_or_else(|| request.url(), |base| request.atlas_url(base));

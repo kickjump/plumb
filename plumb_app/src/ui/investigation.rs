@@ -267,10 +267,52 @@ pub fn MomentStamp(
 			)
 		},
 	);
+	let globe = crate::globe::GlobeHandle::current();
+	let imagery = globe.and_then(crate::globe::GlobeHandle::imagery);
+	let web_viewport = cfg!(all(feature = "web", not(feature = "extension")));
+	let image_caption = imagery.as_ref().map_or_else(
+		|| {
+			if web_viewport {
+				match globe.map(crate::globe::GlobeHandle::availability) {
+					Some(
+						crate::globe::Availability::NoWebGpu
+						| crate::globe::Availability::Unavailable,
+					) => "Globe imagery unavailable".into(),
+					_ => "Loading globe imagery…".into(),
+				}
+			} else {
+				"Globe imagery · July 2004".into()
+			}
+		},
+		|label| label.caption.clone(),
+	);
+	let photo_steps = globe.zip(imagery).and_then(|(globe, imagery)| {
+		(imagery.previous || imagery.next).then(|| {
+			View().class("flex-row gap-3").children(
+				[
+					(false, imagery.previous, "Earlier photo"),
+					(true, imagery.next, "Later photo"),
+				]
+				.into_iter()
+				.filter(|(_, available, _)| *available)
+				.map(|(later, _, text)| {
+					Pressable(text)
+						.class("min-h-8 justify-center")
+						.on_press(move || globe.step_ground_photo(later))
+						.child(Caption(text.into()))
+				}),
+			)
+		})
+	});
 	View()
 		.id("plumb-map-moment")
 		.class(classes(&[
 			"absolute top-[68px] left-3 px-3 py-2 flex-row items-center gap-2 min-[760px]:top-6",
+			if web_viewport {
+				"max-w-[calc(100vw-1.5rem)] min-[760px]:max-w-72"
+			} else {
+				""
+			},
 			position,
 			phone,
 			color::SURFACE.bg,
@@ -286,7 +328,8 @@ pub fn MomentStamp(
 					Tone::Ink.class(),
 				])))
 				.child(Caption(place))
-				.child(Caption("Globe imagery · July 2004".into())),
+				.child(Caption(image_caption))
+				.children(photo_steps),
 		)
 }
 

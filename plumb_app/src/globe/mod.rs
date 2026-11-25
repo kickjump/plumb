@@ -7,6 +7,8 @@ use leptoskit::prelude::*;
 pub mod geometry;
 
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
+mod imagery_label;
+#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 mod web;
 
 const CANVAS_ID: &str = "plumb-globe";
@@ -125,8 +127,20 @@ pub struct Tap {
 pub struct GlobeHandle {
 	availability: RwSignal<Availability>,
 	tap: RwSignal<Option<Tap>>,
+	imagery: RwSignal<Option<ImageryLabel>>,
 	#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 	renderer: web::Renderer,
+}
+
+/// Source and date information for the image visible at the viewport focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageryLabel {
+	/// Human-readable image provenance, including any fallback.
+	pub caption: String,
+	/// An earlier ground photograph is available at this place.
+	pub previous: bool,
+	/// A later ground photograph is available at this place.
+	pub next: bool,
 }
 
 #[cfg_attr(
@@ -144,6 +158,7 @@ impl GlobeHandle {
 		let handle = Self {
 			availability: RwSignal::new(initial),
 			tap: RwSignal::new(None),
+			imagery: RwSignal::new(None),
 			#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 			renderer: web::Renderer::new(),
 		};
@@ -163,6 +178,17 @@ impl GlobeHandle {
 	/// Reads and subscribes to the most recent viewport tap.
 	pub fn last_tap(self) -> Option<Tap> {
 		self.tap.get()
+	}
+
+	/// Reads and subscribes to the imagery actually drawn by the viewport.
+	pub fn imagery(self) -> Option<ImageryLabel> {
+		self.imagery.get()
+	}
+
+	/// Steps local photography while keeping the investigation time fixed.
+	pub fn step_ground_photo(self, later: bool) {
+		#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
+		self.renderer.step_ground_photo(later);
 	}
 
 	/// Flies to a north-up viewpoint. The position's height sets the camera altitude.

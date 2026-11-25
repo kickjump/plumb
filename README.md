@@ -243,6 +243,7 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
 cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
+cargo xtask atlas collect-cases
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
 cargo xtask atlas collect-events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
 cargo xtask atlas events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
@@ -254,6 +255,20 @@ cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --o
 ```
 
 The October example uses the explicit UTC end timestamp from the recorded request. A date-only end includes the entire UTC day through `23:59:59.999Z`.
+
+Run `cargo xtask atlas collect-cases` before starting the web app with the
+bundled cases. It reads the dated places in `cases/`, prewarms daily NASA
+GIBS tiles, collects Copernicus terrain and OpenStreetMap history, and
+looks for Sentinel-2 cut-outs around the recorded dates. Sentinel-2
+cut-outs require GDAL. The command caps distinct places and days, skips
+undated claims, reports gaps by source, and reuses completed surveys,
+stored immutable photographs and the upstream response cache on a repeat
+run. Use `--db PATH` to prepare a separate Atlas database.
+
+The web app requests imagery through the same-origin Atlas service mount.
+Its map tag names the actual satellite observation or ground photograph
+and marks the bundled fallback. The earlier and later photo controls
+preserve the selected case time.
 
 Feature tiles are built on first access or prewarmed with `build-features`.
 `GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to

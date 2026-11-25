@@ -114,6 +114,7 @@ pub struct Globe {
 	textures: TextureSet,
 	imagery: Option<(Stream, Atlas)>,
 	ground: Option<GroundPhoto>,
+	bundled_metres: Option<f64>,
 	ground_lighting: GroundLighting,
 	date: Option<time::Date>,
 	unix_seconds: f64,
@@ -203,6 +204,7 @@ impl Globe {
 			textures: textures.clone(),
 			imagery: None,
 			ground: None,
+			bundled_metres: None,
 			ground_lighting: GroundLighting::Photograph,
 			date: imagery::utc_date(unix_seconds),
 			unix_seconds,
@@ -268,15 +270,21 @@ impl Globe {
 
 	/// Takes newly needed tile addresses for the current camera.
 	pub fn place_requests(&mut self) -> Vec<crate::PlaceTile> {
+		let probe = self.probes_place();
 		self.places
 			.as_mut()
-			.map_or_else(Vec::new, |places| places.requests(&self.camera))
+			.map_or_else(Vec::new, |places| places.requests(&self.camera, probe))
 	}
 
 	/// Whether a pending place download is still needed after updating the request queue.
 	pub fn wants_place_tile(&self, tile: crate::PlaceTile) -> bool {
-		Place::opacity(&self.camera) > 0.0
+		(Place::opacity(&self.camera) > 0.0 || self.probes_place())
 			&& self.places.as_ref().is_some_and(|place| place.wants(tile))
+	}
+
+	fn probes_place(&self) -> bool {
+		self.bundled_metres.is_some()
+			&& self.camera.position().altitude < crate::ground::MAX_GROUND_ALTITUDE
 	}
 
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -421,7 +429,7 @@ impl Globe {
 	/// Removes the dated ground photograph and releases its two textures.
 	pub fn clear_ground_photo(&mut self) {
 		if self.ground.take().is_some() {
-			self.camera.set_minimum_altitude(0.0);
+			self.update_ground_zoom_limit();
 			self.rebind_textures();
 		}
 	}
@@ -450,6 +458,13 @@ impl Globe {
 		self.ground_lighting
 	}
 
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn set_bundled_metres(&mut self, metres: f64) {
+		self.bundled_metres = metres.is_finite().then_some(metres.max(1.0));
+		self.update_ground_zoom_limit();
+		self.camera.invalidate();
+	}
+
 	fn update_ground_zoom_limit(&mut self) {
 		let position = self.camera.position();
 		let floor = self
@@ -462,23 +477,53 @@ impl Globe {
 						.footprint()
 						.contains(position.latitude, crate::ground::wrap(position.longitude))
 			})
-			.map_or(0.0, |ground| {
-				let Some(place) = self
-					.places
-					.as_ref()
-					.filter(|_| position.altitude < 16_000.0)
-				else {
-					return ground.clearance();
-				};
-				let elevation = place.terrain_elevation(position).unwrap_or(0.0);
-				let (crest, relief) = place.terrain_envelope(Place::focus(&self.camera));
-				// Flat sites use the photo resolution. Strong relief also needs room
-				// for the coarser DEM and the foreshortening of the orthophoto.
-				let roughness = ((relief - 80.0) / 300.0).clamp(0.0, 1.0);
-				let clearance = ground.clearance().max(2_560.0 * roughness);
-				elevation.max(crest) + clearance
-			});
+			.map_or_else(
+				|| self.context_zoom_limit(position),
+				|ground| {
+					let Some(place) = self
+						.places
+						.as_ref()
+						.filter(|_| position.altitude < 16_000.0)
+					else {
+						return ground.clearance();
+					};
+					let elevation = place.terrain_elevation(position).unwrap_or(0.0);
+					let (crest, relief) = place.terrain_envelope(Place::focus(&self.camera));
+					// Flat sites use the photo resolution. Strong relief also needs room
+					// for the coarser DEM and the foreshortening of the orthophoto.
+					let roughness = ((relief - 80.0) / 300.0).clamp(0.0, 1.0);
+					let clearance = ground.clearance().max(2_560.0 * roughness);
+					elevation.max(crest) + clearance
+				},
+			);
 		self.camera.set_minimum_altitude(floor);
+	}
+
+	fn context_zoom_limit(&self, position: Position) -> f64 {
+		let Some(bundled_metres) = self.bundled_metres else {
+			return 0.0;
+		};
+		let focus = Place::focus(&self.camera);
+		if let Some(place) = &self.places
+			&& let Some(elevation) = place.terrain_elevation(focus)
+		{
+			let (crest, relief) = place.terrain_envelope(focus);
+			let roughness = ((relief - 80.0) / 300.0).clamp(0.0, 1.0);
+			// GLO-30 samples at nominal 30 m. Use the same 64-sample
+			// clearance convention as the ground photograph.
+			return elevation.max(crest) + 1_920.0_f64.max(2_560.0 * roughness);
+		}
+		// Leave room to request the one near-field probe while keeping the
+		// coarse fallback in view. A finer loaded GIBS level relaxes the limit.
+		let fallback = (bundled_metres * 10.0).min(144_000.0);
+		match self.imagery_at(position) {
+			ImagerySource::Daily { level, .. } | ImagerySource::BlackMarble { level, .. } => {
+				let metres = (0.8 * std::f64::consts::TAU * crate::EQUATORIAL_RADIUS)
+					/ (512.0 * f64::from(1_u32 << level));
+				fallback.min(metres * 64.0)
+			}
+			ImagerySource::BlueMarble | ImagerySource::NightComposite => fallback,
+		}
 	}
 
 	/// Replaces the surface imagery and requests a new frame.
@@ -693,7 +738,7 @@ impl Globe {
 
 	/// Draws a complete frame into the supplied view.
 	pub fn draw(&mut self, target: &wgpu::TextureView) -> wgpu::SubmissionIndex {
-		if self.ground.is_some() {
+		if self.ground.is_some() || self.bundled_metres.is_some() {
 			self.update_ground_zoom_limit();
 		}
 		let camera_frame = self.camera.frame();
