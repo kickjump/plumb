@@ -173,3 +173,65 @@ fn to_break(row: BreakRow, case_slug: String) -> SavedBreak {
 		created_at: row.created_at,
 	}
 }
+
+/// Finds where a documented dial changes the verdict. Runs on the blocking pool
+/// so a trajectory search cannot stall unrelated requests.
+#[rpc::api(tag = "breaks")]
+#[rpc::query]
+pub async fn find_break_point(
+	cx: &rpc::QueryCx,
+	case_slug: String,
+	claim_id: String,
+	key: String,
+	inputs: plumb_engine::Inputs,
+) -> rpc::Result<Option<plumb_engine::analysis::Crossing>> {
+	let case = super::cases::find(cx.db(), &case_slug).await?;
+	let claim = case
+		.document
+		.0
+		.claims
+		.into_iter()
+		.find(|claim| claim.id == claim_id)
+		.ok_or_else(|| super::not_found("claim"))?;
+	let plumb_shared::case::ClaimCheck::Physics(check) = claim.check else {
+		return Err(rpc::Error::invalid("this claim has no physics dials"));
+	};
+	let assumption = check
+		.assumptions
+		.get(&key)
+		.filter(|_| check.dials.contains(&key))
+		.ok_or_else(|| rpc::Error::invalid("unknown dial"))?;
+	if inputs.0.keys().ne(check.inputs.0.keys()) {
+		return Err(rpc::Error::invalid("expected the claim's input keys"));
+	}
+	let plausible = assumption.plausible;
+	let reported = check.inputs.get(&key);
+	tokio::task::spawn_blocking(move || {
+		use plumb_engine::BreakGoal;
+		use plumb_engine::BreakPointRequest;
+		use plumb_engine::Verdict;
+		use plumb_engine::analysis::Direction;
+		use plumb_engine::break_point;
+
+		let goal = match super::cases::compute(&check)?.verdict {
+			Verdict::Breaks => BreakGoal::Holds,
+			_ => BreakGoal::Breaks,
+		};
+		let point = break_point(&BreakPointRequest {
+			instrument: check.instrument,
+			inputs,
+			key,
+			goal,
+			reported,
+			plausible: Some(plausible),
+		})
+		.map_err(|_| rpc::Error::invalid("could not check this combination of inputs"))?;
+		Ok(match point.nearest {
+			Some(Direction::Above) => point.above,
+			Some(Direction::Below) => point.below,
+			None => None,
+		})
+	})
+	.await
+	.map_err(|_| rpc::Error::server("could not finish the break-point search"))?
+}

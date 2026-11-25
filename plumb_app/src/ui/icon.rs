@@ -24,6 +24,8 @@ pub enum Glyph {
 	Check,
 	/// A box with an arrow leaving it: share.
 	Share,
+	/// A clock face for the moment on the globe.
+	Clock,
 }
 
 impl Glyph {
@@ -39,6 +41,7 @@ impl Glyph {
 			Self::Chevron => "M9 6l6 6-6 6",
 			Self::Check => "M5 12l4 4 10-10",
 			Self::Share => "M12 3v12M7 8l5-5 5 5M5 14v6h14v-6",
+			Self::Clock => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2",
 		}
 	}
 
