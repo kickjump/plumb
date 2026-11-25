@@ -411,7 +411,6 @@ fn CaseScreen(
 		SurfaceContent::new(wrap_body(body))
 			.head(
 				View()
-					.child(head)
 					.children(document.walkthrough.as_ref().map(|_| {
 						navigation
 							.link(
@@ -425,7 +424,8 @@ fn CaseScreen(
 							.child(crate::ui::walkthrough::citation_label(
 								"Open walkthrough".into(),
 							))
-					})),
+					}))
+					.child(head),
 			)
 			.omnibox(case_omni(OmniboxMode::BackOnly {
 				title: prompt.clone(),
