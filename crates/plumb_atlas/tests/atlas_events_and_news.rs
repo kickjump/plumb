@@ -1317,3 +1317,143 @@ fn incomplete_headlines_do_not_create_confident_reprint_matches() {
 	.collect();
 	assert_eq!(cluster_near_copies(&items).len(), items.len());
 }
+
+#[tokio::test]
+async fn continuous_event_catalogues_cover_only_the_elapsed_prefix() {
+	use chrono::Duration;
+	use plumb_atlas::context_ingest::evaluate_events_coverage;
+
+	let db = test_db().await;
+	let directory = tempfile::tempdir().unwrap();
+	let (address, _) = start_mock_upstream().await;
+	let runtime = mock_context_runtime(address, directory.path());
+	let from = ts("2023-10-01T00:00:00Z");
+	let now = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+	let tomorrow = now + Duration::days(1);
+	let sources = [
+		SOURCE_USGS_EARTHQUAKES.to_owned(),
+		SOURCE_NASA_EONET.to_owned(),
+	];
+
+	let summary = ingest_events_window(&db, &runtime, from, tomorrow, None, None, Some(&sources))
+		.await
+		.unwrap();
+	assert!(
+		summary.source_errors.is_empty(),
+		"{:?}",
+		summary.source_errors
+	);
+
+	for source in &sources {
+		let coverage = evaluate_events_coverage(&db, from, tomorrow, None, Some(source), None)
+			.await
+			.unwrap();
+		assert_eq!(coverage.status, CoverageStatus::Partial, "{source}");
+		let covered_through = coverage.entries[0].time_end.unwrap();
+		assert!(covered_through >= now && covered_through <= Utc::now());
+		let prefix = evaluate_events_coverage(&db, from, covered_through, None, Some(source), None)
+			.await
+			.unwrap();
+		assert_eq!(prefix.status, CoverageStatus::Collected, "{source}");
+		let suffix = evaluate_events_coverage(
+			&db,
+			covered_through + Duration::milliseconds(1),
+			tomorrow,
+			None,
+			Some(source),
+			None,
+		)
+		.await
+		.unwrap();
+		assert_eq!(suffix.status, CoverageStatus::NotCollected, "{source}");
+	}
+}
+
+#[test]
+fn exact_reprints_survive_unrelated_headlines_including_short_titles() {
+	for title in [
+		"Starship launches",
+		"SpaceX launches Starship Flight 15 over South Texas",
+	] {
+		let pair = [
+			make_news_item(
+				"https://early.test/story",
+				title,
+				"early.test",
+				"2026-11-13T00:00:00Z",
+			),
+			make_news_item(
+				"https://late.test/story",
+				title,
+				"late.test",
+				"2026-11-13T02:00:00Z",
+			),
+		];
+		let mut crowded = pair.to_vec();
+		for number in 1..=70 {
+			crowded.push(make_news_item(
+				&format!("https://different.test/{number}"),
+				&format!("Council approves library project {number}"),
+				"different.test",
+				"2026-11-13T01:00:00Z",
+			));
+		}
+
+		let crowded_groups = cluster_near_copies(&crowded);
+		let reprints = crowded_groups
+			.iter()
+			.find(|group| group.canonical_title == title)
+			.unwrap();
+		assert_eq!(reprints.item_count, 2, "{title}");
+		assert_eq!(&cluster_near_copies(&pair), &vec![reprints.clone()]);
+	}
+}
+
+#[tokio::test]
+async fn capped_news_summary_identifies_the_cutoff_and_missing_days() {
+	use leptoskit_db::Connection;
+	use leptoskit_db::Statement;
+
+	let db = test_db().await;
+	let tx = db.begin().await.unwrap();
+	tx.execute(Statement::new(
+		"WITH RECURSIVE links(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM links WHERE n<2002)
+		INSERT INTO atlas_news_items (id, item_key, source_id, source_slug, query_key, url,
+			title, normalized_title, publisher, first_seen_at, mentioned_places, fetched_at, created_at, updated_at)
+		SELECT randomblob(16), printf('gdelt-doc-2|v2|%06d', n), atlas_sources.id, atlas_sources.slug, 'busy',
+			printf('https://example.test/a/%d', n), printf('Council vote %d', n),
+			printf('council vote %d', n), 'example.test',
+			CASE WHEN n<=1000 THEN '2026-11-13T00:00:00.000Z' WHEN n<=2001 THEN '2026-11-14T00:00:00.000Z'
+			ELSE '2026-11-15T00:00:00.000Z' END, '[]', '2026-11-16T00:00:00.000Z',
+			'2026-11-16T00:00:00.000Z', '2026-11-16T00:00:00.000Z'
+		FROM links JOIN atlas_sources ON atlas_sources.slug='gdelt-doc-2'",
+		vec![],
+	))
+	.await
+	.unwrap();
+	tx.commit().await.unwrap();
+
+	let summary = plumb_atlas::context_ingest::read_news_summary(
+		&db,
+		"busy",
+		ts("2026-11-13T00:00:00Z"),
+		ts("2026-11-15T23:59:59.999Z"),
+	)
+	.await
+	.unwrap();
+	assert_eq!(summary.raw_item_count, 2002);
+	assert_eq!(summary.summarized_item_count, 2000);
+	assert_eq!(summary.days.len(), 2);
+	assert_eq!(summary.days[1].item_count, 1000);
+	let response = serde_json::to_value(&summary).unwrap();
+	assert_eq!(response["summarized_through"], "2026-11-14T00:00:00Z");
+	let note = response["breakdown_note"].as_str().unwrap();
+	assert!(
+		note.contains("2026-11-13") && note.contains("2026-11-14"),
+		"{note}"
+	);
+	assert!(
+		note.contains("may be incomplete") && note.contains("missing"),
+		"{note}"
+	);
+}

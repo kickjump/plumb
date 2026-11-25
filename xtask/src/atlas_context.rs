@@ -706,4 +706,48 @@ mod tests {
 		let end = parse_timestamp_end("2023-10-31").unwrap();
 		assert_eq!(end.to_rfc3339(), "2023-10-31T23:59:59.999+00:00");
 	}
+
+	#[test]
+	fn documented_event_example_matches_the_recorded_usgs_request() {
+		use plumb_atlas::usgs::DEFAULT_USGS_URL;
+		use plumb_atlas::usgs::USGS_MAX_PAGE_LIMIT;
+		use plumb_atlas::usgs::build_usgs_query_url;
+
+		let readme = include_str!("../../README.md");
+		let args = readme
+			.lines()
+			.find_map(|line| line.strip_prefix("cargo xtask atlas collect-events "))
+			.unwrap();
+		let pairs: Vec<_> = args.split_whitespace().collect();
+		let flags = pairs
+			.chunks_exact(2)
+			.map(|pair| {
+				(
+					pair[0].trim_start_matches("--").to_owned(),
+					pair[1].to_owned(),
+				)
+			})
+			.collect();
+		let from = parse_timestamp_start(require_flag(&flags, "from").unwrap()).unwrap();
+		let to = parse_timestamp_end(require_flag(&flags, "to").unwrap()).unwrap();
+		let area = parse_optional_area(&flags).unwrap();
+		let url = build_usgs_query_url(
+			DEFAULT_USGS_URL,
+			from,
+			to,
+			None,
+			area,
+			USGS_MAX_PAGE_LIMIT,
+			1,
+		)
+		.unwrap();
+		assert_eq!(
+			url,
+			concat!(
+				"https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&",
+				"starttime=2023-10-05T00%3A00%3A00&endtime=2023-10-09T23%3A59%3A59&",
+				"orderby=time&limit=20000&offset=1&latitude=31.400000&longitude=34.470000&maxradiuskm=300.000",
+			)
+		);
+	}
 }
