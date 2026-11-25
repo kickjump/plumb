@@ -39,6 +39,7 @@ Linux CI installs GTK 4 and ALSA development libraries. Run these after the Lept
 ```bash
 cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
 cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
+cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_globe --features plumb_globe/web
 ```
 
 ### Data and RPC
