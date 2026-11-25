@@ -4785,6 +4785,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumb_atlas"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "hex",
+ "image",
+ "leptoskit_axum",
+ "leptoskit_db",
+ "leptoskit_rpc",
+ "reqwest",
+ "roxmltree",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "plumb_backend"
 version = "0.1.0"
 dependencies = [
@@ -5522,6 +5545,15 @@ name = "robust"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "rstar"
@@ -7991,9 +8023,14 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "flate2",
  "image",
+ "leptoskit_db",
+ "plumb_atlas",
+ "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

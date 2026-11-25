@@ -27,7 +27,16 @@ pub use overlay::Ring;
 pub use overlay::StrokeStyle;
 
 mod atmosphere;
+mod imagery;
+mod imagery_atlas;
 mod render;
+
+pub use imagery::ImageryLayer;
+pub use imagery::ImageryRequests;
+pub use imagery::ImagerySource;
+pub use imagery::Observation;
+pub use imagery::TileAddress;
+pub use imagery::TileRequest;
 mod stars;
 
 pub use render::Globe;
@@ -37,6 +46,9 @@ pub use render::TextureSet;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web_imagery;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web_anchors;

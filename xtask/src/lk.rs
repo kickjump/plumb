@@ -126,3 +126,34 @@ fn exit_code(status: ExitStatus) -> ExitCode {
 		.and_then(|code| u8::try_from(code).ok())
 		.map_or(ExitCode::FAILURE, ExitCode::from)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::MANIFEST;
+	use super::pin;
+
+	#[test]
+	fn pin_replacement_covers_every_leptoskit_declaration() {
+		let (git, old) = pin(MANIFEST).expect("primary leptoskit pin");
+		let needle = format!("git = \"{git}\", rev = \"{old}\"");
+		let replacement = format!("git = \"{git}\", rev = \"{}\"", "0".repeat(40));
+		let updated = MANIFEST.replace(&needle, &replacement);
+
+		let leptoskit_lines: Vec<&str> = updated
+			.lines()
+			.filter(|line| line.starts_with("leptoskit") && line.contains("git = \""))
+			.collect();
+		assert!(
+			leptoskit_lines.len() >= 12,
+			"expected at least 12 leptoskit declarations including leptoskit_axum"
+		);
+
+		for line in leptoskit_lines {
+			assert!(
+				line.contains(&replacement),
+				"pin update missed declaration: {line}"
+			);
+			assert!(!line.contains(old), "stale revision remained in: {line}");
+		}
+	}
+}
