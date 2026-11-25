@@ -181,9 +181,20 @@ fn rule_1_ledger_motive_is_not_proof() {
 	let mut with_verdict = fixture_json();
 	with_verdict["ledger"]["by_hypothesis"]["ferry"]["entries"][0]["verdict"] = json!("guilty");
 	let error = parse_err(&with_verdict);
+	assert_eq!(error.field, "ledger.by_hypothesis.ferry");
 	assert!(
-		error.field.contains("ledger.by_hypothesis.ferry.entries"),
-		"unexpected error field: {error}"
+		error.message.contains("verdict"),
+		"expected unknown verdict field error, got: {error}"
+	);
+
+	// Attempting to attach a verdict at the ledger root is also rejected.
+	let mut ledger_verdict = fixture_json();
+	ledger_verdict["ledger"]["verdict"] = json!("ferry");
+	let error = parse_err(&ledger_verdict);
+	assert_eq!(error.field, "ledger");
+	assert!(
+		error.message.contains("verdict"),
+		"expected unknown verdict field error, got: {error}"
 	);
 }
 
