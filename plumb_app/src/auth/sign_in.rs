@@ -57,6 +57,9 @@ use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 
+// Passkey sign-in is offered only when the server is configured for WebAuthn.
+const PASSKEY_SIGN_IN_ENABLED: bool = false;
+
 /// The sign-in screen's state. It's `Copy`, so handlers capture it freely.
 #[derive(Clone, Copy)]
 pub struct SignIn {
@@ -125,7 +128,9 @@ impl SignIn {
 
 			mounted.set(true);
 			show_outcome(outcome, second);
-			passkey.mutate(PasskeyMode::Autofill);
+			if PASSKEY_SIGN_IN_ENABLED {
+				passkey.mutate(PasskeyMode::Autofill);
+			}
 		});
 
 		let wallet_settings = use_wallet_settings();
@@ -171,8 +176,10 @@ impl SignIn {
 
 	/// The current session, or `None` while signed out or still checking.
 	pub fn session(&self) -> Option<PublicSession> {
+		// Account observers can still read their enabled predicate during teardown.
 		self.mounted
-			.get()
+			.try_get()
+			.unwrap_or(false)
 			.then(|| self.session.data().flatten())
 			.flatten()
 	}
@@ -252,7 +259,11 @@ impl SignIn {
 					.aria_label("Email address")
 					.aria_required(true)
 					// Offers saved passkeys in the field's suggestions.
-					.autocomplete("username webauthn")
+					.autocomplete(if PASSKEY_SIGN_IN_ENABLED {
+						"username webauthn"
+					} else {
+						"username"
+					})
 					.placeholder("you@example.com")
 					.value(email.get_untracked())
 					.on_change(move |text| email.set(text.to_owned()))
@@ -274,25 +285,27 @@ impl SignIn {
 	fn other_ways(&self) -> Element {
 		let this = *self;
 		let signing_in = self.passkey.is_pending() && self.asked_for_passkey.get();
-		let mut ways = View()
-			.class("gap-2")
-			.child(
-				Button(if signing_in {
-					"Waiting for your passkey…"
-				} else {
-					"Sign in with a passkey"
-				})
-				.enabled(!signing_in)
-				.aria_busy(signing_in)
-				.on_press(move || this.sign_in_with_passkey())
-				.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
-			)
-			.children(
-				self.passkey
-					.error()
-					.filter(|_| self.asked_for_passkey.get())
-					.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
-			);
+		let mut ways = View().class("gap-2");
+		if PASSKEY_SIGN_IN_ENABLED {
+			ways = ways
+				.child(
+					Button(if signing_in {
+						"Waiting for your passkey…"
+					} else {
+						"Sign in with a passkey"
+					})
+					.enabled(!signing_in)
+					.aria_busy(signing_in)
+					.on_press(move || this.sign_in_with_passkey())
+					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+				)
+				.children(
+					self.passkey
+						.error()
+						.filter(|_| self.asked_for_passkey.get())
+						.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
+				);
+		}
 
 		for provider in self.providers.data().unwrap_or_default() {
 			let id = provider.id.clone();

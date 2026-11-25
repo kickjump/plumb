@@ -951,6 +951,7 @@ fn panel(
 /// Every component in every state.
 #[component]
 pub fn Gallery() -> Element {
+	let matrix_focus = remember(|| None);
 	let thrust = remember(|| {
 		DialState::new(dial(&thrust_input()).spec().clone().with_flip(Some(Flip {
 			value: 1.4e6,
@@ -1050,6 +1051,11 @@ pub fn Gallery() -> Element {
 					vec![claim_rows()],
 				))
 				.child(section(
+					"Evidence matrix",
+					"Select a letter to read the explanation. Rows with the same marks set the evidence aside visually.",
+					vec![MatrixSpecimen(matrix_focus)],
+				))
+				.child(section(
 					"Omnibox",
 					"A 56 px floating box over the globe, bordered in rim.",
 					vec![omniboxes(query)],
@@ -1104,4 +1110,56 @@ mod tests {
 				.unwrap_or_else(|e| panic!("{id}: {e}"));
 		}
 	}
+}
+
+#[component]
+fn MatrixSpecimen(focus: RwSignal<Option<usize>>) -> Element {
+	use plumb_shared::case::Evidence;
+	use plumb_shared::case::Fit;
+	use plumb_shared::case::Hypothesis;
+
+	let descriptions = [
+		("ferry", "Ferry signal", "The sound came from the ferry."),
+		(
+			"shore",
+			"Shore signal",
+			"Someone on the quay made the sound.",
+		),
+	];
+	let explanations = descriptions
+		.into_iter()
+		.map(|(id, title, description)| {
+			Hypothesis {
+				id: id.into(),
+				title: title.into(),
+				description: description.into(),
+			}
+		})
+		.collect();
+	let row = |text: &str, ferry: Fit, shore: Fit| {
+		super::evidence_matrix::EvidenceRow {
+			observation: Evidence {
+				text: text.into(),
+				source_ids: Vec::new(),
+				fits: [("ferry".into(), ferry), ("shore".into(), shore)].into(),
+			},
+			sources: "Field notes".into(),
+		}
+	};
+	super::evidence_matrix::EvidenceMatrix(
+		explanations,
+		vec![
+			row(
+				"The ferry sounded its horn on camera.",
+				Fit::Fits,
+				Fit::DoesNotFit,
+			),
+			row(
+				"A flash preceded the sound.",
+				Fit::SaysNothing,
+				Fit::SaysNothing,
+			),
+		],
+		focus,
+	)
 }

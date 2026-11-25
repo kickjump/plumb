@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod globe;
+mod screens;
 pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
@@ -52,16 +53,27 @@ pub fn App() -> impl leptos::prelude::IntoView {
 	#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
 	globe::bind_viewport({
 		let navigation = navigation.clone();
-		move || navigation.current() == routes::Route::Home
+		move || {
+			matches!(
+				navigation.current(),
+				routes::Route::Home | routes::Route::CaseRoute(_) | routes::Route::ClaimRoute(_)
+			)
+		}
 	});
 
-	Suspense(
+	let screen = Suspense(
 		SuspenseProps::builder()
 			.children(TypedChildren::to_children(move || {
 				leptoskit::web::screen(move || navigation.render())
 			}))
 			.build(),
-	)
+	);
+	#[cfg(not(feature = "extension"))]
+	{
+		(leptoskit::web::render(globe::GlobeViewport()), screen)
+	}
+	#[cfg(feature = "extension")]
+	screen
 }
 
 /// The complete HTML document sent by the SSR server.
@@ -129,11 +141,16 @@ pub extern "C" fn leptoskit_main() {
 	tasks::start();
 	// A native app has to be told where its server is.
 	leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new().origin(SERVER));
-	let owner = leptoskit::leptos::prelude::Owner::new();
-	owner.with(provide);
 	let navigation = routes::Navigation::new(routes::Route::Home);
 	navigation.bind_system_back();
-	leptoskit::guest::mount(move || owner.with(|| navigation.render()));
+	let initialized = std::cell::Cell::new(false);
+	leptoskit::guest::mount(move || {
+		// The guest owner also holds the SDK's remembered screen state.
+		if !initialized.replace(true) {
+			provide();
+		}
+		navigation.render()
+	});
 	tasks::poll();
 }
 

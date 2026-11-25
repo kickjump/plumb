@@ -10,6 +10,8 @@
 //!
 //! All logic lives in [`DialState`]; this file only draws it.
 
+use std::sync::Arc;
+
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
@@ -86,6 +88,39 @@ fn key_steps(key: &str) -> Option<i32> {
 /// holds. `id` prefixes every test id (`{id}-seg-3`, `{id}-plus`, `{id}-preset-limit`).
 #[component]
 pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
+	dial(state, id, None)
+}
+
+/// Handlers for a dial that drives a model and can search for a crossing.
+#[derive(Clone)]
+pub struct DialActions {
+	pub changed: Arc<dyn Fn() + Send + Sync>,
+	pub preset: Arc<dyn Fn(PresetKind) + Send + Sync>,
+	pub flip_label: &'static str,
+	pub searching: bool,
+}
+
+/// A live dial with model-backed presets.
+#[component]
+pub fn LiveDial(state: RwSignal<DialState>, id: String, actions: DialActions) -> Element {
+	dial(state, id, Some(actions))
+}
+
+fn update(
+	state: RwSignal<DialState>,
+	edit: impl FnOnce(&mut DialState) -> bool,
+	actions: Option<&DialActions>,
+) {
+	let mut dial = state.get_untracked();
+	if edit(&mut dial) {
+		state.set(dial);
+		if let Some(actions) = actions {
+			(actions.changed)();
+		}
+	}
+}
+
+fn dial(state: RwSignal<DialState>, id: String, actions: Option<DialActions>) -> Element {
 	let dial = state.get();
 	let spec = dial.spec().clone();
 	let status = dial.status();
@@ -170,15 +205,14 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 	// A transparent layer of 44 px tall pressables over the bars and the thumb, so the thumb
 	// never blocks a tap and no segment is shorter than a touch target.
 	let hits = (0..SEGMENTS).map(|index| {
+		let actions = actions.clone();
 		let target = dial.segment_value(index);
 		Pressable(format!("Set {label} to {}", spec.format(target)))
 			.class("flex-1 h-11")
 			.tab_index(-1)
 			.test_id(format!("{id}-seg-{index}"))
 			.on_press(move || {
-				state.update(|dial| {
-					dial.tap_segment(index);
-				});
+				update(state, |dial| dial.tap_segment(index), actions.as_ref());
 			})
 	});
 
@@ -193,14 +227,15 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 		.aria_orientation(leptoskit::native::Orientation::Horizontal)
 		.tab_index(0)
 		.test_id(format!("{id}-track"))
-		.on_key(move |key| {
-			let Some(steps) = key_steps(&key.key) else {
-				return EventOutcome::Unhandled;
-			};
-			state.update(|dial| {
-				dial.nudge(steps);
-			});
-			EventOutcome::Handled
+		.on_key({
+			let actions = actions.clone();
+			move |key| {
+				let Some(steps) = key_steps(&key.key) else {
+					return EventOutcome::Unhandled;
+				};
+				update(state, |dial| dial.nudge(steps), actions.as_ref());
+				EventOutcome::Handled
+			}
 		})
 		.child(View().class("flex-row items-center h-11").children(bars))
 		.child(reported_tick)
@@ -213,10 +248,9 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 			Glyph::Minus,
 			format!("Decrease {label}"),
 			format!("{id}-minus"),
-			move || {
-				state.update(|dial| {
-					dial.nudge(-1);
-				});
+			{
+				let actions = actions.clone();
+				move || update(state, |dial| dial.nudge(-1), actions.as_ref())
 			},
 		))
 		.child(track)
@@ -224,30 +258,50 @@ pub fn Dial(state: RwSignal<DialState>, id: String) -> Element {
 			Glyph::Plus,
 			format!("Increase {label}"),
 			format!("{id}-plus"),
-			move || {
-				state.update(|dial| {
-					dial.nudge(1);
-				});
+			{
+				let actions = actions.clone();
+				move || update(state, |dial| dial.nudge(1), actions.as_ref())
 			},
 		));
 
-	let presets =
+	let mut presets =
 		View()
 			.class("flex-row flex-wrap gap-x-2")
 			.children(dial.presets().into_iter().map(|preset| {
 				let kind = preset.kind;
+				let actions = actions.clone();
 				let slug = match kind {
 					PresetKind::Reported => "reported",
 					PresetKind::Limit => "limit",
 					PresetKind::Flip => "flip",
 				};
 				Pill(preset.label, preset.active, move || {
-					state.update(|dial| {
-						dial.apply(kind);
-					});
+					if let Some(actions) = &actions {
+						(actions.preset)(kind);
+					} else {
+						update(state, |dial| dial.apply(kind), None);
+					}
 				})
 				.test_id(format!("{id}-preset-{slug}"))
 			}));
+
+	if let Some(actions) = actions {
+		let label = if actions.searching {
+			"Finding the break point…"
+		} else {
+			actions.flip_label
+		};
+		presets = presets.child(
+			Pill(label.into(), false, move || {
+				if !actions.searching {
+					(actions.preset)(PresetKind::Flip);
+				}
+			})
+			.aria_busy(actions.searching)
+			.enabled(!actions.searching)
+			.test_id(format!("{id}-preset-flip")),
+		);
+	}
 
 	View()
 		.class("px-4 pt-3 pb-2")

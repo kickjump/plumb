@@ -2,20 +2,41 @@ body {
 	margin: 0;
 }
 
-#plumb-home {
+#plumb-investigation {
 	height: 100dvh;
+	pointer-events: none;
+}
+
+#plumb-investigation > * {
+	pointer-events: auto;
+}
+
+#plumb-globe-viewport {
+	display: none;
+	position: fixed;
+}
+
+body:has(#plumb-investigation) #plumb-globe-viewport {
+	display: flex;
 }
 
 #plumb-globe {
 	display: block;
 }
 
-#plumb-globe-status,
-#plumb-launch-site {
+#plumb-globe-status {
 	pointer-events: none;
 }
 
-#plumb-launch-site {
+[data-testid="map-pin"] {
 	visibility: hidden;
 	white-space: nowrap;
+}
+
+[data-testid="matrix-scroll"] {
+	overflow-x: auto;
+}
+
+#plumb-layout:has(#plumb-investigation) {
+	background: transparent;
 }
