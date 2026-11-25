@@ -353,7 +353,7 @@ async fn cases_respect_visibility_and_verdicts_match_the_engine() {
 }
 
 #[tokio::test]
-async fn saves_reported_breaks_and_rescues_with_server_validated_input_ranges() {
+async fn saves_only_verified_breaks_and_rescues() {
 	let server = Server::start().await;
 	let token = server.sign_in("observer").await;
 	let document = CaseDocument::from_json(FIXTURE).unwrap();
@@ -374,6 +374,18 @@ async fn saves_reported_breaks_and_rescues_with_server_validated_input_ranges() 
 		)
 		.await;
 	assert_eq!(before, 0);
+
+	for (distance, field) in [(3000.0, "inputs:"), (-1.0, "inputs.distance:")] {
+		let error = server
+			.rejected(
+				"save_break",
+				Some(&token),
+				break_input("harbour-sound", distance),
+				StatusCode::BAD_REQUEST,
+			)
+			.await;
+		assert!(error.contains(field), "{error}");
+	}
 
 	let inside: SavedBreak = server
 		.call(
@@ -401,6 +413,7 @@ async fn saves_reported_breaks_and_rescues_with_server_validated_input_ranges() 
 		)
 		.await;
 	assert!(rescued.within_plausible);
+	assert_eq!(rescued.inputs.get("distance"), Some(3000.0));
 
 	let count: u64 = server
 		.call(
@@ -421,22 +434,6 @@ async fn saves_reported_breaks_and_rescues_with_server_validated_input_ranges() 
 		.await;
 	assert_eq!(page.items, [outside]);
 	assert_eq!(page.next_offset, Some(1));
-	server
-		.rejected(
-			"save_break",
-			Some(&token),
-			break_input("harbour-sound", -1.0),
-			StatusCode::BAD_REQUEST,
-		)
-		.await;
-	let reported: SavedBreak = server
-		.call(
-			"save_break",
-			Some(&token),
-			break_input("harbour-sound", 3000.0),
-		)
-		.await;
-	assert_eq!(reported.inputs.get("distance"), Some(3000.0));
 }
 
 #[tokio::test]

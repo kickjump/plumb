@@ -11,6 +11,7 @@ use wasm_bindgen::prelude::*;
 let worker;
 let inFlight;
 let queued;
+const superseded = "Superseded by newer dial settings.";
 
 function send() {
 	if (!inFlight && queued) {
@@ -58,7 +59,6 @@ export function warmPhysics(module) {
 }
 
 export function runPhysics(module, operation, request) {
-	const superseded = "Superseded by newer dial settings.";
 	if (inFlight?.payload.operation === "search") stop(superseded);
 
 	warmPhysics(module);
@@ -68,10 +68,22 @@ export function runPhysics(module, operation, request) {
 		send();
 	});
 }
+
+export function cancelSearch() {
+	if (inFlight?.payload.operation === "search") {
+		stop(superseded);
+	} else if (queued?.payload.operation === "search") {
+		queued.reject(superseded);
+		queued = undefined;
+	}
+}
 "#)]
 extern "C" {
 	#[wasm_bindgen(catch, js_name = warmPhysics)]
 	fn warm_physics(module: JsValue) -> Result<(), JsValue>;
+
+	#[wasm_bindgen(js_name = cancelSearch)]
+	pub(super) fn cancel_search();
 
 	#[wasm_bindgen(catch, js_name = runPhysics)]
 	async fn run_physics(

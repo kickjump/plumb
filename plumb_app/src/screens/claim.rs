@@ -58,8 +58,16 @@ struct Run {
 #[derive(Clone, Default)]
 struct Search {
 	serial: u64,
-	key: Option<String>,
+	active: Option<(String, PresetKind)>,
 	message: Option<String>,
+}
+
+impl Search {
+	fn status(&self) -> Option<Element> {
+		self.active
+			.as_ref()
+			.map(|_| Status("Finding the break point… Press the preset again to cancel."))
+	}
 }
 
 #[derive(Clone, Default)]
@@ -89,7 +97,7 @@ impl Play {
 	fn changed(&self) {
 		self.search.update(|search| {
 			search.serial += 1;
-			search.key = None;
+			search.active = None;
 			search.message = None;
 		});
 		let inputs = self.inputs();
@@ -177,6 +185,15 @@ impl Play {
 			return;
 		}
 		let dial_spec = dial.with_untracked(|dial| dial.spec().clone());
+		let active = (dial_spec.key.clone(), kind);
+		if self
+			.search
+			.with_untracked(|search| search.active.as_ref() == Some(&active))
+		{
+			self.cancel_search(None);
+			return;
+		}
+
 		let already_target = self.run.with_untracked(|run| {
 			!run.updating
 				&& run
@@ -185,17 +202,15 @@ impl Play {
 					.is_ok_and(|finding| finding.verdict == goal.target())
 		});
 		if already_target && kind == PresetKind::Flip {
-			self.search.update(|search| {
-				search.serial += 1;
-				search.key = None;
-				search.message = Some("These dials have already reached that verdict.".into())
-			});
+			self.cancel_search(Some(
+				"These dials have already reached that verdict.".into(),
+			));
 			return;
 		}
 		let serial = self.search.with_untracked(|search| search.serial) + 1;
 		self.search.set(Search {
 			serial,
-			key: Some(dial_spec.key.clone()),
+			active: Some(active),
 			message: None,
 		});
 		let mut inputs = self.inputs();
@@ -222,6 +237,9 @@ impl Play {
 		{
 			let play = self.clone();
 			spawn(async move {
+				if !play.search_is_current(serial) {
+					return;
+				}
 				let result = super::compute::search(&request).await;
 				play.finish_search(serial, dial, kind, result.map_err(|_| ()));
 			});
@@ -237,6 +255,26 @@ impl Play {
 		}
 	}
 
+	fn cancel_search(&self, message: Option<String>) {
+		self.search.update(|search| {
+			search.serial += 1;
+			search.active = None;
+			search.message = message;
+		});
+		#[cfg(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		))]
+		super::compute::cancel_search();
+	}
+
+	fn search_is_current(&self, serial: u64) -> bool {
+		self.search
+			.try_with_untracked(|search| search.serial == serial)
+			.unwrap_or(false)
+	}
+
 	fn finish_search(
 		&self,
 		serial: u64,
@@ -244,17 +282,13 @@ impl Play {
 		kind: PresetKind,
 		result: Result<BreakPoint, ()>,
 	) {
-		if !self
-			.search
-			.try_with_untracked(|search| search.serial == serial)
-			.unwrap_or(false)
-		{
+		if !self.search_is_current(serial) {
 			return;
 		}
 		let crossing = match result {
 			Ok(point) if point.already_met && kind == PresetKind::Flip => {
 				self.search.update(|search| {
-					search.key = None;
+					search.active = None;
 					search.message = Some("These dials have already reached that verdict.".into());
 				});
 				return;
@@ -268,7 +302,7 @@ impl Play {
 			}
 			Err(()) => {
 				self.search.update(|search| {
-					search.key = None;
+					search.active = None;
 					search.message = Some("The break point couldn't be found. Try again.".into());
 				});
 				return;
@@ -294,7 +328,7 @@ impl Play {
 			self.changed();
 		} else {
 			self.search.update(|search| {
-				search.key = None;
+				search.active = None;
 				search.message = Some("Nothing on this dial reaches that verdict with the other dials where they are.".into());
 			});
 		}
@@ -505,6 +539,7 @@ pub(super) fn physics_claim(
 			),
 			picker,
 		]));
+		body = body.children(search.status().map(|status| Body(vec![status])));
 		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
 			let signal = *signal;
 			let plausible = check
@@ -521,7 +556,7 @@ pub(super) fn physics_claim(
 				} else {
 					"Holds here"
 				},
-				searching: search.key.as_deref() == Some(dial.spec().key.as_str()),
+				searching: false,
 			};
 			let visibility = if index == active {
 				""
@@ -751,9 +786,36 @@ mod tests {
 	fn pending(play: &Play, serial: u64) {
 		play.search.set(Search {
 			serial,
-			key: Some("distance".into()),
+			active: Some(("distance".into(), PresetKind::Flip)),
 			message: None,
 		});
+	}
+
+	#[test]
+	fn pending_search_is_visible_and_pressing_the_same_preset_cancels_it() {
+		let _owner = crate::ui::testing::owner();
+		let (play, distance) = harbour();
+		let search = play.search;
+		let mut tester = WidgetTester::new(
+			move || search.get().status().unwrap_or_else(View),
+			390.0,
+			844.0,
+		)
+		.unwrap();
+		let message = "Finding the break point… Press the preset again to cancel.";
+
+		pending(&play, 1);
+		tester.pump();
+		assert!(tester.get_by_text(message).is_ok());
+
+		play.preset(distance, PresetKind::Flip, Goal::Break, None);
+		play.finish_search(1, distance, PresetKind::Flip, Err(()));
+		tester.pump();
+		assert!(tester.get_by_text(message).is_err());
+		assert_eq!(distance.with_untracked(DialState::value), 3000.0);
+		assert!(
+			search.with_untracked(|search| search.active.is_none() && search.message.is_none())
+		);
 	}
 
 	#[test]
