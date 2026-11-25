@@ -397,6 +397,31 @@ pub struct RobustnessRequest {
 	/// The seed. The same seed always gives the same answer on every platform.
 	#[serde(default)]
 	pub seed: u64,
+	/// For an instrument that comes after another in a real flight (a booster's return follows
+	/// the ascent): the upstream flight to sample first. Each sample then draws the upstream
+	/// inputs, flies the upstream instrument, and carries its results forward (see
+	/// [`crate::Finding::carry_over`]) together with every input the two instruments share, so
+	/// that the staging conditions, the booster's mass and its engines agree with one another
+	/// in every sample. A sample whose upstream flight fails to reach its goal is counted in
+	/// [`VerdictCounts::upstream_failed`] and set aside.
+	#[serde(default)]
+	pub upstream: Option<UpstreamRequest>,
+}
+
+/// The upstream flight of a [`RobustnessRequest`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UpstreamRequest {
+	/// The upstream instrument, for example the ascent that precedes a booster's return.
+	pub instrument: InstrumentId,
+	/// Its inputs held fixed (the claim, and any settings).
+	#[serde(default)]
+	pub inputs: Inputs,
+	/// Sample exactly these upstream inputs (plus any in `ranges`).
+	#[serde(default)]
+	pub vary: Option<Vec<String>>,
+	/// Replacement plausible ranges for upstream inputs, for example from a vehicle preset.
+	#[serde(default)]
+	pub ranges: BTreeMap<String, Span>,
 }
 
 fn default_samples() -> u32 {
@@ -416,6 +441,10 @@ pub struct VerdictCounts {
 	pub cant_tell: u32,
 	/// Samples whose combination of values made no physical sense and were set aside.
 	pub invalid: u32,
+	/// Samples whose upstream flight did not reach its goal (for example, the ascent did not
+	/// reach orbit), so the downstream check was never asked. Set aside.
+	#[serde(default)]
+	pub upstream_failed: u32,
 }
 
 /// One input that was sampled.
@@ -466,6 +495,70 @@ pub struct Robustness {
 /// What a robustness number means; carried in every [`Robustness`].
 pub const ROBUSTNESS_MEANING: &str = "This is the share of sampled combinations of plausible input values under which the check still stands. It shows how much room the physics leaves. It is not the probability that the event happened.";
 
+/// Which inputs of `spec` are sampled, with their ranges: the quantities with a spread that the
+/// claim does not fix, or exactly those named in `vary`, plus any with a replacement range.
+fn sampling_plan<'a>(
+	spec: &'a crate::instrument::InstrumentSpec,
+	fixed: &Inputs,
+	vary: Option<&Vec<String>>,
+	ranges: &BTreeMap<String, Span>,
+) -> Result<(Vec<(&'a InputSpec, Span)>, BTreeSet<String>)> {
+	let id = spec.id.to_string();
+	for key in fixed
+		.0
+		.keys()
+		.chain(ranges.keys())
+		.chain(vary.into_iter().flatten())
+	{
+		if !spec.inputs.iter().any(|i| &i.key == key) {
+			return Err(EngineError::UnknownInput {
+				instrument: id,
+				key: key.clone(),
+			});
+		}
+	}
+	let mut keys: BTreeSet<String> = BTreeSet::new();
+	if let Some(v) = vary {
+		keys.extend(v.iter().cloned());
+	} else {
+		for i in &spec.inputs {
+			if i.role == InputRole::Quantity
+				&& i.plausible.is_spread()
+				&& fixed.get(&i.key).is_none()
+			{
+				keys.insert(i.key.clone());
+			}
+		}
+	}
+	keys.extend(ranges.keys().cloned());
+	let mut plan: Vec<(&InputSpec, Span)> = Vec::new();
+	for key in &keys {
+		let Some(input) = spec.inputs.iter().find(|i| &i.key == key) else {
+			continue;
+		};
+		let range = ranges.get(key).copied().unwrap_or(input.plausible);
+		if !range.is_ordered() {
+			return Err(EngineError::invalid_request(format!(
+				"the range for \"{key}\" must run from low to likely to high"
+			)));
+		}
+		if range.low < input.hard.min || range.high > input.hard.max {
+			return Err(EngineError::OutOfRange {
+				key: key.clone(),
+				value: if range.low < input.hard.min {
+					range.low
+				} else {
+					range.high
+				},
+				min: input.hard.min,
+				max: input.hard.max,
+			});
+		}
+		plan.push((input, range));
+	}
+	Ok((plan, keys))
+}
+
 /// Sample the open inputs of an instrument and count verdicts.
 ///
 /// # Errors
@@ -494,47 +587,24 @@ pub fn robustness(req: &RobustnessRequest) -> Result<Robustness> {
 			});
 		}
 	}
-	// Decide which inputs to sample.
-	let mut keys: BTreeSet<String> = BTreeSet::new();
-	if let Some(v) = &req.vary {
-		keys.extend(v.iter().cloned());
-	} else {
-		for i in &spec.inputs {
-			if i.role == InputRole::Quantity
-				&& i.plausible.is_spread()
-				&& req.inputs.get(&i.key).is_none()
-			{
-				keys.insert(i.key.clone());
-			}
+	let (plan, keys) = sampling_plan(&spec, &req.inputs, req.vary.as_ref(), &req.ranges)?;
+	let up_spec = req.upstream.as_ref().map(|u| describe(u.instrument));
+	let upstream = match (&req.upstream, &up_spec) {
+		(Some(up), Some(up_spec)) => {
+			let (up_plan, up_keys) =
+				sampling_plan(up_spec, &up.inputs, up.vary.as_ref(), &up.ranges)?;
+			evaluate_with(up_spec, &up.inputs)
+				.map(|_| ())
+				.or_else(|e| {
+					match e {
+						EngineError::Inconsistent { .. } => Ok(()),
+						other => Err(other),
+					}
+				})?;
+			Some((up, up_spec, up_plan, up_keys))
 		}
-	}
-	keys.extend(req.ranges.keys().cloned());
-
-	let mut plan: Vec<(&InputSpec, Span)> = Vec::new();
-	for key in &keys {
-		let Some(input) = spec.inputs.iter().find(|i| &i.key == key) else {
-			continue;
-		};
-		let range = req.ranges.get(key).copied().unwrap_or(input.plausible);
-		if !range.is_ordered() {
-			return Err(EngineError::invalid_request(format!(
-				"the range for \"{key}\" must run from low to likely to high"
-			)));
-		}
-		if range.low < input.hard.min || range.high > input.hard.max {
-			return Err(EngineError::OutOfRange {
-				key: key.clone(),
-				value: if range.low < input.hard.min {
-					range.low
-				} else {
-					range.high
-				},
-				min: input.hard.min,
-				max: input.hard.max,
-			});
-		}
-		plan.push((input, range));
-	}
+		_ => None,
+	};
 	// Validate the fixed inputs once, up front.
 	evaluate_with(&spec, &req.inputs).map(|_| ()).or_else(|e| {
 		match e {
@@ -546,15 +616,49 @@ pub fn robustness(req: &RobustnessRequest) -> Result<Robustness> {
 
 	let mut rng = Sampler::new(req.seed);
 	let mut counts = VerdictCounts::default();
-	let mut break_pos: Vec<(f64, u32)> = vec![(0.0, 0); plan.len()];
-	let mut inputs = req.inputs.clone();
+	let up_len = upstream.as_ref().map_or(0, |u| u.2.len());
+	let mut break_pos: Vec<(f64, u32)> = vec![(0.0, 0); plan.len() + up_len];
 	for _ in 0..req.samples {
-		let mut pos = Vec::with_capacity(plan.len());
+		let mut pos = Vec::with_capacity(plan.len() + up_len);
+		let mut inputs = req.inputs.clone();
 		for (input, r) in &plan {
 			let u = rng.next_f64();
 			let x = crate::rng::triangular_inverse(u, r.low, r.likely, r.high);
 			pos.push(if r.is_spread() { u } else { 0.5 });
 			inputs.set(&input.key, x);
+		}
+		if let Some((up, up_spec, up_plan, _)) = &upstream {
+			// Fly the upstream instrument first, and make this sample agree with it: every
+			// input the two share takes the upstream draw, and every upstream result that is
+			// an input here is carried forward. Values the claim fixes stay fixed.
+			let mut up_inputs = up.inputs.clone();
+			for (input, r) in up_plan {
+				let u = rng.next_f64();
+				up_inputs.set(
+					&input.key,
+					crate::rng::triangular_inverse(u, r.low, r.likely, r.high),
+				);
+				pos.push(if r.is_spread() { u } else { 0.5 });
+			}
+			let Ok(flown) = evaluate_with(up_spec, &up_inputs) else {
+				counts.invalid += 1;
+				continue;
+			};
+			if flown.fact("reached_orbit").is_some_and(|f| f.value < 0.5) {
+				counts.upstream_failed += 1;
+				continue;
+			}
+			let resolved_up = &flown.inputs;
+			for i in &spec.inputs {
+				if req.inputs.get(&i.key).is_some() {
+					continue;
+				}
+				if let Some(f) = flown.fact(&i.key) {
+					inputs.set(&i.key, f.value);
+				} else if let Some(v) = resolved_up.get(&i.key) {
+					inputs.set(&i.key, v);
+				}
+			}
 		}
 		match evaluate_with(&spec, &inputs) {
 			Ok(f) => {
@@ -578,7 +682,12 @@ pub fn robustness(req: &RobustnessRequest) -> Result<Robustness> {
 	let share = |n: u32| (judged > 0).then(|| f64::from(n) / f64::from(judged));
 	let share_holding = share(counts.holds + counts.strained);
 	let share_comfortable = share(counts.holds);
-	let varied: Vec<VariedInput> = plan
+	let all_plan: Vec<(&InputSpec, Span)> = plan
+		.iter()
+		.copied()
+		.chain(upstream.iter().flat_map(|u| u.2.iter().copied()))
+		.collect();
+	let varied: Vec<VariedInput> = all_plan
 		.iter()
 		.zip(&break_pos)
 		.map(|((input, range), (sum, n))| {
@@ -597,14 +706,30 @@ pub fn robustness(req: &RobustnessRequest) -> Result<Robustness> {
 		.filter(|k| !keys.contains(*k))
 		.cloned()
 		.collect();
+	let set_aside = counts.upstream_failed;
 	let summary = match share_holding {
 		None => "None of the sampled combinations could be judged.".to_owned(),
 		Some(s) => {
-			format!(
-				"{} of the {judged} sampled combinations of plausible values leave the check standing ({} with room to spare). This is how much room the physics leaves, not the chance the event happened.",
+			let mut text = format!(
+				"{} of the {judged} sampled combinations of plausible values leave the check standing ({} with room to spare).",
 				pct(s),
 				pct(share_comfortable.unwrap_or(0.0)),
-			)
+			);
+			if counts.cant_tell > 0 {
+				text.push_str(&format!(
+					" A further {} could not be separated by the model within its own error and are not counted either way.",
+					counts.cant_tell
+				));
+			}
+			if set_aside > 0 {
+				text.push_str(&format!(
+					" {set_aside} were set aside because the upstream flight did not reach its goal."
+				));
+			}
+			text.push_str(
+				" This is how much room the physics leaves, not the chance the event happened.",
+			);
+			text
 		}
 	};
 	Ok(Robustness {

@@ -238,6 +238,7 @@ fn request(seed: u64, ranges: BTreeMap<String, Span>) -> RobustnessRequest {
 		ranges,
 		samples: 2_000,
 		seed,
+		upstream: None,
 	}
 }
 
@@ -383,6 +384,7 @@ fn robustness_can_sample_a_numerical_instrument() {
 		ranges: falcon_9_block_5().ranges_for(InstrumentId::LaunchAscent),
 		samples: 40,
 		seed: 3,
+		upstream: None,
 	};
 	let a = robustness(&req).unwrap();
 	assert_eq!(a, robustness(&req).unwrap());

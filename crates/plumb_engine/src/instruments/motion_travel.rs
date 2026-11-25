@@ -39,6 +39,12 @@ use crate::math::ln;
 use crate::unit::Unit;
 use crate::unit::pct;
 
+/// The ceilings are records, which fall: marathon records, for example, have been lowered by about
+/// half a percent at a time. A performance equal to a record is real, and the figures in the
+/// tables are rounded, so the ceiling is the record plus this allowance (1%). Without it, running
+/// the world record itself would come out as "Breaks".
+pub const RECORD_HEADROOM: f64 = 1.01;
+
 /// How much longer than the straight line an aircraft's route is.
 pub const AIR_ROUTE_FACTOR: f64 = 1.05;
 
@@ -146,7 +152,7 @@ impl Mode {
 	/// Best average speed this mode can hold for `duration` seconds, m/s.
 	pub fn ceiling_at(&self, duration: f64) -> f64 {
 		let table: Vec<(f64, f64)> = self.ceiling.iter().map(|&(t, v)| (ln(t), v)).collect();
-		interp(&table, ln(duration.max(1.0)))
+		interp(&table, ln(duration.max(1.0))) * RECORD_HEADROOM
 	}
 }
 

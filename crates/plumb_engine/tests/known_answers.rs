@@ -479,15 +479,45 @@ fn falcon_9_like_ascent_reaches_orbital_speed_and_fails_with_less_thrust() {
 	assert_eq!(fact(&weak, "reached_orbit"), 0.0);
 	assert!(fact(&weak, "liftoff_thrust_to_weight") < 1.0);
 	assert!(fact(&weak, "cutoff_speed_inertial") < 0.6 * circular);
-	// A quarter less thrust also fails to reach orbit.
-	let weaker = evaluate(
+	// A quarter less thrust: the fixed steering plan tuned for the full thrust fails, but a vehicle
+	// with a plan re-made for these numbers only just gets there (it burns 99% of its last stage),
+	// which is what a break point should measure.
+	let weaker = base
+		.with("stage1_thrust_vac", 8_227_000.0 * 0.75)
+		.with("stage2_thrust_vac", 934_000.0 * 0.75);
+	let fixed = evaluate(
 		InstrumentId::LaunchAscent,
-		&base
-			.with("stage1_thrust_vac", 8_227_000.0 * 0.75)
-			.with("stage2_thrust_vac", 934_000.0 * 0.75),
+		&weaker.clone().with("steering_search", 0.0),
 	)
 	.unwrap();
-	assert_eq!(fact(&weaker, "reached_orbit"), 0.0, "{}", weaker.summary);
+	assert_eq!(fact(&fixed, "reached_orbit"), 0.0, "{}", fixed.summary);
+	let replanned = evaluate(InstrumentId::LaunchAscent, &weaker).unwrap();
+	assert_eq!(
+		fact(&replanned, "reached_orbit"),
+		1.0,
+		"{}",
+		replanned.summary
+	);
+	assert_eq!(
+		replanned.verdict,
+		Verdict::Strained,
+		"{}",
+		replanned.summary
+	);
+	// A third less fails whatever the plan.
+	let much_weaker = evaluate(
+		InstrumentId::LaunchAscent,
+		&weaker
+			.with("stage1_thrust_vac", 8_227_000.0 * 0.6)
+			.with("stage2_thrust_vac", 934_000.0 * 0.6),
+	)
+	.unwrap();
+	assert_eq!(
+		fact(&much_weaker, "reached_orbit"),
+		0.0,
+		"{}",
+		much_weaker.summary
+	);
 }
 
 #[test]

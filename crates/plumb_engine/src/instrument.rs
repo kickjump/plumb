@@ -14,11 +14,14 @@ use crate::input::InputSpec;
 use crate::input::Inputs;
 use crate::input::Resolved;
 use crate::input::Source;
+use crate::instruments::blast_effects;
 use crate::instruments::booster_return;
+use crate::instruments::fall_ballistic;
 use crate::instruments::launch_ascent;
 use crate::instruments::launch_delta_v;
 use crate::instruments::motion_travel;
 use crate::instruments::orbit_state;
+use crate::instruments::reentry_heating;
 use crate::instruments::sight_horizon;
 use crate::instruments::sound_arrival;
 use crate::instruments::sun_shadow;
@@ -52,11 +55,20 @@ pub enum InstrumentId {
 	/// How fast must someone move to get from A to B in time?
 	#[serde(rename = "motion.travel")]
 	MotionTravel,
+	/// Could a body survive coming back from space?
+	#[serde(rename = "reentry.heating")]
+	ReentryHeating,
+	/// How long would something take to fall, and how far could it land?
+	#[serde(rename = "fall.ballistic")]
+	FallBallistic,
+	/// What does an explosion do at a distance?
+	#[serde(rename = "blast.effects")]
+	BlastEffects,
 }
 
 impl InstrumentId {
 	/// Every instrument, in catalogue order.
-	pub const ALL: [Self; 8] = [
+	pub const ALL: [Self; 11] = [
 		Self::OrbitState,
 		Self::LaunchDeltaV,
 		Self::LaunchAscent,
@@ -65,6 +77,9 @@ impl InstrumentId {
 		Self::SoundArrival,
 		Self::SunShadow,
 		Self::MotionTravel,
+		Self::ReentryHeating,
+		Self::FallBallistic,
+		Self::BlastEffects,
 	];
 
 	/// The dotted id, for example `launch.delta_v`.
@@ -78,6 +93,9 @@ impl InstrumentId {
 			Self::SoundArrival => "sound.arrival",
 			Self::SunShadow => "sun.shadow",
 			Self::MotionTravel => "motion.travel",
+			Self::ReentryHeating => "reentry.heating",
+			Self::FallBallistic => "fall.ballistic",
+			Self::BlastEffects => "blast.effects",
 		}
 	}
 }
@@ -150,6 +168,9 @@ pub fn describe(id: InstrumentId) -> InstrumentSpec {
 		InstrumentId::SoundArrival => sound_arrival::spec(),
 		InstrumentId::SunShadow => sun_shadow::spec(),
 		InstrumentId::MotionTravel => motion_travel::spec(),
+		InstrumentId::ReentryHeating => reentry_heating::spec(),
+		InstrumentId::FallBallistic => fall_ballistic::spec(),
+		InstrumentId::BlastEffects => blast_effects::spec(),
 	}
 }
 
@@ -186,5 +207,8 @@ pub fn evaluate_with(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Finding> 
 		InstrumentId::SoundArrival => sound_arrival::run(&resolved, &spec.limits),
 		InstrumentId::SunShadow => sun_shadow::run(&resolved, &spec.limits),
 		InstrumentId::MotionTravel => motion_travel::run(&resolved, &spec.limits),
+		InstrumentId::ReentryHeating => reentry_heating::run(&resolved, &spec.limits),
+		InstrumentId::FallBallistic => fall_ballistic::run(&resolved, &spec.limits),
+		InstrumentId::BlastEffects => blast_effects::run(&resolved, &spec.limits),
 	}
 }
