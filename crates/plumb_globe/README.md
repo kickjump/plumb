@@ -141,8 +141,9 @@ roof geometry samples it at the footprint and each wall uses one roof tone.
 Amber hatching identifies estimated heights. Sketch retains its paper lighting.
 
 In a photographed area the minimum camera height above the sampled terrain
-is 64 delivered detail pixels. Closer views of steep slopes need both a finer
-elevation model and a sharper orthophoto.
+is 64 delivered detail pixels. When the surface rises sharply within the
+centre of view, the minimum increases with local relief. Closer views of steep
+slopes need both a finer elevation model and a sharper orthophoto.
 
 Native hosts can discover captures with `ground_catalogue_url`, validate
 their manifests, pick a capture with `closest_ground_capture`, and provide

@@ -213,6 +213,13 @@ mod native {
 				scenes::add(globe, scene, unix_seconds)?;
 			}
 			globe.draw(&target.view);
+			let altitude = globe.camera().position().altitude;
+			if altitude > viewpoint.position.altitude + 0.5 {
+				println!(
+					"Camera clearance limited altitude to {:.2} km",
+					altitude / 1_000.0
+				);
+			}
 			target.read(gpu)?.save(output)?;
 		}
 

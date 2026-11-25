@@ -7,6 +7,7 @@ use glam::DVec2;
 
 use crate::Camera;
 use crate::Position;
+use crate::earth::EQUATORIAL_RADIUS;
 use crate::feature_wire::COORD_SCALE;
 use crate::feature_wire::FEATURE_LAYER;
 use crate::feature_wire::FEATURE_ZOOM;
@@ -443,13 +444,31 @@ impl Place {
 		})
 	}
 
-	pub(crate) fn terrain_elevation(&self, position: Position) -> f64 {
+	pub(crate) fn terrain_elevation(&self, position: Position) -> Option<f64> {
+		self.terrain_at(PlaceTile::world(position, TERRAIN_ZOOM))
+	}
+
+	pub(crate) fn terrain_envelope(&self, position: Position) -> (f64, f64) {
 		let world = PlaceTile::world(position, TERRAIN_ZOOM);
+		let tile_metres = 2.0 * PI * EQUATORIAL_RADIUS * position.latitude.to_radians().cos()
+			/ f64::from(1_u32 << TERRAIN_ZOOM);
+		let step = 400.0 / tile_metres.max(1.0);
+		let samples = [DVec2::ZERO, DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y]
+			.into_iter()
+			.filter_map(|offset| self.terrain_at(world + offset * step));
+		let (low, high) = samples
+			.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), height| {
+				(low.min(height), high.max(height))
+			});
+		(high.max(0.0), (high - low).max(0.0))
+	}
+
+	fn terrain_at(&self, world: DVec2) -> Option<f64> {
 		let tile = PlaceTile::locate(world, TERRAIN_ZOOM);
 		let pixel = (world - world.floor()) * HEIGHT_EDGE as f64;
 		self.terrain()
 			.find(|(key, _)| *key == tile)
-			.map_or(0.0, |(_, heights)| {
+			.map(|(_, heights)| {
 				f64::from(heights[pixel.y as usize * HEIGHT_EDGE + pixel.x as usize])
 			})
 	}

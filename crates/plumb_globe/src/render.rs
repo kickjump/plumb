@@ -463,11 +463,20 @@ impl Globe {
 						.contains(position.latitude, crate::ground::wrap(position.longitude))
 			})
 			.map_or(0.0, |ground| {
-				let elevation = self
+				let Some(place) = self
 					.places
 					.as_ref()
-					.map_or(0.0, |place| place.terrain_elevation(position));
-				elevation.max(0.0) + ground.clearance()
+					.filter(|_| position.altitude < 16_000.0)
+				else {
+					return ground.clearance();
+				};
+				let elevation = place.terrain_elevation(position).unwrap_or(0.0);
+				let (crest, relief) = place.terrain_envelope(Place::focus(&self.camera));
+				// Flat sites use the photo resolution. Strong relief also needs room
+				// for the coarser DEM and the foreshortening of the orthophoto.
+				let roughness = ((relief - 80.0) / 300.0).clamp(0.0, 1.0);
+				let clearance = ground.clearance().max(2_560.0 * roughness);
+				elevation.max(crest) + clearance
 			});
 		self.camera.set_minimum_altitude(floor);
 	}

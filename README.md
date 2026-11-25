@@ -166,7 +166,8 @@ quarter-quad IDs such as `tx_m_2509707_ne_14_060_20241014` via `--scene`. Each
 quad must have the same flight day and pixel size. NAIP time of day and cloud
 percentage are left unknown. PDOK is a Dutch yearly aerial mosaic provided
 by Samenwerkingsverband Beeldmateriaal under CC BY 4.0. Its open WMS layer
-publishes the mosaic year and does not supply flight dates for a cut-out.
+publishes the mosaic year. The 2026 product was flown in early spring. The
+publisher’s flight index does not list 2026 dates for the cut-out.
 Uncertain dates are shown as uncertain and never rounded to a day. Choose
 the sharper mosaic or the dated photograph in the demo. The source catalogue
 stores the licences and the readout supplies the dataset credit.
@@ -174,7 +175,7 @@ stores the licences and the readout supplies the dataset credit.
 Collection accepts up to 370 days, six photos, 24 Sentinel catalogue results
 and a 0.5° detail box or 1.2° overview box. GDAL reads range windows from
 allowlisted cloud-optimized TIFFs. PDOK collection permits one allowlisted
-yearly layer per invocation and requests up to two bookended JPEGs, with a
+yearly layer per invocation and requests up to two north-up JPEGs, with a
 2.4 MB combined byte cap. Only cut-outs are retained. Each successful
 collection atomically publishes both JPEG resolutions and their manifest.
 

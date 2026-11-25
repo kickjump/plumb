@@ -443,6 +443,7 @@ fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
 		)
 		.unwrap();
 	let under_daylight = scene.pixel();
+	assert!((scene.globe.camera().position().altitude - 640.0).abs() < 1.0);
 	assert_ne!(original, under_daylight);
 	assert!(under_daylight[0].abs_diff(112) <= 1);
 	assert!(under_daylight[1].abs_diff(157) <= 1);
@@ -452,4 +453,14 @@ fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
 	assert_eq!(scene.pixel(), under_daylight);
 	scene.globe.set_time((DAY + 12 * 3600) as f64);
 	assert_eq!(scene.pixel(), under_daylight);
+	scene
+		.globe
+		.set_ground_lighting(plumb_globe::GroundLighting::ComputedShadows);
+	let selected_night = scene.pixel();
+	assert!(
+		selected_night[..3]
+			.iter()
+			.zip(under_daylight)
+			.all(|(night, photo)| *night < photo)
+	);
 }
