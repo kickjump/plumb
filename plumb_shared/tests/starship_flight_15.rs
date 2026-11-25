@@ -408,3 +408,56 @@ fn the_case_never_says_true_or_false() {
 		);
 	}
 }
+
+#[test]
+fn starship_walkthrough_covers_flight_and_contrary_evidence() {
+	let doc = document();
+	assert!(
+		doc.ledger.is_none(),
+		"Starship case must not carry a ledger"
+	);
+	assert!(
+		doc.precedents.is_none(),
+		"Starship case must not carry precedents"
+	);
+
+	let walkthrough = doc
+		.walkthrough
+		.as_ref()
+		.expect("Starship case carries a flight walkthrough");
+	let step_ids: Vec<&str> = walkthrough.steps.iter().map(|s| s.id.as_str()).collect();
+	assert_eq!(
+		step_ids,
+		[
+			"liftoff",
+			"hot-staging",
+			"booster-loss",
+			"booster-cause-guidance",
+			"booster-cause-fuel-and-engines",
+			"ship-orbit",
+			"satellite-deploy",
+			"reentry-and-catch",
+		]
+	);
+
+	let presented: BTreeSet<&str> = walkthrough
+		.steps
+		.iter()
+		.flat_map(|s| s.hypothesis_ids.iter().map(String::as_str))
+		.collect();
+	let all_hypotheses: BTreeSet<&str> = doc.hypotheses.iter().map(|h| h.id.as_str()).collect();
+	assert_eq!(presented, all_hypotheses);
+
+	// Dropping any contrary evidence row (0, 1, or 3) must fail Rule 7 validation.
+	for contrary in [0_usize, 1, 3] {
+		let mut stripped = doc.clone();
+		for step in &mut stripped.walkthrough.as_mut().unwrap().steps {
+			step.evidence_indices.retain(|&idx| idx != contrary);
+		}
+		let error = stripped.validate().unwrap_err();
+		assert!(
+			error.message.contains(&format!("evidence[{contrary}]")),
+			"expected missing evidence[{contrary}], got {error}"
+		);
+	}
+}

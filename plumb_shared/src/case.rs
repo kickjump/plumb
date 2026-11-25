@@ -1,6 +1,9 @@
 //! Versioned documents for published and offline cases.
 
+mod explainer_ui;
+mod sections;
 mod validate;
+mod validate_sections;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -12,14 +15,18 @@ use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
 use plumb_engine::Span;
 use schemars::JsonSchema;
+pub use sections::*;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::validation::InvalidField;
 use crate::validation::Result;
 
-/// Version of the case format accepted by this build.
-pub const CASE_VERSION: u16 = 1;
+/// Earliest version of the case format still accepted unchanged by this build.
+pub const MIN_CASE_VERSION: u16 = 1;
+
+/// Current version of the case format accepted by this build.
+pub const CASE_VERSION: u16 = 2;
 
 /// Documents shipped with this build, usable without a server.
 pub const BUNDLED_CASES: &[&str] = &[include_str!("../../cases/starship-flight-15.json")];
@@ -74,7 +81,7 @@ pub enum Prompt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CaseDocument {
-	/// Format version, currently 1.
+	/// Format version: 1 for core cases, 2 when extended investigation sections are present.
 	pub version: u16,
 	/// Stable, URL-safe case identifier.
 	pub slug: String,
@@ -100,6 +107,46 @@ pub struct CaseDocument {
 	pub evidence: Vec<Evidence>,
 	/// Outstanding factual questions, in display order.
 	pub unknowns: Vec<Unknown>,
+	/// Who authored the case, whether a person has reviewed it, and whether it is a draft.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub authorship: Option<CaseAuthorship>,
+	/// Who gained, lost, and acted under each explanation (motive is not proof).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ledger: Option<BenefitsLedger>,
+	/// Historical precedents in both directions, with their selection rule.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub precedents: Option<PrecedentSet>,
+	/// Bounded atlas queries around the case and items pinned by link and ID.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub corpus: Option<ContextCorpus>,
+	/// Narrated, camera-directed globe walkthrough stored as pure data.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub walkthrough: Option<Walkthrough>,
+	/// Agent-written interactive explainers in `leptoskit_agent_ui` markup.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub explainers: Vec<Explainer>,
+}
+
+impl CaseDocument {
+	/// Returns `true` when any version 2 investigation section is populated.
+	pub fn has_extended_sections(&self) -> bool {
+		self.authorship.is_some()
+			|| self.ledger.is_some()
+			|| self.precedents.is_some()
+			|| self.corpus.is_some()
+			|| self.walkthrough.is_some()
+			|| !self.explainers.is_empty()
+	}
+
+	/// Returns `true` when the document is explicitly marked as an unpublished draft.
+	pub fn is_draft(&self) -> bool {
+		matches!(
+			self.authorship
+				.as_ref()
+				.map(|authorship| &authorship.publication),
+			Some(PublicationStatus::Draft)
+		)
+	}
 }
 
 /// The kind of reporting or observation a citation points to.

@@ -18,6 +18,9 @@ pub enum PublishError {
 	/// An account already owns this slug.
 	#[error("slug: {0} belongs to an account")]
 	OwnedSlug(String),
+	/// An agent-drafted or unpublished draft cannot be published publicly.
+	#[error("authorship.publication: {0} is a draft and cannot be published")]
+	UnpublishedDraft(String),
 	/// Reading or writing the bundle failed.
 	#[error(transparent)]
 	Database(#[from] DbError),
@@ -50,6 +53,10 @@ pub async fn publish_cases(db: &Db, documents: Vec<CaseDocument>) -> Result<(), 
 	db.system("publish bundled cases")
 		.transaction(async move |tx| {
 			for document in documents {
+				if document.is_draft() {
+					return Err(PublishError::UnpublishedDraft(document.slug));
+				}
+
 				let current = Case::query()
 					.filter(|row| row.slug.eq(document.slug.as_str()))
 					.first(tx)

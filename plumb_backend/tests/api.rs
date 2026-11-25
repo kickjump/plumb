@@ -662,3 +662,40 @@ async fn the_bundle_is_idempotent_and_updates_existing_rows() {
 		u64::try_from(bundled + 1).unwrap()
 	);
 }
+
+#[tokio::test]
+async fn agent_drafts_cannot_be_published_publicly() {
+	let server = Server::start().await;
+	let _owner = server.sign_in("editor").await;
+	let user = User::query()
+		.filter(|row| row.name.eq("editor"))
+		.one(&server.db)
+		.await
+		.unwrap();
+
+	let mut draft = CaseDocument::from_json(FIXTURE).unwrap();
+	draft.slug = "agent-draft-case".into();
+	draft.authorship = Some(plumb_shared::case::CaseAuthorship {
+		authors: vec![plumb_shared::case::Author::Agent {
+			name: "Plumb Analyst".into(),
+			model: "gemini-4-neon".into(),
+		}],
+		review: None,
+		publication: plumb_shared::case::PublicationStatus::Draft,
+	});
+	assert!(draft.is_draft());
+
+	let error = plumb_backend::publish_cases(&server.db, vec![draft.clone()])
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("authorship.publication"),
+		"{error}"
+	);
+
+	// Private storage for the owning account still succeeds for a draft.
+	NewCase::from_document(draft, Some(user.id), false)
+		.insert(&server.db.system("test draft"))
+		.await
+		.unwrap();
+}

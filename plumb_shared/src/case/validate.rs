@@ -11,6 +11,7 @@ use super::CaseSource;
 use super::Claim;
 use super::ClaimCheck;
 use super::EventTime;
+use super::MIN_CASE_VERSION;
 use super::PhysicsCheck;
 use super::Place;
 use super::Point;
@@ -75,10 +76,17 @@ impl CaseDocument {
 	///
 	/// Returns the path of the first invalid field and the reason it failed.
 	pub fn validate(&self) -> Result {
-		if self.version != CASE_VERSION {
+		if !(MIN_CASE_VERSION..=CASE_VERSION).contains(&self.version) {
 			return Err(InvalidField::new(
 				"version",
-				format!("expected format version {CASE_VERSION}"),
+				format!("expected format version between {MIN_CASE_VERSION} and {CASE_VERSION}"),
+			));
+		}
+
+		if self.version < 2 && self.has_extended_sections() {
+			return Err(InvalidField::new(
+				"version",
+				"format version 2 is required when extended investigation sections are present",
 			));
 		}
 
@@ -140,6 +148,8 @@ impl CaseDocument {
 				false,
 			)?;
 		}
+
+		self.validate_sections(&sources, &claims, &hypotheses)?;
 
 		Ok(())
 	}
@@ -365,7 +375,7 @@ fn validate_time(path: &str, time: Option<EventTime>) -> Result {
 	Ok(())
 }
 
-fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
+pub(super) fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
 	if !(min..=max).contains(&length) {
 		return Err(InvalidField::new(
 			field,
@@ -376,7 +386,10 @@ fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
 	Ok(())
 }
 
-fn unique_ids<'a>(field: &str, ids: impl Iterator<Item = &'a str>) -> Result<BTreeSet<&'a str>> {
+pub(super) fn unique_ids<'a>(
+	field: &str,
+	ids: impl Iterator<Item = &'a str>,
+) -> Result<BTreeSet<&'a str>> {
 	let mut seen = BTreeSet::new();
 
 	for (index, id) in ids.enumerate() {
@@ -391,7 +404,12 @@ fn unique_ids<'a>(field: &str, ids: impl Iterator<Item = &'a str>) -> Result<BTr
 	Ok(seen)
 }
 
-fn references(field: &str, refs: &[String], known: &BTreeSet<&str>, required: bool) -> Result {
+pub(super) fn references(
+	field: &str,
+	refs: &[String],
+	known: &BTreeSet<&str>,
+	required: bool,
+) -> Result {
 	count(field, refs.len(), usize::from(required), known.len())?;
 	let mut seen = BTreeSet::new();
 
