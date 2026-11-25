@@ -5,7 +5,7 @@
   "summary": "On 13 and 14 November 2026 a Starship ship reached orbit, released 26 satellites and was caught by its launch tower about 22.5 hours later, while its booster was lost over the Gulf. What is reported, and what do the numbers allow?",
   "prompt": {"kind": "question", "text": "A Starship launched from Texas on 13 November 2026, released 26 satellites, came back from orbit and was caught by its tower, while its booster was lost in the Gulf. Do the reported numbers fit together, and why was the booster lost?"},
   "illustrative": false,
-  "place": {"label": "Starbase, Texas (coordinates of the settlement; the pads' own coordinates were not found)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+  "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
   "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-14T21:20:04Z"},
   "sources": [
     {
@@ -16,80 +16,104 @@
       "site": "Wikipedia",
       "author": null,
       "published_at": null,
-      "excerpt": "SECOND-HAND: an encyclopedia page that cites SpaceX's webcast and flight page, NASASpaceflight, Space.com, CBS, CNN and posts on X by SpaceX, Elon Musk and Jonathan McDowell. Most T+ times in this case come from its timeline. Plumb could not open the webcast or the NASASpaceflight article, so those times are not independently checked. Quotations: \"It launched on November 13, 2026, at 22:47:36 UTC (4:47:36 pm CST) from Orbital Launch Pad 2\"; \"Booster 22 completed its ascent and boostback, but its automated return criteria called off the tower catch\"; \"where it was destroyed by the flight termination system\"; \"Ship 42 reached low Earth orbit\"; \"placed Ship 42 into a low Earth orbit at an altitude of about 275 km (171 mi)\"; infobox: perigee 276 km, apogee 278 km, inclination 30.5°; \"The ship successfully deployed 26 Starlink V3 satellites over a period of around 42 minutes\"; \"completed roughly 14 orbits around Earth\"; \"caught by the arms of the launch tower at Pad 2 at 3:20 pm CST on November 14, 2026\"; timeline: engine cutoff +00:08:09, insertion burn +00:26:10 to +00:26:30, entry +22:10:46, catch +22:32:28; \"On November 13, 2026, the FAA issued a launch license for Flight 15, including the return of both stages.\" The page also says Booster 22 \"lit 13 engines for its landing burn\" (landing burn start +00:06:10) and quotes Musk that the booster's engines \"had slightly underperformed, leaving it with too little propellant for a catch\". Mission duration in the infobox: 22 h 32 min 32 s. The body text does not say 15 orbits, and gives no entry speed or satellite mass. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "SECOND-HAND: an encyclopedia page that cites SpaceX's webcast and flight page, NASASpaceflight, Space.com, CBS, CNN and posts on X by SpaceX, Elon Musk and Jonathan McDowell. Most T+ times in this case come from its timeline. Plumb could not open the webcast or the NASASpaceflight article, so those times are not independently checked. Quotations: \"It launched on November 13, 2026, at 22:47:36 UTC (4:47:36 pm CST) from Orbital Launch Pad 2\"; \"Booster 22 completed its ascent and boostback, but its automated return criteria called off the tower catch\"; \"During its return, the booster's onboard checks called off the catch\"; \"hovered above the water before shutting down\"; \"where it was destroyed by the flight termination system\"; \"Ship 42 reached low Earth orbit\"; \"placed Ship 42 into a low Earth orbit at an altitude of about 275 km (171 mi)\"; infobox: perigee 276 km (171 mi) (citing McDowell), apogee 278 km (173 mi) (no source cited), inclination 30.5° (no source cited); \"The ship successfully deployed 26 Starlink V3 satellites over a period of around 42 minutes\"; \"completed roughly 14 orbits around Earth\"; \"caught by the arms of the launch tower at Pad 2 at 3:20 pm CST on November 14, 2026\"; timeline: boostback burn start +00:02:26 (\"Partial success (32 of 33 engines re-lit)\"), boostback burn shutdown +00:03:02 (\"Success\"), landing burn start +00:06:10 (\"Success\"), engine cutoff +00:08:09, insertion burn +00:26:10 to +00:26:30, entry +22:10:46, catch +22:32:28 (the body text says T+22:32:30 and the infobox gives 22 h 32 min 32 s); \"On November 13, 2026, the FAA issued a launch license for Flight 15, including the return of both stages.\" The page also says Booster 22 \"lit 13 engines for its landing burn\" and reports Musk as saying that the booster's engines had slightly underperformed, leaving it with too little propellant for a catch (Wikipedia's paraphrase, not a quotation). The body text does not say 15 orbits, and gives no entry speed or satellite mass. [Read directly from Wikipedia wikitext and HTML.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "mcdowell-x",
       "kind": "post",
       "url": "https://x.com/planet4589/status/2121412618514739506",
-      "title": "Jonathan McDowell (@planet4589) on X, 14 Nov 2026 (date only)",
+      "title": "Jonathan McDowell (@planet4589) on X, 14 Nov 2026, 01:19 UTC",
       "site": "X",
       "author": "Jonathan McDowell",
-      "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "COULD NOT BE OPENED (HTTP 402). The text below is as given in the title of Wikipedia's reference list entry, not read on X: \"Ship reached initial orbit at T+8:10, single-engine 18s insertion burn at T+26:06 of about 92 m/s raised perigee to near-circular orbit at 276 km.\" Note the wording: \"initial orbit\" at T+8:10, while another source (SpaceInfo Club) lists engine cutoff as 'suborbital'.",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T01:19:16Z",
+      "excerpt": "[Read directly on X, text from page metadata.] \"Starship flight 15 launched at 2247:36 UTC Nov 13. Booster landed in the Gulf after catch attempt waved off. Ship reached initial orbit at T+8:10, single-engine 18s insertion burn at T+26:06 of about 92 m/s raised perigee to near-circular orbit at 276 km.  26 Starlinks deployed.\" Note: the post gives neither a 278 km apogee nor an inclination, and says \"initial orbit\" at T+8:10 while SpaceInfo Club's plan table lists T+0:08:09 as \"suborbital\".",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "musk-x",
       "kind": "post",
       "url": "https://x.com/elonmusk/status/2121648438144024943",
-      "title": "Elon Musk (@elonmusk) on X, 14 Nov 2026 (date only)",
+      "title": "Elon Musk (@elonmusk) on X, 14 Nov 2026, 16:56 UTC",
       "site": "X",
       "author": "Elon Musk",
-      "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "NOT OPENED. The text below is as quoted in Wikipedia's Flight 15 page, not read on X: \"Slight underperformance of engines on this flight is the reason.\"",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T16:56:20Z",
+      "excerpt": "[Read directly on X, full text from page data; reply chain verified via public embed API.] Replying to Scott Manley's \"Green flame explained\", which quoted Musk's earlier post \"@Erdayastronaut Booster was slightly low on fuel\": \"Yes, the green flame is caused by burning copper from depleting fuel in the regenerative cooling circuit and going oxygen-rich (closer to stoichiometric temperature) in the main combustion chamber. Slight underperformance of engines on this flight is the reason. The booster is meant to land with tiny residuals, so the solution is to improve engine performance and performance consistency (underway with Raptor V3.2), as well as adjust flight software to do MECO1 about one second earlier to ensure enough propellant for boostback and landing (tiny change). These early ships and boosters are already outdated by improved designs in production or on the test stand, so this booster loss does not change our timeline to reach high volume, fully reusable Starship flights.\"",
+      "retrieved_at": "2026-11-25T11:25:00Z",
+      "content_sha256": null
+    },
+    {
+      "id": "musk-x-caveat",
+      "kind": "post",
+      "url": "https://x.com/elonmusk/status/2121666488214204441",
+      "title": "Elon Musk (@elonmusk) on X, 14 Nov 2026, 18:08 UTC (caveat on initial conclusions)",
+      "site": "X",
+      "author": "Elon Musk",
+      "published_at": "2026-11-14T18:08:04Z",
+      "excerpt": "[Read directly on X, text from page metadata.] Posted in the same thread 72 minutes after his 16:56 UTC post: \"@DJSnM As always, initial conclusions are often wrong to some degree. Full review of the flight telemetry is needed for high probability final conclusions.\"",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "spacex-x-diversion",
       "kind": "official_statement",
       "url": "https://x.com/SpaceX/status/2121376372576915909",
-      "title": "SpaceX (@SpaceX) on X, 13 Nov 2026 (date only)",
+      "title": "SpaceX (@SpaceX) on X, 13 Nov 2026, 22:55 UTC",
       "site": "X",
       "author": "SpaceX",
-      "published_at": "2026-11-13T00:00:00Z",
-      "excerpt": "NOT OPENED (X returned HTTP 402 for a sibling post). Text as given in Wikipedia's reference list: \"Super Heavy has diverted to an offshore splashdown in the Gulf.\"",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-13T22:55:15Z",
+      "excerpt": "[Read directly on X, text from page metadata.] \"Super Heavy has diverted to an offshore splashdown in the Gulf\"",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "spacex-x-deploy",
       "kind": "official_statement",
       "url": "https://x.com/SpaceX/status/2121384424558453096",
-      "title": "SpaceX (@SpaceX) on X, 13 Nov 2026 (date only)",
+      "title": "SpaceX (@SpaceX) on X, 13 Nov 2026, 23:27 UTC",
       "site": "X",
       "author": "SpaceX",
-      "published_at": "2026-11-13T00:00:00Z",
-      "excerpt": "NOT OPENED. Text as given in Wikipedia's reference list: \"Starship is now deploying its payload of 26 Starlink V3 satellites. This deployment sequence will take ~42 minutes.\"",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-13T23:27:14Z",
+      "excerpt": "[Read directly on X, text from page metadata.] \"Starship is now deploying its payload of 26 @Starlink V3 satellites. This deployment sequence will take ~42 minutes\"",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "spacex-x-complete",
       "kind": "official_statement",
       "url": "https://x.com/SpaceX/status/2121394268652839309",
-      "title": "SpaceX (@SpaceX) on X, 14 Nov 2026 (date only)",
+      "title": "SpaceX (@SpaceX) on X, 14 Nov 2026, 00:06 UTC",
       "site": "X",
       "author": "SpaceX",
-      "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "NOT OPENED. Text as given in Wikipedia's reference list: \"Payload deploy complete. All 26 Starlink V3 satellites are in orbit.\"",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T00:06:21Z",
+      "excerpt": "[Read directly on X, text from page metadata.] \"Payload deploy complete. All 26 @Starlink V3 satellites are in orbit\"",
+      "retrieved_at": "2026-11-25T11:25:00Z",
+      "content_sha256": null
+    },
+    {
+      "id": "lopez-video",
+      "kind": "post",
+      "url": "https://x.com/MatthewLopez/status/2121389466732707927",
+      "title": "Matthew Lopez (@MatthewLopez) on X, 13 Nov 2026, 23:47 UTC",
+      "site": "X",
+      "author": "Matthew Lopez (@MatthewLopez)",
+      "published_at": "2026-11-13T23:47:17Z",
+      "excerpt": "[Read directly on X, text from page metadata.] Poster's caption: \"Starship Flight 15 from Brownsville. Never gets old, even when it ends in a fireball. Explosion sound at 44 second mark.\" This excerpt is the poster's caption only; Plumb has not watched or listened to the video itself.",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "spacecom-abort",
       "kind": "article",
       "url": "https://www.space.com/space-exploration/launches-spacecraft/spacex-says-starship-flight-15-booster-aborted-chopsticks-landing-catch-after-launch-due-to-guidance-issue-video",
-      "title": "Why did Starship Flight 15 booster abort 'chopsticks' landing catch? SpaceX still investigating (video), 14 Nov 2026 (date only)",
+      "title": "SpaceX still investigating why Starship Flight 15 booster aborted 'chopsticks' landing catch (video) (Space.com, 14 Nov 2026)",
       "site": "Space.com",
       "author": "Tariq Malik",
-      "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "Dan Huot, Friday: the booster \"aborted itself for a GNC issue that it detected, and that put it into its contingency landing offshore.\" Huot, Saturday: \"It was not a GNC issue that caused us not to come back. GNC triggered that abort; it was doing what it was supposed to do.\" Kate Tice, Saturday: \"Early indications are that the booster ended its boostback [burn] early due to a low fuel mass alarm.\" On the end: \"FTS — the flight termination system — triggered, and it splashed down in the water\"; the article says the booster \"exploded a few feet above the waves of the Gulf of Mexico\" (about 6.5 minutes after liftoff, in the article's own words rather than a quotation). Engines: \"We had 32 out of the 33 booster engines lit for boostback\"; 13 Raptors lit for the landing burn. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T14:53:00Z",
+      "excerpt": "Dan Huot, Friday: the booster \"aborted itself for a GNC issue that it detected, and that put it into its contingency landing offshore.\" Huot, Saturday: \"I did a disservice to our booster GNC guys last night,\" Huot said. \"It was not a GNC issue that caused us not to come back. GNC triggered that abort; it was doing what it was supposed to do. Basically, [it] detected that the booster was not in the place that it was supposed to be to proceed with a catch, did an automated abort and then headed out to that offshore splashdown location.\" Editor's note: the story was updated at 11:50 a.m. ET on Nov. 14 with information from Huot, \"who clarified that the booster tower-catch abort was not caused by a GNC issue.\" Kate Tice, Saturday: \"Early indications are that the booster ended its boostback [burn] early due to a low fuel mass alarm,\" and \"The team is still investigating the root cause on that.\" On the end: Huot said \"It did that hover, cut the engines off, the FTS — the flight termination system — triggered, and it splashed down in the water\"; the article says \"Super Heavy exploded a few feet above the waves of the Gulf of Mexico about 6.5 minutes after liftoff.\" Engines: \"One engine did drop out after stage separation\"; Huot: \"We had 32 out of the 33 booster engines lit for boostback\"; article: \"activating 13 of its Raptor engines as planned\" for the landing burn. [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -100,7 +124,7 @@
       "site": "PBS News",
       "author": "Marcia Dunn, Associated Press",
       "published_at": "2026-11-14T00:20:00Z",
-      "excerpt": "\"the spacecraft still soared into orbit in its boldest test yet.\" \"Shortly after reaching orbit, Starship prepared to deliver 26 of the company's most advanced Starlink satellites.\" \"The plan is for Starship to complete 15 laps around the world at an altitude of around 170 miles\" (a pre-return plan; other outlets say 14). \"an astounding 407 feet (124 meters) in height\" for the stack; the ship \"spans 171 feet (52 meters)\". \"the first-stage booster ended up in the Gulf of Mexico after an automatic abort.\" Published 7:20 pm EST on 13 Nov 2026. [Read through a summarising fetch tool; check wording against the page.]",
+      "excerpt": "\"the spacecraft still soared into orbit in its boldest test yet.\" \"Shortly after reaching orbit, Starship prepared to deliver 26 of the company's most advanced Starlink satellites.\" \"The plan is for Starship to complete 15 laps around the world at an altitude of around 170 miles\" (a pre-return plan; other outlets say 14). \"an astounding 407 feet (124 meters) in height\" for the stack; the ship \"spans 171 feet (52 meters)\". \"the first-stage booster ended up in the Gulf of Mexico after an automatic abort.\" Published 7:20 pm EST on 13 Nov 2026. [Read earlier through a summarising fetch tool; not re-opened on 25 Nov 2026 (HTTP 202 WAF challenge); check wording against the page.]",
       "retrieved_at": "2026-11-25T12:00:00Z",
       "content_sha256": null
     },
@@ -111,21 +135,21 @@
       "title": "SpaceX launches Starship in key test flight of massive rocket (CNBC, 13 Nov 2026)",
       "site": "CNBC",
       "author": "Lora Kolodny",
-      "published_at": "2026-11-13T22:50:00Z",
-      "excerpt": "\"lifted off from the company's South Texas launch facility at 4:47 p.m. local time, or 5:47 p.m. ET.\" The FAA \"issued a nationwide ground stop after reporting communication problems affecting 'multiple' air traffic control centers\"; an FAA spokesperson: \"The SpaceX license wasn't effected by the flight stoppage.\" The booster was diverted \"to splash into the Gulf of Mexico, where it burst into flames.\" \"The rocket is expected to fly around the Earth fourteen times in total.\" [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-13T22:50:16Z",
+      "excerpt": "\"The rocket lifted off from the company's South Texas launch facility at 4:47 p.m. local time, or 5:47 p.m. ET.\" \"Hours later, the FAA issued a nationwide ground stop after reporting communication problems affecting \"multiple\" air traffic control centers.\" CNBC: \"The SpaceX license wasn't effected by the flight stoppage, a spokesperson for the FAA told CNBC.\" (CNBC's paraphrase of the FAA, not an FAA quotation; 'effected' [sic] is CNBC's spelling.) The booster was diverted \"to splash into the Gulf of Mexico, where it burst into flames.\" \"The rocket is expected to fly around the Earth fourteen times in total.\" [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "cnbc-catch",
       "kind": "article",
       "url": "https://www.cnbc.com/2026/11/14/spacex-plans-to-try-first-ever-catch-of-starship-rocket-from-orbit.html",
-      "title": "SpaceX plans to try first-ever catch of Starship rocket from orbit (CNBC, 14 Nov 2026; updated 6:10 pm EST)",
+      "title": "SpaceX catches upper stage of Starship rocket in historic first (CNBC, published 14 Nov 2026 4:14 pm EST, updated 6:10 pm EST)",
       "site": "CNBC",
       "author": "Lora Kolodny",
-      "published_at": "2026-11-14T21:14:00Z",
-      "excerpt": "\"SpaceX made the historic catch using its \"chopsticks,\" mechanical arms attached to a launch tower\"; the upper stage \"flew around the Earth 14 times before successfully landing on SpaceX's launch tower\"; the booster was diverted \"to an offshore splashdown in the Gulf of Mexico where it exploded before hitting the water\"; \"SpaceX released another 26 of its newest Starlink v3 satellites into orbit\". The page states no catch time and no cause for the booster's explosion. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T21:14:46Z",
+      "excerpt": "The URL slug keeps the article's earlier pre-catch headline ('SpaceX plans to try first-ever catch of Starship rocket from orbit'); the quoted text is from the version updated at 6:10 pm EST (23:10 UTC). \"SpaceX made the historic catch using its \"chopsticks,\" mechanical arms attached to a launch tower\"; the upper stage \"flew around the Earth 14 times before successfully landing on SpaceX's launch tower\"; the booster was diverted \"to an offshore splashdown in the Gulf of Mexico where it exploded before hitting the water\"; \"SpaceX released another 26 of its newest Starlink v3 satellites into orbit\". On airspace: \"The Hawaii Department of Transportation issued a temporary pause on some West Coast flights Friday, due to debris risk from the flight. Separately, the FAA issued a rare, nationwide ground stop due to telecommunications system failures. (Both of those orders have since been lifted.)\" The page states no catch time, no pause times and no cause for the booster's explosion. [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -136,8 +160,8 @@
       "site": "CBS News",
       "author": "William Harwood",
       "published_at": "2026-11-14T23:06:00Z",
-      "excerpt": "\"After a 22-hour stay in space, a SpaceX Starship rocket plunged back to Earth Saturday.\" \"the Super Heavy launched Friday was diverted to an offshore splashdown because of a guidance problem.\" \"The vehicle ran out of fuel and exploded moments before hitting the water.\" It also reports Musk attributing the loss to \"slight underperformance of engines\". The page gives no entry speed and no orbit count. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "\"After a 22-hour stay in space, a SpaceX Starship rocket plunged back to Earth Saturday.\" \"But the Super Heavy launched Friday was diverted to an offshore splashdown because of a guidance problem. The vehicle ran out of fuel and exploded moments before hitting the water.\" It also reports Musk said on X the problem was a \"slight underperformance of engines\". The page gives no entry speed and no orbit count. [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -148,8 +172,8 @@
       "site": "KeepTrack",
       "author": "Maurice Stellarski",
       "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "\"lifted off from Starbase at 2248 UTC on November 13\" (Wikipedia gives 22:47:36). \"It exploded on impact in the Gulf, with remaining propellant burning on the surface afterward.\" \"Ship 42 reached orbit and is flying a coast of up to 14 orbits.\" \"All 26 reached orbit.\" \"A return to the Starbase tower is planned about 22.5 hours after launch, around 2120 UTC on November 14.\" A smaller outlet; written before the return. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "\"Starship Flight 15 lifted off from Starbase at 2248 UTC on November 13\" (Wikipedia gives 22:47:36). \"It exploded on impact in the Gulf, with remaining propellant burning on the surface afterward.\" \"Ship 42 reached orbit and is flying a coast of up to 14 orbits.\" \"All 26 reached orbit.\" \"A return to the Starbase tower is planned about 22.5 hours after launch, around 2120 UTC on November 14.\" A smaller outlet; written before the return. [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -160,8 +184,8 @@
       "site": "Interesting Engineering",
       "author": "Aamir Khollam",
       "published_at": "2026-11-14T23:55:00Z",
-      "excerpt": "\"Its velocity reached approximately 17,000 mph before atmospheric drag slowed it down.\" (not attributed to SpaceX or any measurement.) \"The spacecraft completed 14 orbits around Earth during a roughly 22-hour mission.\" \"Its black hexagonal tiles protect the spacecraft from extreme temperatures during atmospheric reentry.\" [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "\"Its velocity reached approximately 17,000 mph before atmospheric drag slowed it down.\" (not attributed to SpaceX or any measurement.) \"The spacecraft completed 14 orbits around Earth during a roughly 22-hour mission.\" \"The spacecraft reached an altitude of roughly 161 miles (260 kilometers).\" \"Its black hexagonal tiles protect the spacecraft from extreme temperatures during atmospheric reentry.\" [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -171,21 +195,21 @@
       "title": "Starship Flight 15 Technical Breakdown: Every Phase From Liftoff to Tower Catch (The SpaceInfo Club, 18 Nov 2026) - low-tier aggregator",
       "site": "The SpaceInfo Club",
       "author": "Sebastiano",
-      "published_at": "2026-11-18T00:00:00Z",
-      "excerpt": "A small site, used only where nothing better was found. It lists T+0:08:09 as \"Ship engine cutoff on a suborbital trajectory\", marked \"Plan\" (not marked as reported); \"Orbital insertion burn, orbit at about 275 km\" at about T+0:26, marked \"Reported\"; and says the boostback \"burn ended early on a low fuel mass alarm (early indication)\" with \"32 of 33 Raptors lit after one dropped out\". [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-18T08:30:00Z",
+      "excerpt": "A small site, used only where nothing better was found. It lists T+0:08:09 as \"Ship engine cutoff on a suborbital trajectory\", marked \"Plan\" (not marked as reported); \"Orbital insertion burn, orbit at about 275 km\" at \"About T+0:26\", marked \"Reported\"; and says the boostback had \"32 of 33 Raptors lit after one dropped out; burn ended early on a low fuel mass alarm (early indication)\". [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
       "id": "hotair-video",
       "kind": "article",
       "url": "https://hotair.com/john-s-2/2026/11/14/heres-why-the-flight-15-booster-catch-was-abandoned-n3821015",
-      "title": "Here's Why the Flight 15 Booster Catch Was Abandoned (Hot Air, 14 Nov 2026, date only) - low-tier aggregator",
+      "title": "Here's Why the Flight 15 Booster Catch Was Abandoned (Update: They Did It!) (Hot Air, 14 Nov 2026; updated 15 Nov 2026) - low-tier aggregator",
       "site": "Hot Air",
-      "author": null,
-      "published_at": "2026-11-14T00:00:00Z",
-      "excerpt": "A commentary site, used only because it embeds a witness video. It writes: \"Here's video shot from nearby Bronsville showing the landing and explosion.\" The video is an X post by Matthew Lopez (@MatthewLopez), 13 Nov 2026, not opened by Plumb. In the page's description the video ends in a fireball and the sound of the explosion comes about 44 seconds in (a paraphrase from the fetch, not a quotation). The page says the cause of the booster being out of position was still unknown. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "author": "John Sexton",
+      "published_at": "2026-11-14T21:00:19Z",
+      "excerpt": "A commentary site, used because it embeds a witness video. It writes: \"Here's video shot from nearby Bronsville [sic] showing the landing and explosion.\" Immediately below, the page embeds an X post by Matthew Lopez (@MatthewLopez, cited separately as lopez-video). On the booster's cause, the article writes: \"What we still don't know yet is why the booster was out of position.\" [Read directly from the page.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -208,8 +232,8 @@
       "site": "Wikipedia",
       "author": null,
       "published_at": null,
-      "excerpt": "The Flight 15 row lists the payload mass as \"~44,000 kg (97,000 lb)\" with the footnote \"Extrapolated from payload mass of flight 12.\" So the 44 t is an extrapolation, not a measurement. The row also says the booster's boostback burn was \"cut short for lack of fuel\" (a paraphrase of the fetch). [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "The Flight 15 row lists the payload mass as \"~44,000 kg (97,000 lb)\" with the footnote \"Extrapolated from payload mass of flight 12.\" Flight 12's row lists \"~37,500 kg\" for \"20 Starlink simulator satellites & 2 modified Starlink V3\", citing a SpaceX post on X; Flight 13 lists \"~34,000 kg\" for 20 Starlink V3 and Flight 14 lists \"~44,000 kg\" for 26, all carrying the same footnote. So the 44 t figure is an extrapolation from Flight 12's mixed simulator-and-satellite payload, not a measurement. The Flight 15 row also says the boostback burn \"was cut short due to insufficient fuel quantities\". [Read directly from Wikipedia wikitext.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -249,6 +273,18 @@
       "content_sha256": null
     },
     {
+      "id": "wiki-spacex-starbase",
+      "kind": "article",
+      "url": "https://en.wikipedia.org/wiki/SpaceX_Starbase",
+      "title": "SpaceX Starbase (Wikipedia; page last edited 25 Nov 2026, 00:02 UTC)",
+      "site": "Wikipedia",
+      "author": null,
+      "published_at": null,
+      "excerpt": "Mapframe point for \"Orbital Launch Pad 2\": coordinates [-97.1581, 25.9967] (25.9967°N, 97.1581°W). Page title coordinate: 25.997, -97.157 (infobox also lists 25°59′15″N 97°11′11″W for the wider site). Body text: \"The launch site is in Cameron County, Texas, approximately 17 miles (27 km) east of Brownsville, with launch flyover range over the Gulf of Mexico\"—which conflicts with the \"20 miles (32 km)\" figure on Wikipedia's Starbase, Texas page. [Read directly from Wikipedia wikitext and HTML.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
+      "content_sha256": null
+    },
+    {
       "id": "wiki-starbase",
       "kind": "article",
       "url": "https://en.wikipedia.org/wiki/Starbase,_Texas",
@@ -256,8 +292,8 @@
       "site": "Wikipedia",
       "author": null,
       "published_at": null,
-      "excerpt": "\"25°59′29″N 97°11′1″W / 25.99139°N 97.18361°W\" (the settlement; the page gives no coordinates for the launch pads). \"20 miles (32 km) east of the City of Brownsville\". [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "\"25°59′29″N 97°11′1″W / 25.99139°N 97.18361°W\" (the settlement; this Starbase, Texas page itself gives no coordinates for the launch pads—pad coordinates are on Wikipedia's SpaceX Starbase page, wiki-spacex-starbase). \"20 miles (32 km) east of the City of Brownsville\". [Read directly from Wikipedia wikitext.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -285,6 +321,18 @@
       "content_sha256": null
     },
     {
+      "id": "wiki-f14",
+      "kind": "article",
+      "url": "https://en.wikipedia.org/wiki/Starship_flight_14",
+      "title": "Starship flight 14 (Wikipedia; page last edited 14 Nov 2026, 22:15 UTC)",
+      "site": "Wikipedia",
+      "author": null,
+      "published_at": null,
+      "excerpt": "SECOND-HAND: encyclopedia page on the flight immediately before Flight 15 (28 September 2026, Booster 21 and Ship 41). Mission profile: \"During the initial ascent, one of the 33 Raptor engines on Super Heavy shut down prematurely. The booster continued its ascent, separated from Ship 41 during hot-staging, and subsequently performed its boostback and landing sequence. Super Heavy completed a controlled splashdown in the Gulf of Mexico approximately seven minutes after liftoff.\" Timeline: boostback burn start +00:02:27 (\"26 of 28 engines relit\"), boostback burn shutdown +00:03:07 (\"Success\"), landing burn start +00:06:35 (\"11 of 13 engines relit\"), landing burn shutdown +00:07:01 (\"Success\"). No tower catch was planned. [Read directly from Wikipedia wikitext and HTML.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
+      "content_sha256": null
+    },
+    {
       "id": "wiki-f13",
       "kind": "article",
       "url": "https://en.wikipedia.org/wiki/Starship_flight_13",
@@ -292,8 +340,8 @@
       "site": "Wikipedia",
       "author": null,
       "published_at": null,
-      "excerpt": "On the earlier Flight 13 (24 July 2026) booster: \"Boostback burn ended early at T+2:55\" (scheduled shutdown T+3:03); the landing burn \"failed when only ten of 13 Raptor engines relit\"; the booster \"impacted the water and was destroyed.\" The page gives no root cause. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "On the earlier Flight 13 (24 July 2026) booster: \"Boostback burn ended early at T+2:55\" (scheduled shutdown T+3:03); the landing burn \"failed when only ten of 13 Raptor engines relit\"; the booster \"impacted the water and was destroyed.\" The page gives no root cause. [Read directly from Wikipedia wikitext and HTML.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -312,12 +360,12 @@
       "id": "hn-hawaii",
       "kind": "post",
       "url": "https://news.ycombinator.com/item?id=50492450",
-      "title": "Hacker News discussion, item 50492450 (no absolute date on the page; shown as '11 days ago' on 25 Nov 2026)",
+      "title": "Hacker News discussion, item 50492450 (14 Nov 2026, 01:09:52 UTC)",
       "site": "Hacker News",
       "author": null,
-      "published_at": null,
-      "excerpt": "Commenters, not officials. One quotes a community note: \"the nationwide ground stop was due to a telecommunications outage at air traffic control centers\"; another wrote \"there was likely a NOTAM for flights to avoid the area due to the potential for a debris field\"; a reply: \"At no point in this flight should any debris have gotten close to any aircraft on/near the west coast.\" No comment gives the time or time zone of any Hawaii flight pause, and Plumb found no official notice of one. [Read through a summarising fetch tool; check wording against the page.]",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "published_at": "2026-11-14T01:09:52Z",
+      "excerpt": "Commenters, not officials, under a dead, flagged submission whose title and link are hidden (submitted 2026-11-14T01:09:52Z, about 2 h 22 min after liftoff). No visible commenter claims Starship debris caused a pause; the two who address it reject it. One commenter (monkeymeister) quotes a community note attached to an embedded tweet in the linked article: \"Hawaii DOT's earlier post and FAA reports confirm the nationwide ground stop was due to a telecommunications outage at air traffic control centers, not SpaceX debris; west coast flights were resuming per airlines.\" The same commenter adds: \"Though there was likely a NOTAM for flights to avoid the area due to the potential for a debris field, which is common for every Starship flight.\" A separate top-level comment (Tuna-Fish): \"This has to be a miscommunication, right? ... At no point in this flight should any debris have gotten close to any aircraft on/near the west coast.\" (That comment puts the booster in the Atlantic; it was lost in the Gulf of Mexico.) No comment gives the time or time zone of any Hawaii flight pause. Plumb has not seen the HDOT notice; CNBC (cnbc-catch) reports the pause and attributes it to debris risk. [Read directly from the page and HN API.]",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -328,8 +376,8 @@
       "site": "Plumb case notes",
       "author": "Plumb",
       "published_at": null,
-      "excerpt": "Each line is arithmetic Plumb did itself from the cited figures. Check it before relying on it. D1 Catch time: 22:47:36 + 22 h 32 min 28 s = 21:20:04 UTC on 14 Nov, which agrees with Wikipedia's '3:20 pm CST' (21:20 UTC). D2 Orbit speed: for a 276 by 278 km orbit, speed at the 278 km end is v = sqrt(mu (2/ra - 1/a)) with mu = 3.986004418e14 m3/s2 and Earth radius 6,371 km (the engine's constants) = 7,742.1 m/s against the stars, period 89.91 min; with a 275 km perigee 7,741.8 m/s; circular at 278 km 7,742.7 m/s. D3 Before the burn: if the 'about 92 m/s' burn was along the direction of travel at the 278 km point and that point was the apogee (flight-path angle 0), the speed just before it was 7,742.1 - 92 = 7,650.1 m/s. Neither assumption is reported. 'About 92' is widened to 85 to 100 m/s (7,657.1 to 7,642.1 m/s). D4 Orbit count at 89.91 min per lap: liftoff to catch (T+22:32:28 = 1,352.47 min) is 15.04 laps; T+8:10 to catch is 14.95 laps; T+8:10 to the deorbit burn (T+21:35:57 = 1,295.95 min) is 14.32 laps; T+8:10 to entry (T+22:10:46) is 14.71 laps. So '14' and '15' both fit depending on where counting starts and stops. D5 Launch direction: sin(azimuth) = cos(30.5 deg) / cos(25.99 deg) gives 73.5 deg or 106.5 deg; the south-east one (1.8596 rad) is used because the Gulf lies to the east and south-east; no source gives the heading. D6 Speed: 17,000 mph x 0.44704 = 7,599.7 m/s. A ship descending from a 276 by 278 km orbit would be going about 7.8 to 7.9 km/s against the stars at 122 km up, and about 0.4 km/s less measured against the ground, so 7.4 to 7.85 km/s is used as the range. D7 Entry to transonic: T+22:10:46 to T+22:29:34 is 18 min 48 s. D8 Presented width: a flank 9 m wide and 52 m long has the same area as a disc 24 m across (sqrt(4 x 9 x 52 / pi)). D9 Propellant held back: 300 to 900 t of the 3,650 t loaded is 8% to 25%; 600 t is 16%. D10 First-stage vacuum thrust: 80.8 MN x 350/330 = 85.7 MN; 9,240 tf x 9.80665 = 90.6 MN, x 350/330 = 96.1 MN; midpoint 90.9 MN. D11 Ship thrust: 3 x 2.452 + 3 x 2.697 = 15.45 MN (Raptor 3 figures). D12 Starbase to Brownsville from the two sets of coordinates: 30.8 km; bearing from Brownsville to Starbase 1.347 rad (77 deg). D13 Stack height: 72.3 m booster + 52 m ship = 124.3 m, which agrees with AP's 124 m.",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "Each line is arithmetic Plumb did itself from the cited figures. Check it before relying on it. D1 Catch time: 22:47:36 + 22 h 32 min 28 s = 21:20:04 UTC on 14 Nov, matching Wikipedia's '3:20 pm CST' (21:20 UTC). D2 Orbit speed (mu = 3.986004418e14 m3/s2, R = 6,371 km): for a 276 by 278 km orbit, speed at 278 km is 7,742.1 m/s against the stars, period 89.91 min; 275 by 278 km: 7,741.8 m/s (89.90 min); circular at 278 km: 7,742.7 m/s (89.93 min); circular at Interesting Engineering's 260 km: 7,753.2 m/s (89.56 min). D3 Before the burn: if the 'about 92 m/s' burn was along the direction of travel at 278 km and that point was apogee (flight-path angle 0), pre-burn speed was 7,742.1 - 92 = 7,650.1 m/s (neither assumption is reported; 'about 92' widened to 85-100 m/s gives 7,657.1-7,642.1 m/s). On that path the low point is ~31 km below ground (8-57 km below across 85-100 m/s), period 86.8 min. Coasting unpowered on it, the ship was near 168 km climbing 17 min 57 s before apogee, matching T+8:09 to T+26:06, so the burn-point state stands for cutoff. A forward burn at apogee gives the lowest possible starting perigee; any other direction gives a higher one, but Breaks flips only if burn efficiency were under ~40% (37 of 92 m/s lifts 150 km to 276 km). The engine's ~55 m/s shortfall (48-63 m/s) lifts perigee to Plumb's 150 km orbit floor; the reported 92 m/s lifts it to 276 km. D4 Orbit count at 89.91 min/lap: liftoff to catch (+22:32:28 = 1,352.47 min) is 15.04 laps; T+8:10 to catch 14.95; T+8:10 to deorbit burn (+21:35:57) 14.32; T+8:10 to entry (+22:10:46) 14.71 (at 260 km / 89.56 min, each is ~0.06 laps higher). D5 Heading for 30.5 deg inclination (uncited Wikipedia infobox; no independent source gives 30.5 deg or heading): from OLP-2 (25.9967 N), sin(az) = cos(30.5)/cos(25.9967) gives 73.46 deg or 106.54 deg SE (1.8595 rad, used for booster.return). For orbit.state at latitude 0 (ground track unknown), heading 2.1031 rad (120.5 deg SE) gives sin(heading) = cos(30.5 deg), reproducing 30.5 deg. D6 Entry speed: 17,000 mph = 7,599.7 m/s; from 276x278 km, inertial speed at 122 km is ~7.8-7.9 km/s (~0.4 km/s less against ground), so 7.4-7.85 km/s is used. D7 Entry to transonic: +22:10:46 to +22:29:34 is 18 min 48 s. D8 Presented width: flank 9 m x 52 m equals a 24 m disc (sqrt(4 x 9 x 52 / pi)). D9 Propellant held back: 300-900 t of 3,650 t is 8%-25% (600 t is 16%). Full-thrust burn for 33 engines over 139 s: 80.8e6/(9.80665 x 330) = 24.97 t/s (3,470 t); 90.9e6/(9.80665 x 350) = 26.48 t/s (3,681 t); 90.6e6/(9.80665 x 330) = 28.00 t/s (3,891 t). D10 First-stage vacuum thrust: 80.8 MN x 350/330 = 85.7 MN; 9,240 tf x 9.80665 = 90.6 MN, x 350/330 = 96.1 MN; midpoint 90.9 MN. D11 OLP-2 (25.9967 N, 97.1581 W) to Brownsville (25.93028 N, 97.48444 W): 33.45 km, bearing 1.3469 rad (77.2 deg); to title coord (25.997 N, 97.157 W): 33.57 km. D12 Stack height: 72.3 m + 52 m = 124.3 m (agrees with AP's 124 m).",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -340,8 +388,8 @@
       "site": "Plumb case notes",
       "author": "Plumb",
       "published_at": null,
-      "excerpt": "Where a figure is not published, the range below is Plumb's, not a report. Rule used: where an earlier version has a published figure, that figure is the middle value; where two sources disagree, the middle value is the midpoint; otherwise the middle of the range. The ranges are the same ones the engine's Starship preset uses. 1 Booster dry mass, Block 3: not published. 275 t is the Block 1/2 figure; 250 t and 340 t are Plumb's widening. 2 Ship dry mass, Block 3: not published; 100 t is the 2021 Musk figure for Block 1, preferred over 85 t, which Wikipedia says lacks a source; 150 t is an allowance. 3 Ship propellant, Block 3: not published; 1,500 t is Block 2, the review says 'well past' that; 1,600 t and 1,700 t are Plumb's estimates. 4 Ship vacuum thrust: two disagreeing figures, 15.4 MN (a sum) and 26.5 MN (expected), midpoint 21 MN. 5 Ship vacuum specific impulse: 350 s is the Block 3 booster engine's vacuum figure; 380 s is a stated target for the vacuum Raptor (not measured, not re-opened); middle 365 s. 6 Share of the first stage's burn that behaves like vacuum (0.4 to 0.8), drag coefficient of the stack (0.25 to 0.5), the steering plan (seconds of straight climb 4 to 12, climb angle 15 to 40 degrees at burnout, 1 to 8 s between stages): modelling choices, not flight facts. 7 Propellant left in the booster at staging, 300 to 900 t: not published; the burn from lift-off to booster cutoff at T+2:19 would use more than the 3,650 t loaded at full throttle, so it throttled, leaving several hundred tonnes. 8 Booster state at staging: height 55 to 75 km, speed 1.5 to 1.9 km/s, climb angle 15 to 35 degrees, distance downrange 50 to 110 km: not published for Flight 15 (a 2.5 km/s staging would be much too fast for a return to the pad). 9 Booster return modelling: drag of the falling booster, throttle floor 0.3 to 0.5, final hover engines 1 to 3, landing push 1.6 to 4 times weight, extra boostback propellant 0 to 8%, hover time 2 to 20 s, reserve 2% to 10%: all unpublished. 10 Catch point height 60 to 140 m, arm tolerance 0.3 to 3 m, guidance miss 0.1 to 1 m: unpublished. 11 Boostback engines: 32 lit is reported; 13 is the count at which a 36 s burn matches the speed change needed (Plumb's estimate), so throttling is allowed for. 12 Ship at entry: mass 100 to 200 t (dry mass plus leftover propellant, Plumb's estimate; mass at the catch was not found); angle 0.5 to 3 degrees below the horizon; the width and nose radius the air meets (9 to 24 m, 4.5 to 20 m: the ship enters flank-first on its tiled windward side, and the reported 9 m is only its diameter); drag coefficient 1.2 to 2.0; lift to drag 0 to 1; surface glow 0.8 to 0.9; entry height 122 km is a convention, not a Flight 15 figure. 13 Eye height of the Brownsville filmer: unknown; 1.5 m standing to 30 m for a rooftop.",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "Unpublished figures use Plumb's ranges, not reports. Rule: earlier-version published value as middle, midpoint when sources disagree, else range midpoint. Most unpublished launch and booster ranges follow the engine's Starship preset (using Flight 15's reported values where published); the preset has no entry inputs (item 11). 1 Booster dry mass (Block 3): unpublished; 275 t is Block 1/2, widened to 250-340 t. 2 Ship dry mass (Block 3): unpublished; 100 t (Block 1, Musk 2021) preferred over 85 t (flagged unsourced on Wikipedia); 150 t allowance. 3 Ship propellant (Block 3): unpublished; 1,500 t (Block 2) to 1,700 t, middle 1,600 t. 4 Ship vacuum Isp: 350 s (booster vac) to 380 s (unverified RVac target), middle 365 s. 5 First-stage vacuum fraction (0.4-0.8): modelling choice for launch.delta_v. 6 Propellant left in booster at staging (300-900 t): unpublished. At published thrust (25.0-28.0 t/s, D9), 139 s at full thrust to T+2:19 uses 3,470-3,890 t of 3,650 t (from ~180 t left to over the load). The range is set by return needs: ~350 t boostback (36 s, ~13 engines) plus ~100 t landing. Leaving 300-900 t implies ~71%-97% mean throttle (600 t: ~83% at middle thrust). Plumb's sensitivity check on booster-could-return (32 boostback engines): <260 t Breaks; 260-325 t Can't tell; 330-445 t Strained; >=450 t Holds (with 13 engines, Holds starts at 450-500 t). Holds at the 600 t midpoint therefore does not test SpaceX's 'too little propellant' account (actual leftover is unpublished). Weak estimate. 7 Booster staging state: height 55-75 km, speed 1.5-1.9 km/s, climb 15-35 deg, downrange 50-110 km: unpublished for Flight 15. 8 Booster return modelling: descent drag, throttle floor 0.3-0.5, hover engines 1-3, landing T/W 1.6-4, boostback inefficiency 0-8%, hover 2-20 s, reserve 2-10%: unpublished. 9 Catch height 60-140 m, arm tolerance 0.3-3 m, guidance miss 0.1-1 m: unpublished. 10 Boostback engines: 32 lit is reported; the engine burns 32 at full thrust for ~15 s against Wikipedia's 36 s timeline, so the real burn was throttled or weaker. 13 is the full-thrust count matching ~36 s (Plumb's estimate), so 13-32 allows for throttling. 11 Ship at entry (all midpoints below are arithmetic midpoints, not physical estimates): mass 100-200 t (mid 150 t), angle 0.5-3 deg (mid 1.75 deg = 0.0305 rad), drag coeff 1.2-2.0, L/D 0-1 (mid 0.5), emissivity 0.8-0.9, height 122 km (convention). Width 9-24 m (mid 16.5 m): 9 m is nose/tail-first (not how Starship enters); flank-first area equals a 24 m disc (D8). Nose radius 4.5-20 m (mid 12.25 m): Sutton-Graves assumes a sphere; a 4.5 m cylinder flank-on heats like an ~9 m sphere (1/sqrt(2) heating), and less at swept angle of attack <90 deg (up toward 20 m); 4.5 m is a harsh low bound. Baseline Can't tell (28.55 vs 26.62 W/cm2 Shuttle limit) rests solely on the engine's 25% model error and flips inside these ranges when one input moves alone: nose 4.5 m / width 9 m / angle 3 deg / L/D 0 (10 g) each give Breaks; nose 20 m / width 24 m / angle 0.5 deg / L/D 1 / mass 100 t / speed 7.85 km/s each give Holds. Against Starship's reported 1,400 C tiles (~37.8 W/cm2 at 0.85), baseline 28.55 W/cm2 would hold. 12 Brownsville eye height: unknown; 1.5-30 m. 13 Payload mass (38-52 t): unpublished. Wikipedia's launch list gives ~44,000 kg for Flights 14 and 15 ('Extrapolated from payload mass of flight 12'). Flight 12 is ~37,500 kg for 20 simulators and 2 modified Starlink V3 (not 26 real V3s; 37,500/22 = 1,705 kg/object, x26 = 44,300 kg, though Wikipedia does not state its method). 44 t is middle; 38 t (~1.46 t each, roughly Flight 12's total) and 52 t (2.0 t each) are Plumb's -14%/+18% allowance.",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -352,8 +400,8 @@
       "site": "Plumb case notes",
       "author": "Plumb",
       "published_at": null,
-      "excerpt": "The orbit floor (150 km) is the engine's own choice: a path whose lowest point is below it is dragged down within about a day. The speed frame (against the stars), the heading and the position of the craft only decide where a path is drawn on the globe. The third-stage values are unused: this vehicle has two stages. Entry burn of the booster: none is reported, so zero. Shield type 2 is ceramic tiles, the nearest of the engine's five shield types to Starship's tiles (the engine's tile limit is the Space Shuttle's 1,260 C figure; Wikipedia gives 1,400 C for Starship's tiles, which the engine cannot take as an input). The deceleration limit of 10 g is the engine's default, not a limit published for the ship.",
-      "retrieved_at": "2026-11-25T12:00:00Z",
+      "excerpt": "The orbit floor (150 km) is the engine's own choice: a path whose lowest point is below it is dragged down within about a day. The speed frame (against the stars) defines the inertial orbit; in orbit.state, latitude and heading together set the orbit's inclination (cos i = cos lat x sin heading), while longitude only shifts the ground track on the globe. The third-stage values are unused: this vehicle has two stages. Entry burn of the booster: none is reported, so zero. Shield type 2 is ceramic tiles, the nearest of the engine's five shield types to Starship's tiles (the engine's tile limit is the Space Shuttle's 1,260 C figure, 26.62 W/cm2 at emissivity 0.85; Wikipedia gives 1,400 C for Starship's tiles, ~37.8 W/cm2, which the engine cannot take as an input). The deceleration limit of 10 g is the engine's default, not a limit published for the ship.",
+      "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
     {
@@ -372,16 +420,16 @@
   "claims": [
     {
       "id": "reached-orbit",
-      "statement": "After a single-engine burn of about 92 m/s at T+26 minutes, Ship 42 was in a near-circular low Earth orbit of about 276 by 278 km at 30.5 degrees (as tracked by Jonathan McDowell, quoted by Wikipedia; AP and KeepTrack also say it reached orbit).",
-      "source_ids": ["wiki-f15", "mcdowell-x", "ap-pbs", "keeptrack"],
-      "place": {"label": "Low Earth orbit, launched from Starbase, Texas (the ground track is not given)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "statement": "After an 18 s single-engine burn of ~92 m/s at T+26:06, Ship 42 was in a near-circular orbit at 276 km (Jonathan McDowell; Wikipedia's infobox adds 278 km apogee and 30.5 degrees with no source cited; Wikipedia body says ~275 km, Interesting Engineering ~260 km). Plumb's speed input is derived from those altitudes (D2), so this check tests only that the reported orbit clears the 150 km floor, not how the ship got there.",
+      "source_ids": ["mcdowell-x", "wiki-f15", "ap-pbs", "keeptrack", "ie-catch"],
+      "place": {"label": "Low Earth orbit, launched from Orbital Launch Pad 2, Starbase, Texas (ground track not given)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T23:14:06Z", "end": "2026-11-14T20:23:33Z"},
       "check": {"physics": {
         "instrument": "orbit.state",
         "inputs": {
           "altitude": 278000.0,
           "flight_path_angle": 0.0,
-          "heading": 1.5708,
+          "heading": 2.1031217,
           "latitude": 0.0,
           "longitude": 0.0,
           "orbit_floor": 150000.0,
@@ -389,13 +437,13 @@
           "speed_frame": 1.0
         },
         "assumptions": {
-          "altitude": {"reported": 278000.0, "plausible": {"low": 275000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]},
+          "altitude": {"reported": 278000.0, "plausible": {"low": 260000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "ie-catch"]},
           "flight_path_angle": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-derived"]},
-          "heading": {"reported": null, "plausible": {"low": 1.5708, "likely": 1.5708, "high": 1.5708}, "source_ids": ["plumb-settings"]},
+          "heading": {"reported": null, "plausible": {"low": 2.1031217, "likely": 2.1031217, "high": 2.1031217}, "source_ids": ["wiki-f15", "plumb-derived", "plumb-settings"]},
           "latitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
           "longitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
           "orbit_floor": {"reported": null, "plausible": {"low": 150000.0, "likely": 150000.0, "high": 150000.0}, "source_ids": ["plumb-settings"]},
-          "speed": {"reported": null, "plausible": {"low": 7741.796, "likely": 7742.087, "high": 7742.669}, "source_ids": ["plumb-derived", "wiki-f15"]},
+          "speed": {"reported": null, "plausible": {"low": 7741.796, "likely": 7742.087, "high": 7753.171}, "source_ids": ["plumb-derived", "wiki-f15", "ie-catch"]},
           "speed_frame": {"reported": null, "plausible": {"low": 1.0, "likely": 1.0, "high": 1.0}, "source_ids": ["plumb-settings"]}
         },
         "dials": ["speed", "altitude"]
@@ -403,16 +451,16 @@
     },
     {
       "id": "short-of-orbit-at-cutoff",
-      "statement": "At first engine cutoff (T+8:09) the ship was not yet in a stable orbit; a later burn of about 92 m/s completed it (McDowell's wording is 'initial orbit' at T+8:10; a plan-stage listing says 'suborbital'). Here a 'Breaks' verdict means 'not in a stable orbit', which is what the reporting says.",
-      "source_ids": ["wiki-f15", "mcdowell-x", "spaceinfo"],
-      "place": {"label": "Low Earth orbit, launched from Starbase, Texas (the ground track is not given)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "statement": "Jonathan McDowell writes that the ship 'reached initial orbit at T+8:10' and a ~92 m/s burn at T+26:06 'raised perigee' to 276 km (SpaceInfo Club's plan-stage table lists T+8:09 as suborbital). Plumb tests whether that initial coasting path would keep the ship up on its own using a derived pre-burn speed (D3); the engine's ~55 m/s shortfall is to Plumb's 150 km floor, not another measure of the 92 m/s burn.",
+      "source_ids": ["mcdowell-x", "wiki-f15", "spaceinfo"],
+      "place": {"label": "Low Earth orbit, launched from Orbital Launch Pad 2, Starbase, Texas (ground track not given)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:55:45Z", "end": "2026-11-13T23:13:42Z"},
       "check": {"physics": {
         "instrument": "orbit.state",
         "inputs": {
           "altitude": 278000.0,
           "flight_path_angle": 0.0,
-          "heading": 1.5708,
+          "heading": 2.1031217,
           "latitude": 0.0,
           "longitude": 0.0,
           "orbit_floor": 150000.0,
@@ -422,7 +470,7 @@
         "assumptions": {
           "altitude": {"reported": null, "plausible": {"low": 275000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["plumb-derived", "wiki-f15"]},
           "flight_path_angle": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-derived"]},
-          "heading": {"reported": null, "plausible": {"low": 1.5708, "likely": 1.5708, "high": 1.5708}, "source_ids": ["plumb-settings"]},
+          "heading": {"reported": null, "plausible": {"low": 2.1031217, "likely": 2.1031217, "high": 2.1031217}, "source_ids": ["wiki-f15", "plumb-derived", "plumb-settings"]},
           "latitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
           "longitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
           "orbit_floor": {"reported": null, "plausible": {"low": 150000.0, "likely": 150000.0, "high": 150000.0}, "source_ids": ["plumb-settings"]},
@@ -434,9 +482,9 @@
     },
     {
       "id": "payload-26-satellites",
-      "statement": "A Starship of this size can carry 26 Starlink V3 satellites (about 44 tonnes, an extrapolated figure) into a 276 by 278 km orbit at 30.5 degrees, with the booster keeping propellant to return.",
-      "source_ids": ["wiki-f15", "wiki-launch-list", "spacex-x-deploy", "keeptrack"],
-      "place": {"label": "Launch from Starbase, Texas", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "statement": "A Starship of this size can carry 26 Starlink V3 satellites (about 44 tonnes, an extrapolated figure) into a 276 km near-circular orbit (Jonathan McDowell; Wikipedia's infobox adds 278 km apogee and 30.5 degrees with no source cited), with the booster keeping propellant to return.",
+      "source_ids": ["wiki-f15", "mcdowell-x", "wiki-launch-list", "spacex-x-deploy", "keeptrack"],
+      "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-13T23:14:06Z"},
       "check": {"physics": {
         "instrument": "launch.delta_v",
@@ -445,7 +493,7 @@
           "first_stage_reserve": 0.16,
           "first_stage_vacuum_fraction": 0.6,
           "gravity_loss": 1400.0,
-          "launch_latitude": 0.45363533266992895,
+          "launch_latitude": 0.4537280096532099,
           "payload_mass": 44000.0,
           "stage1_dry_mass": 275000.0,
           "stage1_isp_sl": 330.0,
@@ -469,7 +517,7 @@
           "first_stage_reserve": {"reported": null, "plausible": {"low": 0.08, "likely": 0.16, "high": 0.25}, "source_ids": ["plumb-derived", "plumb-estimates"]},
           "first_stage_vacuum_fraction": {"reported": null, "plausible": {"low": 0.4, "likely": 0.6, "high": 0.8}, "source_ids": ["plumb-estimates"]},
           "gravity_loss": {"reported": null, "plausible": {"low": 1000.0, "likely": 1400.0, "high": 1900.0}, "source_ids": ["engine-defaults"]},
-          "launch_latitude": {"reported": 0.45363533266992895, "plausible": {"low": 0.45363533266992895, "likely": 0.45363533266992895, "high": 0.45363533266992895}, "source_ids": ["wiki-starbase"]},
+          "launch_latitude": {"reported": 0.4537280096532099, "plausible": {"low": 0.4537280096532099, "likely": 0.4537280096532099, "high": 0.4537280096532099}, "source_ids": ["wiki-spacex-starbase"]},
           "payload_mass": {"reported": null, "plausible": {"low": 38000.0, "likely": 44000.0, "high": 52000.0}, "source_ids": ["wiki-launch-list", "plumb-estimates"]},
           "stage1_dry_mass": {"reported": null, "plausible": {"low": 250000.0, "likely": 275000.0, "high": 340000.0}, "source_ids": ["wiki-superheavy", "plumb-estimates"]},
           "stage1_isp_sl": {"reported": 330.0, "plausible": {"low": 327.0, "likely": 330.0, "high": 330.0}, "source_ids": ["wiki-superheavy"]},
@@ -484,89 +532,18 @@
           "stage3_isp_vac": {"reported": null, "plausible": {"low": 300.0, "likely": 300.0, "high": 300.0}, "source_ids": ["plumb-settings"]},
           "stage3_prop_mass": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
           "steering_loss": {"reported": null, "plausible": {"low": 20.0, "likely": 100.0, "high": 300.0}, "source_ids": ["engine-defaults"]},
-          "target_apogee_altitude": {"reported": 278000.0, "plausible": {"low": 277000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]},
+          "target_apogee_altitude": {"reported": 278000.0, "plausible": {"low": 260000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "ie-catch"]},
           "target_inclination": {"reported": 0.5323254218582705, "plausible": {"low": 0.5323254218582705, "likely": 0.5323254218582705, "high": 0.5323254218582705}, "source_ids": ["wiki-f15"]},
-          "target_perigee_altitude": {"reported": 276000.0, "plausible": {"low": 275000.0, "likely": 276000.0, "high": 276000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]}
+          "target_perigee_altitude": {"reported": 276000.0, "plausible": {"low": 260000.0, "likely": 276000.0, "high": 276000.0}, "source_ids": ["wiki-f15", "mcdowell-x", "ie-catch"]}
         },
         "dials": ["stage2_dry_mass", "gravity_loss", "first_stage_reserve", "stage2_isp_vac"]
-      }}
-    },
-    {
-      "id": "ascent-to-that-orbit",
-      "statement": "Flown from liftoff with a simple steering plan, the stack reaches that orbit, as the reporting says it did, even though the booster keeps propellant back for its return.",
-      "source_ids": ["wiki-f15", "ap-pbs", "mcdowell-x"],
-      "place": {"label": "Launch from Starbase, Texas", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
-      "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-13T22:55:45Z"},
-      "check": {"physics": {
-        "instrument": "launch.ascent",
-        "inputs": {
-          "diameter": 9.0,
-          "drag_coefficient": 0.35,
-          "final_climb_angle": 0.44,
-          "launch_azimuth": 1.8596,
-          "launch_latitude": 0.45363533266992895,
-          "launch_longitude": -1.6961739734740864,
-          "payload_mass": 44000.0,
-          "propellant_at_staging": 600000.0,
-          "stage1_dry_mass": 275000.0,
-          "stage1_isp_sl": 330.0,
-          "stage1_isp_vac": 350.0,
-          "stage1_prop_mass": 3650000.0,
-          "stage1_thrust_vac": 90900000.0,
-          "stage2_dry_mass": 100000.0,
-          "stage2_isp_sl": 330.0,
-          "stage2_isp_vac": 365.0,
-          "stage2_prop_mass": 1600000.0,
-          "stage2_thrust_vac": 21000000.0,
-          "stage3_dry_mass": 0.0,
-          "stage3_isp_sl": 300.0,
-          "stage3_isp_vac": 300.0,
-          "stage3_prop_mass": 0.0,
-          "stage3_thrust_vac": 0.0,
-          "staging_delay": 3.0,
-          "steering_search": 1.0,
-          "target_apogee_altitude": 278000.0,
-          "target_perigee_altitude": 276000.0,
-          "vertical_rise_time": 8.0
-        },
-        "assumptions": {
-          "diameter": {"reported": 9.0, "plausible": {"low": 9.0, "likely": 9.0, "high": 9.0}, "source_ids": ["wiki-superheavy", "wiki-ship"]},
-          "drag_coefficient": {"reported": null, "plausible": {"low": 0.25, "likely": 0.35, "high": 0.5}, "source_ids": ["plumb-estimates"]},
-          "final_climb_angle": {"reported": null, "plausible": {"low": 0.26, "likely": 0.44, "high": 0.7}, "source_ids": ["plumb-estimates"]},
-          "launch_azimuth": {"reported": null, "plausible": {"low": 1.8596, "likely": 1.8596, "high": 1.8596}, "source_ids": ["plumb-derived"]},
-          "launch_latitude": {"reported": 0.45363533266992895, "plausible": {"low": 0.45363533266992895, "likely": 0.45363533266992895, "high": 0.45363533266992895}, "source_ids": ["wiki-starbase"]},
-          "launch_longitude": {"reported": -1.6961739734740864, "plausible": {"low": -1.6961739734740864, "likely": -1.6961739734740864, "high": -1.6961739734740864}, "source_ids": ["wiki-starbase"]},
-          "payload_mass": {"reported": null, "plausible": {"low": 38000.0, "likely": 44000.0, "high": 52000.0}, "source_ids": ["wiki-launch-list", "plumb-estimates"]},
-          "propellant_at_staging": {"reported": null, "plausible": {"low": 300000.0, "likely": 600000.0, "high": 900000.0}, "source_ids": ["plumb-estimates", "plumb-derived"]},
-          "stage1_dry_mass": {"reported": null, "plausible": {"low": 250000.0, "likely": 275000.0, "high": 340000.0}, "source_ids": ["wiki-superheavy", "plumb-estimates"]},
-          "stage1_isp_sl": {"reported": 330.0, "plausible": {"low": 327.0, "likely": 330.0, "high": 330.0}, "source_ids": ["wiki-superheavy"]},
-          "stage1_isp_vac": {"reported": 350.0, "plausible": {"low": 347.0, "likely": 350.0, "high": 350.0}, "source_ids": ["wiki-superheavy"]},
-          "stage1_prop_mass": {"reported": 3650000.0, "plausible": {"low": 3400000.0, "likely": 3650000.0, "high": 3650000.0}, "source_ids": ["wiki-superheavy", "nse-v3"]},
-          "stage1_thrust_vac": {"reported": null, "plausible": {"low": 85700000.0, "likely": 90900000.0, "high": 96100000.0}, "source_ids": ["wiki-superheavy", "nse-v3", "plumb-derived"]},
-          "stage2_dry_mass": {"reported": null, "plausible": {"low": 85000.0, "likely": 100000.0, "high": 150000.0}, "source_ids": ["wiki-ship", "plumb-estimates"]},
-          "stage2_isp_sl": {"reported": null, "plausible": {"low": 327.0, "likely": 330.0, "high": 330.0}, "source_ids": ["wiki-superheavy", "plumb-estimates"]},
-          "stage2_isp_vac": {"reported": null, "plausible": {"low": 350.0, "likely": 365.0, "high": 380.0}, "source_ids": ["wiki-superheavy", "plumb-estimates"]},
-          "stage2_prop_mass": {"reported": null, "plausible": {"low": 1500000.0, "likely": 1600000.0, "high": 1700000.0}, "source_ids": ["wiki-ship", "nse-v3", "plumb-estimates"]},
-          "stage2_thrust_vac": {"reported": null, "plausible": {"low": 15400000.0, "likely": 21000000.0, "high": 26500000.0}, "source_ids": ["wiki-ship", "wiki-raptor", "plumb-derived", "plumb-estimates"]},
-          "stage3_dry_mass": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
-          "stage3_isp_sl": {"reported": null, "plausible": {"low": 300.0, "likely": 300.0, "high": 300.0}, "source_ids": ["plumb-settings"]},
-          "stage3_isp_vac": {"reported": null, "plausible": {"low": 300.0, "likely": 300.0, "high": 300.0}, "source_ids": ["plumb-settings"]},
-          "stage3_prop_mass": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
-          "stage3_thrust_vac": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
-          "staging_delay": {"reported": null, "plausible": {"low": 1.0, "likely": 3.0, "high": 8.0}, "source_ids": ["plumb-estimates"]},
-          "steering_search": {"reported": null, "plausible": {"low": 1.0, "likely": 1.0, "high": 1.0}, "source_ids": ["plumb-settings"]},
-          "target_apogee_altitude": {"reported": 278000.0, "plausible": {"low": 277000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]},
-          "target_perigee_altitude": {"reported": 276000.0, "plausible": {"low": 275000.0, "likely": 276000.0, "high": 276000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]},
-          "vertical_rise_time": {"reported": null, "plausible": {"low": 4.0, "likely": 8.0, "high": 12.0}, "source_ids": ["plumb-estimates"]}
-        },
-        "dials": ["stage2_thrust_vac", "stage2_dry_mass", "stage2_isp_vac", "payload_mass"]
       }}
     },
     {
       "id": "booster-could-return",
       "statement": "Booster 22 was meant to fly back and be caught by the tower: after hot staging it relit 32 of its 33 engines for the boostback, then 13 for the landing burn, but its onboard checks called off the catch and it diverted to the Gulf.",
       "source_ids": ["wiki-f15", "spacecom-abort", "ap-pbs", "cnbc-launch"],
-      "place": {"label": "Launch site Starbase, Texas (the booster's own position when it aborted was not published)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Orbital Launch Pad 2, Starbase, Texas (booster abort position unpublished)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-13T22:54:11Z"},
       "check": {"physics": {
         "instrument": "booster.return",
@@ -589,9 +566,9 @@
           "landing_engines_max": 13.0,
           "landing_engines_min": 2.0,
           "landing_thrust_to_weight": 2.4,
-          "launch_azimuth": 1.8596,
-          "launch_latitude": 0.45363533266992895,
-          "launch_longitude": -1.6961739734740864,
+          "launch_azimuth": 1.859466,
+          "launch_latitude": 0.4537280096532099,
+          "launch_longitude": -1.6957287399819028,
           "position_error": 0.25,
           "propellant_at_staging": 600000.0,
           "propellant_reserve_fraction": 0.05,
@@ -622,9 +599,9 @@
           "landing_engines_max": {"reported": 13.0, "plausible": {"low": 13.0, "likely": 13.0, "high": 13.0}, "source_ids": ["wiki-f15", "spacecom-abort"]},
           "landing_engines_min": {"reported": null, "plausible": {"low": 1.0, "likely": 2.0, "high": 3.0}, "source_ids": ["plumb-estimates"]},
           "landing_thrust_to_weight": {"reported": null, "plausible": {"low": 1.6, "likely": 2.4, "high": 4.0}, "source_ids": ["plumb-estimates"]},
-          "launch_azimuth": {"reported": null, "plausible": {"low": 1.8596, "likely": 1.8596, "high": 1.8596}, "source_ids": ["plumb-derived"]},
-          "launch_latitude": {"reported": 0.45363533266992895, "plausible": {"low": 0.45363533266992895, "likely": 0.45363533266992895, "high": 0.45363533266992895}, "source_ids": ["wiki-starbase"]},
-          "launch_longitude": {"reported": -1.6961739734740864, "plausible": {"low": -1.6961739734740864, "likely": -1.6961739734740864, "high": -1.6961739734740864}, "source_ids": ["wiki-starbase"]},
+          "launch_azimuth": {"reported": null, "plausible": {"low": 1.859466, "likely": 1.859466, "high": 1.859466}, "source_ids": ["plumb-derived", "wiki-f15"]},
+          "launch_latitude": {"reported": 0.4537280096532099, "plausible": {"low": 0.4537280096532099, "likely": 0.4537280096532099, "high": 0.4537280096532099}, "source_ids": ["wiki-spacex-starbase"]},
+          "launch_longitude": {"reported": -1.6957287399819028, "plausible": {"low": -1.6957287399819028, "likely": -1.6957287399819028, "high": -1.6957287399819028}, "source_ids": ["wiki-spacex-starbase"]},
           "position_error": {"reported": null, "plausible": {"low": 0.1, "likely": 0.25, "high": 1.0}, "source_ids": ["plumb-estimates"]},
           "propellant_at_staging": {"reported": null, "plausible": {"low": 300000.0, "likely": 600000.0, "high": 900000.0}, "source_ids": ["plumb-estimates"]},
           "propellant_reserve_fraction": {"reported": null, "plausible": {"low": 0.02, "likely": 0.05, "high": 0.1}, "source_ids": ["plumb-estimates"]},
@@ -643,7 +620,7 @@
       "id": "booster-loss",
       "statement": "Booster 22 was destroyed about 6.5 minutes after liftoff, a few feet above the Gulf of Mexico, when its flight termination system triggered (Space.com); CNBC and KeepTrack say it exploded on impact or before reaching the water; CBS says it ran out of fuel first.",
       "source_ids": ["spacecom-abort", "cnbc-catch", "keeptrack", "cbs-catch", "spacex-x-diversion"],
-      "place": {"label": "Gulf of Mexico, offshore of Starbase (position not published; map point is the launch site)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Gulf of Mexico, offshore of Starbase (position unpublished; map point is OLP-2)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:53:46Z", "end": "2026-11-13T22:54:11Z"},
       "check": {"evidence": {
         "question": "Where, when and how exactly did the booster end, and did it run out of fuel, hit the water, or get destroyed by its flight termination system first?",
@@ -652,20 +629,20 @@
     },
     {
       "id": "booster-cause",
-      "statement": "SpaceX's stated cause for the booster's loss changed within two days: a guidance problem (Huot, Friday); not a guidance problem (Huot, Saturday); a boostback that ended early on a low fuel mass alarm (Tice, Saturday); slight engine underperformance (Musk).",
-      "source_ids": ["spacecom-abort", "musk-x", "wiki-f15", "cbs-catch"],
-      "place": {"label": "Launch site Starbase, Texas (the booster's own position when it aborted was not published)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "statement": "SpaceX's account of the booster loss was corrected and extended over two days: Huot said Friday it 'aborted itself for a GNC issue that it detected', retracted that Saturday ('I did a disservice to our booster GNC guys'; 'not a GNC issue'), Tice cited early indications of a low fuel mass alarm ending boostback early (cause still under investigation), and Musk blamed slight engine underperformance as his own early view ('initial conclusions are often wrong to some degree'), not a SpaceX finding.",
+      "source_ids": ["spacecom-abort", "musk-x", "musk-x-caveat", "wiki-f15", "cbs-catch"],
+      "place": {"label": "Orbital Launch Pad 2, Starbase, Texas (booster abort position unpublished)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-14T21:20:04Z"},
       "check": {"evidence": {
         "question": "What made the boostback end early and leave the booster off the catch path: guidance, a fuel-mass alarm, weak engines, or a chain of them?",
-        "would_settle": "SpaceX's post-flight report or telemetry: engine thrust and fuel-flow traces for the boostback, the alarm's threshold and the time it fired, the booster's position against the planned path at each decision point; the FAA's finding if it opens a mishap investigation (it did for Flight 12)."
+        "would_settle": "SpaceX's post-flight report or telemetry (which Musk himself noted is needed for high-probability final conclusions): engine thrust and fuel-flow traces for the boostback, the alarm's threshold and the time it fired, the booster's position against the planned path at each decision point; the FAA's finding if it opens a mishap investigation (it did for Flight 12)."
       }}
     },
     {
       "id": "survived-reentry",
-      "statement": "Ship 42 returned from orbit at about 17,000 mph (about 7.6 km/s, an unattributed figure) and its heat shield survived the entry, after which it was caught.",
+      "statement": "Ship 42 returned from orbit at about 17,000 mph (about 7.6 km/s, a figure Interesting Engineering gives without a source) and came through entry intact enough to be caught; the heat shield's post-flight condition has not been reported. Tested here against the Space Shuttle's 1,260 °C tile limit, because the engine cannot take Starship's reported 1,400 °C.",
       "source_ids": ["ie-catch", "cbs-catch", "wiki-ship", "wiki-f15"],
-      "place": {"label": "Return to Starbase, Texas (the entry track was not found; map point is the catch site)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Return to Orbital Launch Pad 2, Starbase, Texas (entry track not found; map point is OLP-2)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-14T20:58:22Z", "end": "2026-11-14T21:20:04Z"},
       "check": {"physics": {
         "instrument": "reentry.heating",
@@ -677,8 +654,8 @@
           "entry_altitude": 122000.0,
           "entry_angle": 0.0305,
           "entry_bearing": 1.5708,
-          "entry_latitude": 0.45363533266992895,
-          "entry_longitude": -1.6961739734740864,
+          "entry_latitude": 0.4537280096532099,
+          "entry_longitude": -1.6957287399819028,
           "entry_speed": 7600.0,
           "lift_to_drag": 0.5,
           "mass": 150000.0,
@@ -693,8 +670,8 @@
           "entry_altitude": {"reported": null, "plausible": {"low": 122000.0, "likely": 122000.0, "high": 122000.0}, "source_ids": ["plumb-estimates"]},
           "entry_angle": {"reported": null, "plausible": {"low": 0.0087, "likely": 0.0305, "high": 0.0524}, "source_ids": ["plumb-estimates"]},
           "entry_bearing": {"reported": null, "plausible": {"low": 1.5708, "likely": 1.5708, "high": 1.5708}, "source_ids": ["plumb-settings"]},
-          "entry_latitude": {"reported": null, "plausible": {"low": 0.45363533266992895, "likely": 0.45363533266992895, "high": 0.45363533266992895}, "source_ids": ["plumb-settings", "wiki-starbase"]},
-          "entry_longitude": {"reported": null, "plausible": {"low": -1.6961739734740864, "likely": -1.6961739734740864, "high": -1.6961739734740864}, "source_ids": ["plumb-settings", "wiki-starbase"]},
+          "entry_latitude": {"reported": null, "plausible": {"low": 0.4537280096532099, "likely": 0.4537280096532099, "high": 0.4537280096532099}, "source_ids": ["plumb-settings", "wiki-spacex-starbase"]},
+          "entry_longitude": {"reported": null, "plausible": {"low": -1.6957287399819028, "likely": -1.6957287399819028, "high": -1.6957287399819028}, "source_ids": ["plumb-settings", "wiki-spacex-starbase"]},
           "entry_speed": {"reported": 7600.0, "plausible": {"low": 7400.0, "likely": 7600.0, "high": 7850.0}, "source_ids": ["ie-catch", "plumb-derived"]},
           "lift_to_drag": {"reported": null, "plausible": {"low": 0.0, "likely": 0.5, "high": 1.0}, "source_ids": ["plumb-estimates"]},
           "mass": {"reported": null, "plausible": {"low": 100000.0, "likely": 150000.0, "high": 200000.0}, "source_ids": ["wiki-ship", "plumb-estimates"]},
@@ -708,49 +685,29 @@
       "id": "fourteen-orbits",
       "statement": "The ship flew 14 orbits in about 22.5 hours before it was caught (CNBC, Interesting Engineering, Wikipedia: 'roughly 14'; AP's pre-return article said the plan was 15 laps).",
       "source_ids": ["cnbc-catch", "wiki-f15", "ie-catch", "keeptrack", "ap-pbs"],
-      "place": {"label": "Low Earth orbit, launched from Starbase, Texas (the ground track is not given)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Low Earth orbit, launched from Orbital Launch Pad 2, Starbase, Texas (ground track not given)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T22:55:46Z", "end": "2026-11-14T21:20:04Z"},
-      "check": {"physics": {
-        "instrument": "orbit.state",
-        "inputs": {
-          "altitude": 278000.0,
-          "flight_path_angle": 0.0,
-          "heading": 1.5708,
-          "latitude": 0.0,
-          "longitude": 0.0,
-          "orbit_floor": 150000.0,
-          "speed": 7742.087,
-          "speed_frame": 1.0
-        },
-        "assumptions": {
-          "altitude": {"reported": 278000.0, "plausible": {"low": 275000.0, "likely": 278000.0, "high": 278000.0}, "source_ids": ["wiki-f15", "mcdowell-x"]},
-          "flight_path_angle": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-derived"]},
-          "heading": {"reported": null, "plausible": {"low": 1.5708, "likely": 1.5708, "high": 1.5708}, "source_ids": ["plumb-settings"]},
-          "latitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
-          "longitude": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["plumb-settings"]},
-          "orbit_floor": {"reported": null, "plausible": {"low": 150000.0, "likely": 150000.0, "high": 150000.0}, "source_ids": ["plumb-settings"]},
-          "speed": {"reported": null, "plausible": {"low": 7741.796, "likely": 7742.087, "high": 7742.669}, "source_ids": ["plumb-derived", "wiki-f15"]},
-          "speed_frame": {"reported": null, "plausible": {"low": 1.0, "likely": 1.0, "high": 1.0}, "source_ids": ["plumb-settings"]}
-        },
-        "dials": ["speed", "altitude"]
+      "check": {"evidence": {
+        "question": "Did Ship 42 fly 14 or 15 orbits, and between which two events is a lap counted?",
+        "would_settle": "Orbital element sets for Ship 42 over the day, or SpaceX's flight-plan definition of a lap. At the period of a 276 by 278 km orbit (89.91 min, D4), liftoff to catch (+22:32:28) is 15.04 laps, T+8:10 to catch is 14.95, T+8:10 to the deorbit burn (+21:35:57) is 14.32, and T+8:10 to entry (+22:10:46) is 14.71 (at Interesting Engineering's 260 km altitude, 89.56 min/lap, each count is about 0.06 laps higher)."
       }}
     },
     {
       "id": "ship-caught",
       "statement": "Ship 42 was caught by the tower's arms at Pad 2 at about 21:20 UTC on 14 November 2026 (3:20 pm local), 22 h 32 min after liftoff, the first time a Starship upper stage was caught.",
       "source_ids": ["wiki-f15", "cnbc-catch", "cbs-catch", "keeptrack", "spacecom-photos"],
-      "place": {"label": "Orbital Launch Pad 2, Starbase, Texas (settlement coordinates)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Orbital Launch Pad 2, Starbase, Texas", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-14T21:20:04Z", "end": null},
       "check": {"evidence": {
         "question": "Is there footage or tracking independent of SpaceX that shows the catch, its time and its place?",
-        "would_settle": "Time-stamped video or photos from people not working for SpaceX, matched to the clock; the raw webcast clock (Wikipedia gives the catch at +22:32:28, SpaceInfo Club's plan lists +22:32:34); radar or sound records of the final burn. Space.com has its own photographs from the media viewing area, taken from almost 4 miles away; they are independent of the webcast but not of SpaceX's access. The distance from which the tower can be watched by the public was not found."
+        "would_settle": "Time-stamped video or photos from people not working for SpaceX, matched to the clock; the raw webcast clock (Wikipedia gives +22:32:28 in its timeline, +22:32:30 in its body and +22:32:32 in its infobox; SpaceInfo Club's plan lists +22:32:34); radar or sound records of the final burn. Space.com has its own photographs from the media viewing area, taken from almost 4 miles away; they are independent of the webcast but not of SpaceX's access. The distance from which the tower can be watched by the public was not found."
       }}
     },
     {
       "id": "satellites-deployed",
-      "statement": "The ship released 26 Starlink V3 satellites into the orbit over about 42 minutes, and all 26 are in orbit (SpaceX posts quoted by Wikipedia; KeepTrack, CNBC). Three carried cameras to look at the heat shield.",
+      "statement": "The ship released 26 Starlink V3 satellites into the orbit over about 42 minutes, and all 26 are in orbit (SpaceX posts on X; KeepTrack, CNBC). Three carried cameras to look at the heat shield.",
       "source_ids": ["wiki-f15", "spacex-x-deploy", "spacex-x-complete", "keeptrack", "cnbc-catch"],
-      "place": {"label": "Low Earth orbit, launched from Starbase, Texas (the ground track is not given)", "point": {"lat_deg": 25.99139, "lon_deg": -97.18361}},
+      "place": {"label": "Low Earth orbit, launched from Orbital Launch Pad 2, Starbase, Texas (ground track not given)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-13T23:22:37Z", "end": "2026-11-14T00:05:16Z"},
       "check": {"evidence": {
         "question": "Are 26 separate objects tracked in orbit near 276 km, are they raising their orbits, and do the camera satellites' images exist?",
@@ -759,15 +716,15 @@
     },
     {
       "id": "seen-from-brownsville",
-      "statement": "People in Brownsville, about 32 km (20 miles) from Starbase, saw the launch and the booster's explosion (a video shot in Brownsville was posted on X; Space.com says the staging was visible for miles).",
-      "source_ids": ["hotair-video", "wiki-starbase", "spacecom-photos"],
+      "statement": "From Brownsville (33.45 km from Orbital Launch Pad 2 by coordinates; Wikipedia pages give 17 or 20 miles), the 124 m Starship stack on the pad sits above the horizon at liftoff (Matthew Lopez posted Flight 15 video from Brownsville; Plumb has not watched it; this check tests only whether the pad stack clears the horizon).",
+      "source_ids": ["lopez-video", "hotair-video", "wiki-spacex-starbase", "wiki-starbase", "wiki-brownsville", "ap-pbs"],
       "place": {"label": "Brownsville, Texas", "point": {"lat_deg": 25.93028, "lon_deg": -97.48444}},
-      "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-13T22:54:11Z"},
+      "time": {"start": "2026-11-13T22:47:36Z", "end": "2026-11-13T22:48:36Z"},
       "check": {"physics": {
         "instrument": "sight.horizon",
         "inputs": {
-          "bearing_to_target": 1.3474,
-          "distance": 32000.0,
+          "bearing_to_target": 1.3469,
+          "distance": 33450.0,
           "observer_height": 1.7,
           "observer_latitude": 0.4525687619640352,
           "observer_longitude": -1.701424447462861,
@@ -775,8 +732,8 @@
           "target_height": 124.0
         },
         "assumptions": {
-          "bearing_to_target": {"reported": null, "plausible": {"low": 1.3474, "likely": 1.3474, "high": 1.3474}, "source_ids": ["plumb-derived"]},
-          "distance": {"reported": 32000.0, "plausible": {"low": 30800.0, "likely": 32000.0, "high": 32000.0}, "source_ids": ["wiki-starbase", "plumb-derived"]},
+          "bearing_to_target": {"reported": null, "plausible": {"low": 1.3469, "likely": 1.3469, "high": 1.3469}, "source_ids": ["plumb-derived"]},
+          "distance": {"reported": null, "plausible": {"low": 27400.0, "likely": 33450.0, "high": 33600.0}, "source_ids": ["wiki-spacex-starbase", "wiki-starbase", "wiki-brownsville", "plumb-derived"]},
           "observer_height": {"reported": null, "plausible": {"low": 1.5, "likely": 1.7, "high": 30.0}, "source_ids": ["plumb-estimates"]},
           "observer_latitude": {"reported": 0.4525687619640352, "plausible": {"low": 0.4525687619640352, "likely": 0.4525687619640352, "high": 0.4525687619640352}, "source_ids": ["wiki-brownsville"]},
           "observer_longitude": {"reported": -1.701424447462861, "plausible": {"low": -1.701424447462861, "likely": -1.701424447462861, "high": -1.701424447462861}, "source_ids": ["wiki-brownsville"]},
@@ -787,25 +744,36 @@
       }}
     },
     {
+      "id": "booster-explosion-seen-from-brownsville",
+      "statement": "Booster 22's offshore explosion over the Gulf of Mexico was visible from Brownsville (Matthew Lopez posted video captioned 'Starship Flight 15 from Brownsville. Never gets old, even when it ends in a fireball'; Hot Air embeds it; Plumb has not watched the video).",
+      "source_ids": ["lopez-video", "hotair-video", "wiki-brownsville", "wiki-spacex-starbase"],
+      "place": {"label": "Brownsville, Texas", "point": {"lat_deg": 25.93028, "lon_deg": -97.48444}},
+      "time": {"start": "2026-11-13T22:53:46Z", "end": "2026-11-13T22:54:11Z"},
+      "check": {"evidence": {
+        "question": "Where offshore was the booster destroyed, how high did the fireball rise, and would it have been above the horizon as seen from Brownsville?",
+        "would_settle": "The booster's published destruction coordinates and altitude over the Gulf, the filmer's camera location and elevation in Brownsville, and review of the video itself to measure fireball height above the horizon. Space.com says the booster exploded 'a few feet above the waves', while a fireball and its glow rise above sea level; without an offshore position and a defensible fireball height, a horizon calculation cannot be anchored."
+      }}
+    },
+    {
       "id": "heard-in-brownsville",
-      "statement": "The booster's explosion could be heard in Brownsville: the video shot there has the sound of the explosion about 44 seconds in (Hot Air's description of an X post; not opened).",
-      "source_ids": ["hotair-video", "wiki-starbase"],
+      "statement": "The booster's explosion could be heard in Brownsville: a video posted from Brownsville by Matthew Lopez carries his caption 'Explosion sound at 44 second mark' (the poster's own words; Plumb has not checked the video or audio).",
+      "source_ids": ["lopez-video", "hotair-video", "wiki-spacex-starbase", "wiki-starbase"],
       "place": {"label": "Brownsville, Texas", "point": {"lat_deg": 25.93028, "lon_deg": -97.48444}},
       "time": {"start": "2026-11-13T22:53:46Z", "end": "2026-11-13T22:54:11Z"},
       "check": {"evidence": {
         "question": "How long after the flash did the sound arrive in Brownsville, and does that delay match sound crossing the distance to where the booster ended?",
-        "would_settle": "The original video with its file time stamp and camera position, and the booster's position when it ended (not published). With those, the sound-arrival check can compare the seen-to-heard delay with the distance. A reported delay is needed; the page gives only a position in the video, not a delay from the flash. Time-stamped audio from several towns would also let a listener work out roughly where the sound came from."
+        "would_settle": "The original video with its file time stamp and camera position, and the booster's position when it ended (not published). With those, the sound-arrival check can compare the seen-to-heard delay with the distance. A reported delay is needed; the post's caption gives only a position in the video, not a delay from the flash. Time-stamped audio from several towns would also let a listener work out roughly where the sound came from."
       }}
     },
     {
       "id": "hawaii-airspace-pause",
-      "statement": "A pause of flights between Hawaii and the US West Coast was caused by Starship debris (a suggestion by commenters on a forum; others in the same thread called it a mix-up; CNBC reports a separate nationwide FAA ground stop caused by communication problems).",
-      "source_ids": ["hn-hawaii", "cnbc-launch", "wiki-honolulu"],
+      "statement": "The Hawaii Department of Transportation temporarily paused some West Coast flights on 13 November due to debris risk from the flight, separately from the FAA's nationwide telecommunications ground stop (CNBC); a now-flagged Hacker News submission (article unseen by Plumb) apparently linked a pause to Starship debris, which the two commenters who addressed it rejected as a mix-up.",
+      "source_ids": ["cnbc-catch", "cnbc-launch", "hn-hawaii", "wiki-honolulu"],
       "place": {"label": "Hawaii airspace (map point is Honolulu)", "point": {"lat_deg": 21.3, "lon_deg": -157.85}},
       "time": null,
       "check": {"evidence": {
-        "question": "Was there a Hawaii flight pause at all, when exactly, and did it have anything to do with Starship?",
-        "would_settle": "The Hawaii Department of Transportation notice with its time and time zone; FAA advisories and filed notices to airmen (NOTAMs) for 13 and 14 November; a comparison of any hazard areas with the booster's and the ship's actual paths. Plumb found no official notice and no source that states the pause itself."
+        "question": "When exactly did the Hawaii Department of Transportation pause start and end (and in which time zone), what did the notice say, and did any hazard area for the booster or ship actually reach that airspace?",
+        "would_settle": "The Hawaii Department of Transportation notice with its time and time zone; FAA advisories and filed notices to airmen (NOTAMs) for 13 and 14 November; the original article and embedded tweet behind the flagged Hacker News submission (posted 2026-11-14T01:09:52Z, about 2 h 22 min after liftoff); a comparison of any hazard areas with the booster's and the ship's actual paths. CNBC reports the pause and its stated reason (debris risk) but gives no time; Plumb has not seen the HDOT notice itself."
       }}
     }
   ],
@@ -813,22 +781,22 @@
     {
       "id": "guidance-fault",
       "title": "A guidance fault",
-      "description": "A fault in the booster's guidance, navigation and control (GNC) caused the abort. This was SpaceX spokesperson Dan Huot's first account, on the Friday of the launch."
+      "description": "A fault in the booster's guidance, navigation and control (GNC) caused the abort. This is how SpaceX spokesperson Dan Huot's live wording on the Friday of the launch read (\"aborted itself for a GNC issue that it detected\"). He withdrew it the next day, saying it had done \"a disservice\" to the booster GNC team. No later SpaceX statement supports it. Unlike the three explanations below—which can form one chain (engine shortfall, then low fuel alarm, then early boostback end, then an abort triggered by guidance)—this contradicts guidance-worked."
     },
     {
       "id": "guidance-worked",
       "title": "Guidance worked, booster off its path",
-      "description": "Guidance did what it was designed to do: it saw that the booster was out of position and triggered the abort. What put it out of position is left open. This was Huot's account on the Saturday. It does not rule out the accounts below as the underlying reason."
+      "description": "Guidance did what it was designed to do: it detected that the booster was not in the place it was supposed to be to proceed with a catch and triggered the abort. What put it out of position is left open. This was Huot's Saturday clarification. It contradicts guidance-fault, but can form one chain with the two accounts below (engine shortfall, then low fuel alarm, then early boostback end, then an abort triggered by guidance)."
     },
     {
       "id": "low-fuel-boostback",
       "title": "Boostback ended early on a low fuel alarm",
-      "description": "The boostback burn ended early on a 'low fuel mass alarm', so the booster could not reach the catch path. This was SpaceX's Kate Tice on the Saturday afternoon: early indications, root cause still under investigation."
+      "description": "SpaceX's Kate Tice said on Saturday afternoon: \"Early indications are that the booster ended its boostback [burn] early due to a low fuel mass alarm.\" The root cause was still under investigation. Plumb's reading: a booster whose boostback ends early would be off the planned catch path. This is not a rival to guidance-worked or engine-underperformance: all three can form one chain (engine shortfall, then low fuel alarm, then early boostback end, then an abort triggered by guidance); only guidance-fault and guidance-worked contradict each other."
     },
     {
       "id": "engine-underperformance",
       "title": "Engines slightly underperformed",
-      "description": "The engines produced slightly less than expected, so more propellant was used for the same burns and too little was left for a catch (Elon Musk). It could be the root cause behind the low fuel alarm; the accounts are not necessarily rivals."
+      "description": "Elon Musk posted on X: \"Slight underperformance of engines on this flight is the reason.\" In the same post he said the fix is better engine performance and consistency (Raptor V3.2) and doing MECO1 about one second earlier \"to ensure enough propellant for boostback and landing\"; Wikipedia, reporting Musk rather than quoting him, says this left the booster with too little propellant for a catch. Seventy-two minutes later Musk cautioned: \"initial conclusions are often wrong to some degree.\" Plumb's reading: weaker engines would burn longer, and so use more propellant, to reach the same staging point. This can form one chain with low-fuel-boostback and guidance-worked (engine shortfall, then low fuel alarm, then early boostback end, then an abort triggered by guidance); only guidance-fault and guidance-worked contradict each other."
     }
   ],
   "evidence": [
@@ -838,58 +806,63 @@
       "fits": {"guidance-fault": "fits", "guidance-worked": "does_not_fit", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
     },
     {
-      "text": "Saturday: Huot said \"It was not a GNC issue that caused us not to come back. GNC triggered that abort; it was doing what it was supposed to do.\"",
+      "text": "Saturday: Huot said \"I did a disservice to our booster GNC guys last night,\" then \"It was not a GNC issue that caused us not to come back. GNC triggered that abort; it was doing what it was supposed to do\": it \"detected that the booster was not in the place that it was supposed to be to proceed with a catch.\"",
       "source_ids": ["spacecom-abort"],
       "fits": {"guidance-fault": "does_not_fit", "guidance-worked": "fits", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
     },
     {
-      "text": "Saturday afternoon: Tice said \"Early indications are that the booster ended its boostback [burn] early due to a low fuel mass alarm.\" The root cause was still under investigation. A booster whose boostback ends early would be off the planned path.",
+      "text": "Saturday afternoon: Tice said \"Early indications are that the booster ended its boostback [burn] early due to a low fuel mass alarm.\" Space.com also quotes her: \"The team is still investigating the root cause on that.\"",
       "source_ids": ["spacecom-abort", "spaceinfo"],
-      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "fits", "low-fuel-boostback": "fits", "engine-underperformance": "says_nothing"}
+      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "fits", "engine-underperformance": "says_nothing"}
     },
     {
-      "text": "Musk posted \"Slight underperformance of engines on this flight is the reason\"; Wikipedia adds that this left the booster with too little propellant for a catch.",
-      "source_ids": ["musk-x", "wiki-f15"],
+      "text": "Musk, replying in a thread about the booster's green flame and fuel depletion, wrote that \"Slight underperformance of engines on this flight is the reason,\" and that the fix is better engine consistency (Raptor V3.2) and a MECO1 about one second earlier \"to ensure enough propellant for boostback and landing.\" Seventy-two minutes later he added: \"As always, initial conclusions are often wrong to some degree. Full review of the flight telemetry is needed for high probability final conclusions.\"",
+      "source_ids": ["musk-x", "musk-x-caveat"],
       "fits": {"guidance-fault": "does_not_fit", "guidance-worked": "says_nothing", "low-fuel-boostback": "fits", "engine-underperformance": "fits"}
     },
     {
-      "text": "CBS wrote that the booster was diverted \"because of a guidance problem\", that it \"ran out of fuel and exploded moments before hitting the water\", and that Musk attributed the loss to \"slight underperformance of engines\". The article mixes the accounts.",
-      "source_ids": ["cbs-catch"],
-      "fits": {"guidance-fault": "fits", "guidance-worked": "does_not_fit", "low-fuel-boostback": "fits", "engine-underperformance": "fits"}
+      "text": "Space.com quotes SpaceX's Dan Huot: \"We had 32 out of the 33 booster engines lit for boostback\"; one engine dropped out after stage separation.",
+      "source_ids": ["spacecom-abort", "spaceinfo"],
+      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "says_nothing", "engine-underperformance": "fits"}
     },
     {
-      "text": "On the previous flight, Flight 13, Booster 20's \"Boostback burn ended early at T+2:55\" (scheduled T+3:03) and only ten of 13 engines relit for the landing burn. The page gives no cause.",
+      "text": "Wikipedia says the booster's onboard checks called off the catch; it lit 13 engines for the landing burn, hovered, shut down and was destroyed by its flight termination system (Space.com quotes Huot on the hover, shutdown and FTS).",
+      "source_ids": ["wiki-f15", "spacecom-abort"],
+      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
+    },
+    {
+      "text": "On the immediately preceding flight, Flight 14 (28 September 2026), Booster 21 completed its boostback burn (\"26 of 28 engines relit\"; shutdown marked \"Success\"), relit \"11 of 13 engines\" for the landing burn, and made a controlled splashdown in the Gulf of Mexico (no tower catch was planned). That weakens any claim of a simple repeating boostback-cutoff pattern, though engine relight shortfalls occurred there too.",
+      "source_ids": ["wiki-f14"],
+      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
+    },
+    {
+      "text": "Two flights earlier, on Flight 13 (24 July 2026), Booster 20's \"Boostback burn ended early at T+2:55\" (scheduled T+3:03) and only ten of 13 Raptor engines relit for the landing burn. The page gives no cause.",
       "source_ids": ["wiki-f13"],
-      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "fits", "engine-underperformance": "fits"}
-    },
-    {
-      "text": "Flight 15's booster lit 32 of 33 engines for the boostback (one dropped out), then lit 13 engines for the landing burn on schedule, hovered, shut down and was destroyed by its flight termination system. SpaceX said its onboard checks called off the catch.",
-      "source_ids": ["spacecom-abort", "wiki-f15", "spaceinfo"],
-      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "fits", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
+      "fits": {"guidance-fault": "says_nothing", "guidance-worked": "says_nothing", "low-fuel-boostback": "says_nothing", "engine-underperformance": "says_nothing"}
     }
   ],
   "unknowns": [
     {
       "question": "What was the ship's altitude and speed at first engine cutoff, and was it already in orbit (McDowell: 'initial orbit' at T+8:10) or on a suborbital path (SpaceInfo Club's plan listing)?",
-      "would_settle": "SpaceX webcast telemetry overlays or flight data; McDowell's original post and element sets; the speed after the burn. Plumb's 'before the burn' state is derived by subtracting the reported 92 m/s from the reported orbit, and assumes the burn was along the direction of travel at the high point.",
+      "would_settle": "SpaceX webcast telemetry overlays or flight data; orbital element sets; the speed after the burn. Plumb's 'before the burn' state is derived by subtracting the reported 92 m/s from the reported orbit, assuming a forward burn at the high point (which gives the lowest possible starting perigee; any other direction gives a higher one, though the Breaks verdict flips only if burn efficiency were under about 40%, or 37 of 92 m/s). The engine's smaller figure (about 55 m/s) is the least burn that would count as an orbit by Plumb's 150 km floor, not a different measure of the same 92 m/s burn.",
       "held_by": ["SpaceX", "Jonathan McDowell"],
-      "claim_ids": ["reached-orbit", "short-of-orbit-at-cutoff", "payload-26-satellites", "ascent-to-that-orbit"]
+      "claim_ids": ["reached-orbit", "short-of-orbit-at-cutoff", "payload-26-satellites"]
     },
     {
       "question": "How many orbits did the ship fly, 14 or 15? (Derived by Plumb.)",
-      "would_settle": "Derived, not reported. At the period of a 276 by 278 km orbit, 89.91 min per lap, liftoff to catch is 15.04 laps; the first orbit-reaching time (T+8:10) to catch is 14.95 laps; to the deorbit burn it is 14.32 laps and to entry 14.71. Whether the answer is 14 or 15 therefore depends on where counting starts and stops. Orbital elements for Ship 42 over the day would show the real period; the flight plan's definition of an orbit would settle the count.",
+      "would_settle": "Derived, not reported. At the period of a 276 by 278 km orbit, 89.91 min per lap, liftoff to catch is 15.04 laps; the first orbit-reaching time (T+8:10) to catch is 14.95 laps; to the deorbit burn it is 14.32 laps and to entry 14.71 (at 260 km / 89.56 min, each is ~0.06 laps higher). Whether the answer is 14 or 15 therefore depends on where counting starts and stops. Orbital elements for Ship 42 over the day would show the real period; the flight plan's definition of an orbit would settle the count.",
       "held_by": ["SpaceX", "Space-Track and amateur trackers"],
       "claim_ids": ["fourteen-orbits", "reached-orbit"]
     },
     {
-      "question": "Did the orbit persist for the day, and are all 26 satellites tracked?",
-      "would_settle": "Public element sets or amateur observations for Ship 42 and for Starlink Group 31-2 showing the orbit near 276 km over the day and 26 separate objects raising their orbits; Starlink operator data; images from the camera satellites.",
+      "question": "Did the orbit persist for the day, what was its actual apogee and inclination, and are all 26 satellites tracked?",
+      "would_settle": "Public element sets or amateur observations for Ship 42 and for Starlink Group 31-2 showing the orbit near 276 km (and checking Wikipedia's uncited 278 km apogee and 30.5-degree inclination against Interesting Engineering's 260 km) over the day and 26 separate objects raising their orbits; Starlink operator data; images from the camera satellites.",
       "held_by": ["Space-Track", "amateur satellite trackers", "SpaceX Starlink"],
       "claim_ids": ["reached-orbit", "fourteen-orbits", "satellites-deployed"]
     },
     {
-      "question": "Where did the booster end, at what height and speed was it when it aborted, and how much propellant did it have after staging?",
-      "would_settle": "SpaceX's post-flight report or telemetry; FAA mishap file, if one is opened; radar or maritime tracking of the contingency zone; independent video matched to the webcast clock. Plumb's staging height, speed, downrange distance and propellant left are unpublished ranges, not data.",
+      "question": "Where did the booster end, at what height and speed was it when it aborted, and how much propellant did Booster 22 have at staging and at boostback cutoff?",
+      "would_settle": "SpaceX's post-flight report or telemetry; FAA mishap file, if one is opened; radar or maritime tracking of the contingency zone; independent video matched to the webcast clock. Plumb's staging height, speed, downrange distance and propellant left (300 to 900 t, midpoint 600 t) are unpublished ranges, not data; booster-could-return's Holds at 600 t flips to Strained below ~445 t, Can't tell below ~325 t and Breaks below ~260 t (with 32 engines), so it does not test SpaceX's 'too little propellant' account.",
       "held_by": ["SpaceX", "FAA", "US Coast Guard or maritime notices"],
       "claim_ids": ["booster-could-return", "booster-loss", "booster-cause"]
     },
@@ -900,32 +873,32 @@
       "claim_ids": ["booster-loss", "booster-cause"]
     },
     {
-      "question": "What was the ship's mass, speed, entry angle and heating on the way back, and how much margin did the tiles keep?",
-      "would_settle": "SpaceX disclosure of ship mass at entry and at the catch; onboard heat-shield data; the camera satellites' images; the entry speed's source and reference (the 17,000 mph figure is unattributed and may be measured against the stars or the ground). The engine's tile limit is the Space Shuttle's, below Wikipedia's 1,400 C for Starship's tiles.",
+      "question": "What was the ship's mass, speed, entry angle and heating on the way back, and what condition were the tiles in afterwards?",
+      "would_settle": "SpaceX disclosure of ship mass at entry and at the catch; onboard heat-shield data and post-catch inspection; the camera satellites' images; the entry speed's source and reference (the 17,000 mph figure is unattributed and may be measured against the stars or the ground). Plumb's baseline Can't tell (28.55 vs 26.62 W/cm2) rests on arithmetic midpoints and the engine's 25% heating-model allowance, and flips within the case's own ranges: moving width to 9 m, nose radius to 4.5 m, lift-to-drag to 0 or entry angle to 3 degrees alone gives Breaks; moving width to 24 m, nose radius to 20 m, lift-to-drag to 1, entry angle to 0.5 degrees, mass to 100 t or speed to 7.85 km/s gives Holds. The engine's tile limit is the Space Shuttle's 1,260 C; against Starship's reported 1,400 C (~37.8 W/cm2 at emissivity 0.85), the baseline 28.55 W/cm2 would fit.",
       "held_by": ["SpaceX"],
       "claim_ids": ["survived-reentry"]
     },
     {
       "question": "What are the actual dry masses, propellant loads and thrust of Block 3, and what payload did the ship carry?",
-      "would_settle": "SpaceX disclosure. Wikipedia lists the 44 t payload as extrapolated from Flight 12, and the thrust figures for Raptor 3 differ between sources (2,452 kN against about 2,746 kN).",
+      "would_settle": "SpaceX disclosure. Wikipedia lists the 44 t payload as extrapolated from Flight 12 (20 simulators and 2 modified Starlink V3, ~37.5 t), and the thrust figures for Raptor 3 differ between sources (2,452 kN against about 2,746 kN).",
       "held_by": ["SpaceX"],
-      "claim_ids": ["payload-26-satellites", "ascent-to-that-orbit", "booster-could-return"]
+      "claim_ids": ["payload-26-satellites", "booster-could-return"]
     },
     {
-      "question": "Exactly when was the ship caught: +22:32:28 (Wikipedia) or +22:32:34 (SpaceInfo Club's plan listing)? Is there independent footage?",
+      "question": "Exactly when was the ship caught: +22:32:28 (Wikipedia timeline), +22:32:30 (Wikipedia body), +22:32:32 (Wikipedia infobox) or +22:32:34 (SpaceInfo Club's plan)? Is there independent footage?",
       "would_settle": "The raw webcast clock and time-stamped ground video from independent observers; the catch tolerance and the ship's mass and speed at the catch, which were not found.",
       "held_by": ["SpaceX", "independent photographers and local witnesses"],
       "claim_ids": ["ship-caught"]
     },
     {
-      "question": "How long after the flash did the booster's explosion's sound reach Brownsville, and where was the booster?",
-      "would_settle": "The original video with its time stamp, the filmer's position, and the booster's final position; then a seen-to-heard delay can be tested against the distance. Audio from several places would give the direction.",
-      "held_by": ["the Brownsville filmer", "other local witnesses", "SpaceX"],
-      "claim_ids": ["heard-in-brownsville", "seen-from-brownsville", "booster-loss"]
+      "question": "How long after the flash did the booster's explosion's sound reach Brownsville, where was the booster, and how high did the fireball rise?",
+      "would_settle": "The original video with its time stamp, the filmer's position, and the booster's final position; then both fireball visibility above the horizon and seen-to-heard sound delay can be tested against the distance. Audio from several places would give the direction.",
+      "held_by": ["Matthew Lopez", "other local witnesses", "SpaceX"],
+      "claim_ids": ["heard-in-brownsville", "booster-explosion-seen-from-brownsville", "seen-from-brownsville", "booster-loss"]
     },
     {
-      "question": "Was there a Hawaii flight pause, when (and in which time zone), and what caused it?",
-      "would_settle": "A Hawaii Department of Transportation notice, FAA advisories and NOTAMs for 13 and 14 November, compared with the hazard areas and ground tracks of the booster and ship.",
+      "question": "When exactly did the Hawaii Department of Transportation flight pause start and end (and in which time zone), what did the notice say, and did any hazard area for the booster or ship actually reach that airspace?",
+      "would_settle": "The Hawaii Department of Transportation notice, FAA advisories and NOTAMs for 13 and 14 November, and the original article behind the flagged Hacker News submission, compared with the hazard areas and ground tracks of the booster and ship. CNBC reports the pause and attributes it to debris risk, but gives no time; Plumb has not seen the HDOT notice.",
       "held_by": ["Hawaii Department of Transportation", "FAA"],
       "claim_ids": ["hawaii-airspace-pause"]
     }

@@ -1,12 +1,16 @@
 //! The bundled Starship Flight 15 case: it validates, every physics claim runs, and each claim's
 //! computed verdict is pinned so that an engine change which flips one is noticed.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+use plumb_engine::Verdict;
+use plumb_engine::evaluate;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
 use plumb_shared::case::bundled_cases;
 use serde_json::Value;
+use url::Url;
 
 const SLUG: &str = "starship-flight-15";
 const FILE: &str = include_str!("../../cases/starship-flight-15.json");
@@ -17,6 +21,40 @@ const PLUMB_NOTES: [&str; 4] = [
 	"plumb-estimates",
 	"plumb-settings",
 	"engine-defaults",
+];
+
+/// Expected HTTPS host for every outside source so dropped or repointed links fail loudly.
+const EXPECTED_HOSTS: [(&str, &str); 30] = [
+	("wiki-f15", "en.wikipedia.org"),
+	("mcdowell-x", "x.com"),
+	("musk-x", "x.com"),
+	("musk-x-caveat", "x.com"),
+	("spacex-x-diversion", "x.com"),
+	("spacex-x-deploy", "x.com"),
+	("spacex-x-complete", "x.com"),
+	("lopez-video", "x.com"),
+	("spacecom-abort", "www.space.com"),
+	("ap-pbs", "www.pbs.org"),
+	("cnbc-launch", "www.cnbc.com"),
+	("cnbc-catch", "www.cnbc.com"),
+	("cbs-catch", "www.cbsnews.com"),
+	("keeptrack", "keeptrack.space"),
+	("ie-catch", "interestingengineering.com"),
+	("spaceinfo", "spaceinfo.club"),
+	("hotair-video", "hotair.com"),
+	("spacecom-photos", "www.space.com"),
+	("wiki-launch-list", "en.wikipedia.org"),
+	("wiki-superheavy", "en.wikipedia.org"),
+	("wiki-ship", "en.wikipedia.org"),
+	("wiki-raptor", "en.wikipedia.org"),
+	("wiki-spacex-starbase", "en.wikipedia.org"),
+	("wiki-starbase", "en.wikipedia.org"),
+	("wiki-brownsville", "en.wikipedia.org"),
+	("wiki-honolulu", "en.wikipedia.org"),
+	("wiki-f14", "en.wikipedia.org"),
+	("wiki-f13", "en.wikipedia.org"),
+	("nse-v3", "newspaceeconomy.ca"),
+	("hn-hawaii", "news.ycombinator.com"),
 ];
 
 fn document() -> CaseDocument {
@@ -57,35 +95,106 @@ fn every_physics_claim_evaluates() {
 /// new finding before updating this table: a flip is a finding about the engine or the data.
 #[test]
 fn claim_verdicts_match_the_snapshot() {
-	let actual: Vec<(String, String)> = document()
+	let claims = document().claims;
+	let expected: [(&str, Option<Verdict>); 14] = [
+		("reached-orbit", Some(Verdict::Holds)),
+		("short-of-orbit-at-cutoff", Some(Verdict::Breaks)),
+		("payload-26-satellites", Some(Verdict::Holds)),
+		("booster-could-return", Some(Verdict::Holds)),
+		("booster-loss", None),
+		("booster-cause", None),
+		("survived-reentry", Some(Verdict::CantTell)),
+		("fourteen-orbits", None),
+		("ship-caught", None),
+		("satellites-deployed", None),
+		("seen-from-brownsville", Some(Verdict::Holds)),
+		("booster-explosion-seen-from-brownsville", None),
+		("heard-in-brownsville", None),
+		("hawaii-airspace-pause", None),
+	];
+
+	let actual_ids: Vec<&str> = claims.iter().map(|claim| claim.id.as_str()).collect();
+	let expected_ids: Vec<&str> = expected.iter().map(|(id, _)| *id).collect();
+	assert_eq!(actual_ids, expected_ids, "claim list drifted");
+
+	for (claim, &(expected_id, expected_verdict)) in claims.iter().zip(&expected) {
+		assert_eq!(claim.id, expected_id);
+		match &claim.check {
+			ClaimCheck::Physics(check) => {
+				let finding = check
+					.finding()
+					.unwrap_or_else(|error| panic!("{expected_id}: {error}"));
+				let tightest = finding
+					.margins
+					.first()
+					.map(|margin| (margin.label.as_str(), margin.utilisation));
+				assert_eq!(
+					Some(finding.verdict),
+					expected_verdict,
+					"{expected_id}: verdict moved; tightest margin now {tightest:?}; summary: {}",
+					finding.summary
+				);
+			}
+			ClaimCheck::Evidence(_) => {
+				assert!(
+					expected_verdict.is_none(),
+					"{expected_id}: expected physics verdict {expected_verdict:?}, found evidence check"
+				);
+			}
+		}
+	}
+}
+
+/// The orbit checks reproduce Wikipedia's reported 30.5 degree inclination rather than silently
+/// falling back to an equatorial 0 degree path.
+#[test]
+fn orbit_checks_reproduce_the_reported_inclination() {
+	let target = 30.5_f64.to_radians();
+	for id in ["reached-orbit", "short-of-orbit-at-cutoff"] {
+		let claim = document()
+			.claims
+			.into_iter()
+			.find(|claim| claim.id == id)
+			.unwrap_or_else(|| panic!("missing claim {id}"));
+		let ClaimCheck::Physics(check) = claim.check else {
+			panic!("{id} must be a physics claim");
+		};
+		let finding = check.finding().unwrap();
+		let inclination = finding
+			.fact("inclination")
+			.unwrap_or_else(|| panic!("{id}: missing inclination fact"))
+			.value;
+		assert!(
+			(inclination - target).abs() < 1e-3,
+			"{id}: inclination {inclination:.6} rad differs from {target:.6} rad (30.5 deg)"
+		);
+	}
+}
+
+/// `booster-could-return` is Holds at Plumb's 600 t midpoint but Can't tell at its 300 t plausible
+/// low, keeping the dependence on the unpublished propellant estimate visible.
+#[test]
+fn booster_return_verdict_depends_on_propellant_estimate() {
+	let claim = document()
 		.claims
 		.into_iter()
-		.map(|claim| {
-			let verdict = match claim.check {
-				ClaimCheck::Physics(check) => check.finding().unwrap().verdict.label().to_owned(),
-				ClaimCheck::Evidence(_) => "evidence".to_owned(),
-			};
-			(claim.id, verdict)
-		})
-		.collect();
-	let expected = [
-		("reached-orbit", "Holds"),
-		("short-of-orbit-at-cutoff", "Breaks"),
-		("payload-26-satellites", "Holds"),
-		("ascent-to-that-orbit", "Strained"),
-		("booster-could-return", "Holds"),
-		("booster-loss", "evidence"),
-		("booster-cause", "evidence"),
-		("survived-reentry", "Can't tell"),
-		("fourteen-orbits", "Holds"),
-		("ship-caught", "evidence"),
-		("satellites-deployed", "evidence"),
-		("seen-from-brownsville", "Holds"),
-		("heard-in-brownsville", "evidence"),
-		("hawaii-airspace-pause", "evidence"),
-	]
-	.map(|(id, verdict)| (id.to_owned(), verdict.to_owned()));
-	assert_eq!(actual, expected);
+		.find(|claim| claim.id == "booster-could-return")
+		.expect("missing booster-could-return claim");
+	let ClaimCheck::Physics(check) = claim.check else {
+		panic!("booster-could-return must be a physics claim");
+	};
+	let baseline = check.finding().unwrap();
+	assert_eq!(baseline.verdict, Verdict::Holds);
+
+	let mut low_inputs = check.inputs.clone();
+	low_inputs.set("propellant_at_staging", 300_000.0);
+	let at_low = evaluate(check.instrument, &low_inputs).unwrap();
+	assert_eq!(
+		at_low.verdict,
+		Verdict::CantTell,
+		"expected Can't tell at 300 t propellant_at_staging; summary: {}",
+		at_low.summary
+	);
 }
 
 /// A reported value is entered as reported, and nothing is entered outside its own range.
@@ -150,8 +259,53 @@ fn estimates_are_labelled_and_reports_are_sourced() {
 	}
 }
 
+fn verify_outside_source<'a>(
+	id: &str,
+	url: Option<&'a str>,
+	excerpt: &str,
+	expected_hosts: &BTreeMap<&str, &str>,
+	seen_urls: &mut BTreeSet<&'a str>,
+) {
+	let raw_url = url.unwrap_or_else(|| panic!("{id} is an outside source and must have a URL"));
+	let parsed = Url::parse(raw_url).unwrap_or_else(|error| panic!("{id}: invalid URL: {error}"));
+	assert_eq!(parsed.scheme(), "https", "{id} must use https");
+	let expected_host = expected_hosts
+		.get(id)
+		.copied()
+		.unwrap_or_else(|| panic!("{id} is missing from EXPECTED_HOSTS"));
+	assert_eq!(
+		parsed.host_str(),
+		Some(expected_host),
+		"{id}: host drifted from {expected_host}"
+	);
+	assert!(
+		seen_urls.insert(raw_url),
+		"{id}: duplicate source URL {raw_url}"
+	);
+
+	assert!(
+		excerpt.contains("[Read directly")
+			|| excerpt.contains("[Read through a summarising fetch tool")
+			|| excerpt.contains("[Read earlier through a summarising fetch tool; not re-opened")
+			|| excerpt.contains("NOT OPENED")
+			|| excerpt.contains("COULD NOT BE OPENED"),
+		"{id} must state how it was read or that it was not opened"
+	);
+
+	if matches!(parsed.host_str(), Some("x.com" | "twitter.com")) {
+		let opened_directly = excerpt.contains("[Read directly on X");
+		let unopened_with_origin = (excerpt.contains("NOT OPENED")
+			|| excerpt.contains("COULD NOT BE OPENED"))
+			&& excerpt.contains("Wikipedia");
+		assert!(
+			opened_directly || unopened_with_origin,
+			"{id}: X/Twitter source must say it was read directly on X or name where an unopened quote came from"
+		);
+	}
+}
+
 #[test]
-fn every_source_is_used_and_unopened_pages_say_so() {
+fn every_source_is_used_pinned_and_states_how_it_was_read() {
 	let document = document();
 	let mut cited = BTreeSet::new();
 
@@ -169,41 +323,59 @@ fn every_source_is_used_and_unopened_pages_say_so() {
 		cited.extend(evidence.source_ids.iter().map(String::as_str));
 	}
 
-	for source in &document.sources {
-		assert!(
-			cited.contains(source.id.as_str()),
-			"{} is never cited",
-			source.id
-		);
-		let excerpt = source.excerpt.as_deref().unwrap_or_default();
-		assert!(!excerpt.is_empty(), "{} has no excerpt", source.id);
+	let expected_hosts: BTreeMap<&str, &str> = EXPECTED_HOSTS.into_iter().collect();
+	let mut seen_outside_ids = BTreeSet::new();
+	let mut seen_urls = BTreeSet::new();
 
-		if source
-			.url
-			.as_deref()
-			.is_some_and(|url| url.contains("x.com/"))
-		{
+	for source in &document.sources {
+		let id = source.id.as_str();
+		assert!(cited.contains(id), "{id} is never cited");
+		let excerpt = source.excerpt.as_deref().unwrap_or_default();
+		assert!(!excerpt.is_empty(), "{id} has no excerpt");
+
+		if PLUMB_NOTES.contains(&id) {
 			assert!(
-				excerpt.contains("OPENED"),
-				"{} must say it could not be opened",
-				source.id
+				source.url.is_none(),
+				"{id} is a Plumb note and must have no URL"
 			);
+			assert!(
+				!expected_hosts.contains_key(id),
+				"{id} is a Plumb note and must not be in EXPECTED_HOSTS"
+			);
+			continue;
 		}
+
+		seen_outside_ids.insert(id);
+		verify_outside_source(
+			id,
+			source.url.as_deref(),
+			excerpt,
+			&expected_hosts,
+			&mut seen_urls,
+		);
 	}
 
-	let encyclopedia = document
-		.sources
-		.iter()
-		.find(|source| source.id == "wiki-f15")
-		.unwrap();
-	assert!(
-		encyclopedia
-			.excerpt
-			.as_deref()
-			.unwrap()
-			.contains("SECOND-HAND"),
-		"the timeline's encyclopedia source must be marked second-hand"
+	let table_ids: BTreeSet<&str> = expected_hosts.keys().copied().collect();
+	assert_eq!(
+		seen_outside_ids, table_ids,
+		"EXPECTED_HOSTS must match the outside sources in the case"
 	);
+
+	for id in ["wiki-f15", "wiki-f14"] {
+		let encyclopedia = document
+			.sources
+			.iter()
+			.find(|source| source.id == id)
+			.unwrap_or_else(|| panic!("missing source {id}"));
+		assert!(
+			encyclopedia
+				.excerpt
+				.as_deref()
+				.unwrap()
+				.contains("SECOND-HAND"),
+			"{id} must be marked second-hand"
+		);
+	}
 }
 
 fn words(value: &Value, out: &mut Vec<String>) {
