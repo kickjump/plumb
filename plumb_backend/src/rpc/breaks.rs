@@ -73,7 +73,7 @@ pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<
 	.insert(cx.tx())
 	.await?;
 
-	Ok(to_break(row, case.slug))
+	Ok(to_break(row, document.slug))
 }
 
 /// Counts saved results for a physics claim the caller can read.

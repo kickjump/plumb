@@ -8,6 +8,8 @@ use leptoskit::auth::Keys;
 use leptoskit::auth::Mailbox;
 use leptoskit::db::Connection;
 use leptoskit::db::Db;
+use leptoskit::db::DbError;
+use leptoskit::db::MigrationError;
 use leptoskit::db::Statement;
 use leptoskit::db::Value as DbValue;
 use leptoskit::server::axum::Router;
@@ -876,8 +878,14 @@ async fn release_schema_rollback_preserves_version_two_cases() {
 		.await
 		.unwrap_err();
 	assert!(
-		error.to_string().contains("restore_a_pre_upgrade_backup"),
-		"{error}"
+		matches!(
+			&error,
+			MigrationError::Failed {
+				source: DbError::Check { constraint: Some(name), .. },
+				..
+			} if name == "restore_a_pre_upgrade_backup"
+		),
+		"{error:#?}"
 	);
 	let case: CaseDetail = server
 		.call("get_case", None, json!({"slug": "starship-flight-15"}))
