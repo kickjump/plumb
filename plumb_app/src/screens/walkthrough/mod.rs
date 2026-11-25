@@ -338,6 +338,7 @@ fn StopDetails(
 	stop: &PlaybackStep<'_>,
 	navigation: &Navigation,
 ) -> Element {
+	let scope = (&document.slug, stop_id(stop));
 	let mut items = Vec::new();
 	items.extend(stop.balance().iter().map(|balance| {
 		let rows = match &balance.contrary {
@@ -348,7 +349,9 @@ fn StopDetails(
 						View()
 							.class("gap-1")
 							.child(CopyText(evidence.row.observation.text.clone()))
-							.children(evidence.sources.iter().map(|source| source_link(source)))
+							.children(evidence.sources.iter().map(|source| {
+								source_link(source, &(scope, &balance.hypothesis.id, evidence.id))
+							}))
 					})
 					.collect()
 			}
@@ -367,7 +370,7 @@ fn StopDetails(
 		.test_id("walkthrough-balance")
 	}));
 	if let PlaybackStep::Authored { step, .. } = stop {
-		items.extend(step.narration.iter().map(|sentence| {
+		items.extend(step.narration.iter().enumerate().map(|(index, sentence)| {
 			View()
 				.class("gap-1")
 				.child(CopyText(sentence.text.clone()))
@@ -383,7 +386,7 @@ fn StopDetails(
 						.source_ids
 						.iter()
 						.filter_map(|id| document.source(id))
-						.map(source_link),
+						.map(|source| source_link(source, &(scope, index))),
 				)
 		}));
 		if !step.visible_claim_ids.is_empty() {
@@ -431,24 +434,37 @@ fn claim_link(navigation: &Navigation, document: &CaseDocument, claim: &Claim) -
 		.child(citation_label(claim.statement.clone()))
 }
 
-fn source_link(source: &CaseSource) -> Element {
+fn source_link(source: &CaseSource, location: &impl std::hash::Hash) -> Element {
 	let title = source.title.clone();
-	let link = match &source.url {
-		Some(url) if url.starts_with("https://") || url.starts_with("http://") => {
-			Pressable(title.clone())
-				.href(url.clone())
-				.target(leptoskit::native::LinkTarget::NewTab)
-				.class("min-h-11 justify-center")
-				.child(citation_label(title))
-		}
-		_ => CopyText(title),
-	};
-	View().child(link).children(
-		source
-			.excerpt
-			.as_ref()
-			.map(|excerpt| Caption(excerpt.clone())),
-	)
+	let pressable = Pressable(title.clone())
+		.class("min-h-11 justify-center")
+		.child(citation_label(title));
+	if let Some(url) = &source.url
+		&& (url.starts_with("https://") || url.starts_with("http://"))
+	{
+		return pressable
+			.href(url.clone())
+			.target(leptoskit::native::LinkTarget::NewTab);
+	}
+	let expanded = remember_keyed(&(location, &source.id), || false);
+	let open = expanded.get();
+	View()
+		.child(
+			pressable
+				.aria_expanded(open)
+				.on_press(move || expanded.update(|open| *open = !*open)),
+		)
+		.children(open.then(|| {
+			source.excerpt.as_ref().map_or_else(
+				|| {
+					Caption(format!(
+						"Recorded {}",
+						source.retrieved_at.format("%e %b %Y")
+					))
+				},
+				|excerpt| Caption(excerpt.clone()),
+			)
+		}))
 }
 
 fn add_step(
@@ -653,5 +669,26 @@ mod tests {
 	fn reduced_motion_cuts_to_the_next_camera() {
 		assert_eq!(crate::globe::move_seconds(true, true), 0.0);
 		assert_eq!(crate::globe::move_seconds(true, false), 2.4);
+	}
+
+	#[test]
+	fn a_citation_without_a_url_opens_its_plain_text_record() {
+		let _owner = crate::ui::testing::owner();
+		let mut source = case().document.source("plumb-derived").unwrap().clone();
+		let excerpt = "<b>Recorded figure</b> [other report](https://example.test)";
+		source.excerpt = Some(excerpt.into());
+		let title = source.title.clone();
+		let remembered = leptoskit::native::remember::ScreenState::new();
+		remembered.provide();
+		let mut tester = WidgetTester::new(
+			move || remembered.build(|| source_link(&source, &"liftoff-second-sentence")),
+			390.0,
+			844.0,
+		)
+		.unwrap();
+		assert!(tester.get_by_text(excerpt).is_err());
+		tester.tap(&Finder::label(title)).unwrap();
+		tester.get_by_text(excerpt).unwrap();
+		assert!(tester.get_by_label("other report").is_err());
 	}
 }
