@@ -151,7 +151,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .mx-head { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 12px; font-weight: 700; font-size: 16px; }
 .mx-head.on { background: var(--ink); color: var(--on-ink); }
 .mx-col-on { background: var(--surface-2); }
-.dim { opacity: 0.55; }
+.dim, .dim * { color: var(--ink-3) !important; } /* set aside, still readable: colour, never opacity */
 
 /* toast */
 .toast { position: absolute; left: 16px; right: 16px; top: calc(var(--safe-top) + 76px); background: var(--ink); color: var(--on-ink); border-radius: 14px; border: 1px solid var(--rim); padding: 12px 16px; font-weight: 600; transition: opacity 200ms; }
@@ -167,6 +167,46 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 /* field */
 .viewfinder { position: relative; height: 260px; border-radius: 16px; background: #22272A; overflow: hidden; }
 .bigtap { min-height: 160px; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 20px; font-weight: 700; width: 100%; text-align: center; }
+
+/* moment stamp: the date, time and data vintage of what the globe shows. Floats on the globe, tap opens the time tape. */
+.stamp { position: absolute; left: 12px; top: calc(var(--safe-top) + 72px); max-width: calc(100% - 24px); background: var(--surface); border: 1px solid var(--rim); border-radius: 12px; padding: 4px 12px 4px 8px; min-height: 44px; display: flex; align-items: center; gap: 8px; }
+[data-layout="wide"] .stamp { left: 472px; top: 16px; max-width: 560px; }
+.topcol { position: absolute; left: 12px; right: 12px; top: calc(var(--safe-top) + 8px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.topcol .omni { position: relative; left: 0; right: 0; top: 0; width: 100%; }
+.topcol .stamp { position: relative; left: 0; top: 0; max-width: 100%; }
+[data-layout="wide"] .stamp.w620 { left: 652px; }
+/* time tape: coverage is shape, not only colour */
+.tseg { flex: 1 1 0; min-width: 0; height: 44px; margin-right: 1px; display: flex; align-items: center; }
+.tseg:last-child { margin-right: 0; }
+.cov { display: flex; width: 100%; }
+.cov.pictured { height: 20px; background: var(--zone-possible); }
+.cov.described { height: 10px; background: var(--zone-possible); }
+.cov.none { height: 2px; background: var(--edge); }
+.mark { position: absolute; top: 0; width: 20px; height: 20px; margin-left: -10px; border-radius: 10px; border: 2px solid var(--ink-2); background: var(--surface); font-size: 12px; line-height: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+/* tags: shape of a claim, draft state, source refs. Ink only, never a verdict colour */
+.tag { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--edge); font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-2); background: var(--surface); flex: none; }
+.tag.solid { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.src { display: inline-flex; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; line-height: 18px; font-weight: 700; color: var(--ink-2); justify-content: center; flex: none; }
+/* precedent strip: a range of documented cases. No thumb, nothing to drag: it is not a dial */
+.prec { position: relative; height: 64px; }
+.prec .band { position: absolute; top: 26px; height: 8px; background: var(--line); border-radius: 3px; }
+.prec .mid { position: absolute; top: 20px; height: 20px; background: var(--zone-possible); border-radius: 3px; }
+.prec .case { position: absolute; width: 20px; height: 20px; margin-left: -10px; border-radius: 10px; border: 2px solid var(--ink-2); background: var(--surface); color: var(--ink-2); font-size: 12px; line-height: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.prec .rep { position: absolute; top: 12px; width: 2px; height: 36px; margin-left: -1px; background: var(--ink); }
+/* log rows (analyst) */
+.logk { width: 72px; flex: none; font-size: 12px; line-height: 16px; font-weight: 700; color: var(--ink-3); padding-top: 2px; }
+/* walkthrough player */
+.prog { display: flex; gap: 4px; }
+.prog > button { flex: 1 1 0; min-height: 44px; display: flex; align-items: center; }
+.prog > button > span { display: flex; width: 100%; height: 4px; border-radius: 2px; background: var(--on-globe); opacity: 0.4; }
+.prog > button.on > span, .prog > button.done > span { opacity: 1; }
+.caption { position: absolute; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 8px); background: var(--surface); border: 1px solid var(--rim); border-radius: 24px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+[data-layout="wide"] .caption { left: 488px; right: auto; bottom: 24px; width: 560px; }
+.frameimg { width: 100%; border-radius: 12px; border: 1px solid var(--line); display: block; background: #000; }
+.toggle { width: 24px; height: 24px; border-radius: 6px; flex: none; display: flex; align-items: center; justify-content: center; }
+.toggle.on { background: var(--ink); color: var(--on-ink); }
+.toggle.off { border: 2px solid var(--edge); }
+[hidden] { display: none !important; }
 
 /* status bar mock for phone frame */
 .statusbar { position: absolute; left: 0; right: 0; top: 0; height: 47px; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; font-weight: 600; font-size: 15px; pointer-events: none; color: var(--on-globe); }
@@ -281,6 +321,88 @@ const CLAIMS = [
     sources: 5, dials: [], score: () => 0, H: 1,
   },
 ];
+/* -------------------------------------------------------------------
+   Larkmoor: a FICTIONAL event in a FICTIONAL place, used for the hard-
+   subject, time, living-map, logistics, precedent, analyst and
+   walkthrough screens. Every number is illustrative.
+   ------------------------------------------------------------------- */
+const ROUTE_STARTS = [
+  { name: "Wendmere station", km: 17.5, kmOpen: 14.0, from: "south" },
+  { name: "Hollin station", km: 24.0, kmOpen: 22.0, from: "north" },
+  { name: "a patrol on the A-road", km: 9.0, kmOpen: 9.0, from: "south" },
+];
+const ROUTE = {
+  id: "r1", n: 1, title: "The first police could have reached the festival within 15 minutes", where: "Larkmoor (fictional)",
+  goal: "holds", hard: "The hard part is distance. The nearest station is 17.5 km away by the roads that were open, and the call has to be dispatched before anyone sets off.",
+  assume: ["The clock starts at the first emergency call, 16:40", "Average speed over the whole route, not top speed", "Roads as the published traffic order left them"],
+  settle: "the dispatch log with the minute each car was assigned",
+  sources: 4,
+  dials: [
+    { k: "speed", name: "Average speed", short: "Speed", unit: "km/h", min: 40, max: 140, step: 5, d: 0, rep: 80, poss: [50, 105], edge: "fastest sustained on these roads",
+      say: (v, r) => `the car averaged ${fmt(v)} km/h, ${fmt(Math.abs(v - r))} km/h ${v > r ? "faster" : "slower"} than the inquiry's estimate` },
+    { k: "dispatch", name: "Call to dispatch", short: "Dispatch", unit: "min", min: 0, max: 15, step: 1, d: 0, rep: 4, poss: [2, 8], edge: "range in the county's published log",
+      say: (v, r) => `the car was sent ${fmt(v)} min after the call (reported ${fmt(r)})` },
+    { k: "start", name: "Where the first car started", short: "Start", unit: "", min: 0, max: 2, step: 1, d: 0, rep: 0, poss: [0, 1], edge: "units in the published log",
+      labels: ["Wendmere station", "Hollin station", "Patrol on the A-road"], say: v => `the first car was ${["at Wendmere station", "at Hollin station", "a patrol already on the A-road"][v]}` },
+    { k: "ridge", name: "Ridge Road", short: "Ridge Road", unit: "", min: 0, max: 1, step: 1, d: 0, rep: 0, poss: [0, 0], edge: "published traffic order",
+      labels: ["Closed", "Open"], say: v => v ? "Ridge Road was open" : "Ridge Road was closed" },
+  ],
+  km: v => { const s = ROUTE_STARTS[v.start]; return v.ridge ? s.kmOpen : s.km; },
+  mins: v => v.dispatch + ROUTE.km(v) / v.speed * 60,
+  score: v => 15 - ROUTE.mins(v), H: 2,
+  metric: v => ({ big: fmt(ROUTE.mins(v)) + " min", unit: "call to arrival", note: "" }),
+};
+const ALL_CLAIMS = () => [...CLAIMS, ROUTE];
+
+const HCLAIMS = [
+  { n: 1, go: "route", title: "The first police could have reached the festival within 15 minutes", shape: "Physics · route", v: "breaks", sub: "Holds only past what's been logged", src: 4 },
+  { n: 2, go: null, title: "Everyone on the main field could have left within 10 minutes", shape: "Physics · flow", v: "strained", sub: "Real uncertainty: whether gate D was open", src: 3 },
+  { n: 3, go: null, title: "The attackers came in through the unfenced north edge", shape: "Evidence", v: "unknown", sub: "Three ways in fit some of the evidence", src: 5 },
+  { n: 4, go: "precedent", title: "The weapons were obtained in under four weeks", shape: "Precedent", v: "strained", sub: "Faster than 7 of 8 documented cases", src: 9 },
+  { n: 5, go: null, title: "The stage could be seen from Ridge Road", shape: "Physics · sight line", v: "holds", sub: "Holds from about 600 m of the road", src: 2 },
+];
+const LSRC = [
+  ["1", "County inquiry timeline (fictional), pp. 3–9"], ["2", "Two news reports quoting the timeline"], ["3", "Organiser's site plan, version of 2 Jun 2025"], ["4", "Traffic order closing Ridge Road, 13–15 Jun"],
+];
+
+// Precedent: documented comparable cases. Fictional; illustrative. Each was dated by a court or a public inquiry.
+const PREC = {
+  reported: 4, max: 40,
+  cases: [
+    { n: 1, w: 3, where: "Country A", year: 2016, size: 4, src: "Court judgment (fictional), 2017" },
+    { n: 2, w: 5, where: "Country A", year: 2019, size: 3, src: "Public inquiry report (fictional), 2020" },
+    { n: 3, w: 6, where: "Country C", year: 2015, size: 5, src: "Court judgment (fictional), 2016" },
+    { n: 4, w: 9, where: "Country A", year: 2021, size: 2, src: "Court judgment (fictional), 2022" },
+    { n: 5, w: 12, where: "Country D", year: 2018, size: 4, src: "Parliamentary report (fictional), 2019" },
+    { n: 6, w: 16, where: "Country A", year: 2014, size: 6, src: "Inquiry report (fictional), 2015" },
+    { n: 7, w: 26, where: "Country C", year: 2020, size: 3, src: "Court judgment (fictional), 2021" },
+    { n: 8, w: 40, where: "Country D", year: 2012, size: 4, src: "Court judgment (fictional), 2013" },
+    { n: 9, w: 2, where: "Country B", year: 2022, size: 1, src: "Court judgment (fictional), 2023" },
+  ],
+};
+function precSet() {
+  const F = S.prec;
+  return PREC.cases.filter(c => (!F.group || (c.size >= 2 && c.size <= 6)) && (!F.country || c.where === "Country A") && (!F.recent || c.year >= 2015));
+}
+function quart(a, q) { const s = [...a].sort((x, y) => x - y), p = (s.length - 1) * q, i = Math.floor(p); return s[i] + (s[Math.min(i + 1, s.length - 1)] - s[i]) * (p - i); }
+function precVerdict() {
+  const set = precSet(), w = set.map(c => c.w);
+  if (set.length < 3) return { v: "unknown", set, lo: null };
+  const lo = Math.min(...w), hi = Math.max(...w), q1 = quart(w, 0.25), q3 = quart(w, 0.75), fast = set.filter(c => c.w <= PREC.reported).length;
+  const inMid = PREC.reported >= q1 && PREC.reported <= q3;
+  // A precedent can show that something has happened before. It can never show that it can't happen, so it never reads Breaks.
+  return { v: inMid ? "holds" : "strained", set, lo, hi, q1, q3, fast };
+}
+
+const STOPS = [
+  { title: "The place and the moment", v: null, cap: "A fictional festival in a fictional valley, Saturday 14 June 2025. About 12,000 people were on site when the first emergency call was made at 16:40.", assume: "Site layout from the organiser's plan [3]", moved: null, srcs: "[3] [S1] [S2]", hour: 16.67, cam: { tx: -40, ty: 20, yaw: 18, pitch: 34, dist: 1500 }, sec: 8 },
+  { title: "Claim 1 · could police arrive in 15 minutes?", v: "breaks", cap: "A widely shared post said police could have been there within 15 minutes. From the nearest station, by the roads that were open, the fastest is about 17.", assume: "Wendmere station · 80 km/h average · 4 min to dispatch · Ridge Road closed", moved: null, srcs: "[1] [2] [4]", hour: 16.95, route: { speed: 80, dispatch: 4, start: 0, ridge: 0 }, cam: { tx: 520, ty: -330, yaw: 335, pitch: 44, dist: 2500 }, sec: 12 },
+  { title: "Claim 1 · with Ridge Road open", v: "strained", cap: "With Ridge Road open it would have been about 14.5 minutes: inside the claim, barely. The traffic order closed it, and nothing public says who decided that.", assume: "Wendmere station · 80 km/h · 4 min to dispatch", moved: "Ridge Road: closed → open · past the edge of the traffic order", srcs: "[1] [4]", hour: 16.9, route: { speed: 80, dispatch: 4, start: 0, ridge: 1 }, cam: { tx: -500, ty: 420, yaw: 60, pitch: 40, dist: 2300 }, sec: 12 },
+  { title: "Claim 3 · how they got in", v: "unknown", cap: "How the attackers got in is not settled. Three ways in fit some of the evidence, and nothing public tells the north edge from gate C.", assume: "Fence line from the site plan; the north edge from one photo", moved: null, srcs: "[3] [5]", hour: 16.6, check: true, cam: { tx: -150, ty: 260, yaw: 190, pitch: 38, dist: 1100 }, sec: 10 },
+  { title: "Claim 4 · four weeks to prepare", v: "strained", cap: "The weapons were reportedly obtained in under four weeks. In 8 documented comparable cases it took 3 to 40 weeks. Unusual, not unprecedented.", assume: "Estimate from documented cases, not a measurement", moved: null, srcs: "9 court and inquiry records", hour: 16.67, cam: { tx: -40, ty: 20, yaw: 18, pitch: 60, dist: 2600 }, sec: 10, prec: true },
+  { title: "What would settle it", v: null, cap: "The dispatch log, the decision to close Ridge Road, and a dated photo of the north edge before the day. Until then, these are the open questions.", assume: "3 unknowns · open the case to push the dials yourself", moved: null, srcs: "plumb.example/c/LRK-7Q2", hour: 16.67, cam: { tx: -40, ty: 20, yaw: 18, pitch: 34, dist: 1700 }, sec: 8 },
+];
+
 const ASKED = "orbitledger.example/starship-flight";
 const VERDICT_REPORTED = { c1: "holds", c2: "strained", c3: "holds", c4: "breaks", c5: "unknown" };
 
@@ -329,9 +451,16 @@ const S = {
   flash: { phase: "idle", t0: 0, dt: 0, temp: 20 }, tilt: { d: 40, a: 31, locked: false },
   ext: { done: false, pick: [true, true, false, true], coll: "Inbox" }, signedIn: true, units: "metric",
   clipPick: [true, true, true],
+  t: { hour: 16 + 40 / 60, year: 2025.45, a: 2019.5, b: 2025.45, split: 0.5, side: "split" },
+  layers: { imagery: true, terrain: true, buildings: true, roads: true, barriers: true, shadows: true, labels: true, site: true, route: true, positions: true },
+  prec: { group: true, country: false, recent: false },
+  an: { driver: "plumb", opened: {} },
+  agent: { mode: "agent", token: false, connected: true, scopes: [true, true, true, true] },
+  walk: { i: 0, playing: true, timer: null, order: [0, 1, 2, 3, 4, 5] },
+  exp: { fmt: null, stop: 1, voice: "none", imagery: "pass", state: "idle", pct: 0, timer: null },
 };
-CLAIMS.forEach(c => { S.values[c.id] = Object.fromEntries(c.dials.map(d => [d.k, d.rep])); });
-const claimById = id => CLAIMS.find(c => c.id === id);
+ALL_CLAIMS().forEach(c => { S.values[c.id] = Object.fromEntries(c.dials.map(d => [d.k, d.rep])); });
+const claimById = id => ALL_CLAIMS().find(c => c.id === id);
 
 /* ===================================================================
    Physics helpers for the dials
@@ -456,6 +585,18 @@ const ICON = {
   walk: '<circle cx="13" cy="4" r="2" fill="currentColor"/><path d="M10 22l2-7 3 3v6M12 15l1-6-4 2-1 4M13 9l3 3h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
   share: '<path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  clock: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  play: '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
+  pause: '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>',
+  next: '<path d="M6 5l9 7-9 7zM16.5 5H19v14h-2.5z" fill="currentColor"/>',
+  prev: '<path d="M18 5l-9 7 9 7zM5 5h2.5v14H5z" fill="currentColor"/>',
+  up: '<path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  down: '<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/>',
+  agent: '<rect x="4" y="7" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v4M9 12h.01M15 12h.01" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>',
+  split: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v18" stroke="currentColor" stroke-width="2"/>',
+  book: '<path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M5 17a3 3 0 0 1 3-3h9" fill="none" stroke="currentColor" stroke-width="2"/>',
 };
 const icon = (k, s = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true" style="flex:none">${ICON[k]}</svg>`;
 
@@ -474,14 +615,24 @@ const SCREENS = [
   ["profile", "Profile", "You"], ["signin", "Sign in", "You"],
   ["extension", "Browser extension popup (360 px)", "Elsewhere"], ["harmony", "HarmonyOS text-first case", "Elsewhere"],
   ["specimen", "System — plumb bob at every size", "System"], ["overlays", "System — globe overlays on any imagery", "System"],
+  ["askShape", "Asking — sorting a wide question into claims", "Larkmoor (fictional)"], ["note", "Hard case — content note", "Larkmoor (fictional)"], ["hcase", "Hard case — claims", "Larkmoor (fictional)"],
+  ["route", "Claim — route and time (logistics)", "Larkmoor (fictional)"], ["precedent", "Claim — estimate from precedent", "Larkmoor (fictional)"],
+  ["time", "Time — the hours of the event", "Place and time"], ["years", "Time — the years of the place, with a gap", "Place and time"], ["compare", "Time — two dates compared", "Place and time"],
+  ["place", "Living map — layers and case features", "Place and time"], ["sources", "Living map — what's on screen, sources and licences", "Place and time"],
+  ["analyst", "Analyst — working, a draft to check", "Analyst"], ["agent", "Analyst — connect your own agent", "Analyst"],
+  ["walk", "Walkthrough — player", "Walkthrough"], ["walkEdit", "Walkthrough — assemble", "Walkthrough"], ["export", "Walkthrough — export to video", "Walkthrough"],
 ];
-const PARENT = { case: "home", caseLoading: "home", asking: "home", askError: "home", explain: "case", unknowns: "case", clips: "home", clipsEmpty: "home", clip: "clips", around: "home", flash: "around", height: "around", nearby: "around", profile: "home", signin: "profile", specimen: "home", overlays: "home", claim: "case" };
+const PARENT = { askShape: "home", note: "home", hcase: "home", route: "hcase", precedent: "hcase", time: "hcase", years: "time", compare: "years", place: "hcase", sources: "place", analyst: "hcase", agent: "profile", walk: "hcase", walkEdit: "hcase", export: "walkEdit",case: "home", caseLoading: "home", asking: "home", askError: "home", explain: "case", unknowns: "case", clips: "home", clipsEmpty: "home", clip: "clips", around: "home", flash: "around", height: "around", nearby: "around", profile: "home", signin: "profile", specimen: "home", overlays: "home", claim: "case" };
 
 function go(id, opts = {}) {
   if (id.startsWith("claim:")) { S.claim = id.slice(6); id = "claim"; }
   S.screen = id; S.detent = opts.detent || null; S.matrixFocus = null;
   if (id !== "asking" && S.askTimer) { clearInterval(S.askTimer); S.askTimer = null; }
   if (id === "asking") startAsking();
+  if (id === "askShape") startShape();
+  if (id === "route") S.claim = "r1";
+  if (id === "walk") startWalk(); else stopWalk();
+  if (id !== "export" && S.exp.timer) { clearInterval(S.exp.timer); S.exp.timer = null; S.exp.state = "idle"; }
   if (id === "flash" && !opts.keep) S.flash = { phase: "idle", t0: 0, dt: 0, temp: S.flash.temp };
   render();
   const key = id === "claim" ? "claim:" + S.claim : id;
@@ -489,6 +640,8 @@ function go(id, opts = {}) {
   try { history.replaceState(null, "", "#" + key + (SIZE !== "fit" ? "&" + SIZE : "")); } catch (e) {}
 }
 function back() { const p = PARENT[S.screen] || "home"; go(p); }
+function startWalk() { stopWalk(); S.walk.timer = setInterval(() => { if (S.screen !== "walk" || !S.walk.playing) return; if (S.walk.i >= STOPS.length - 1) { S.walk.playing = false; render(); return; } S.walk.i++; render(); }, 7000); }
+function stopWalk() { if (S.walk.timer) { clearInterval(S.walk.timer); S.walk.timer = null; } }
 
 function omni(kind, title) {
   const avatar = `<button class="iconbtn" data-go="profile" aria-label="Profile"><span style="width:32px;height:32px;border-radius:16px;background:var(--ink);color:var(--on-ink);display:flex;align-items:center;justify-content:center;font-weight:700">A</span></button>`;
@@ -527,7 +680,18 @@ function claimRow(c, i) {
   </button>`;
 }
 
+// A choice dial: the same anatomy as a dial, but the track is a row of options. Options outside what's documented are
+// shorter in meaning and in shape: they carry the zone-beyond fill and the word "beyond", never colour alone.
+function choiceDialHTML(c, d) {
+  const v = S.values[c.id][d.k], outside = !inPoss(d, v);
+  return `<div class="dial" id="dial-${c.id}-${d.k}">
+    <div class="row gap2" style="align-items:baseline"><span class="grow t-sm w6">${d.name}</span><span class="t-lg w7" id="val-${c.id}-${d.k}">${d.labels[v]}</span></div>
+    <div class="t-xs ${outside ? "c-breaks w6" : "c3"}" id="note-${c.id}-${d.k}">${outside ? "Beyond the " + d.edge : v === d.rep ? "As reported" : "Changed from reported, still documented"}</div>
+    <div class="row gap2 wrap" role="radiogroup" aria-label="${d.name}" id="presets-${c.id}-${d.k}">${d.labels.map((l, i) => { const out = !inPoss(d, i); return `<button class="hit" role="radio" aria-checked="${i === v}" data-set="${i}" data-claim="${c.id}" data-dial="${d.k}"><span class="pill ${i === v ? "on" : ""}" style="${out && i !== v ? "background:var(--zone-beyond);border-color:var(--zone-beyond)" : ""}">${l}${i === d.rep ? " · reported" : ""}${out ? " · beyond" : ""}</span></button>`; }).join("")}</div>
+  </div>`;
+}
 function dialHTML(c, d) {
+  if (d.labels) return choiceDialHTML(c, d);
   const v = S.values[c.id][d.k];
   const N = 24, segs = [];
   for (let i = 0; i < N; i++) {
@@ -690,12 +854,13 @@ function fieldTabs(cur) {
 
 function screenDef() {
   const id = S.screen;
+  const lark = larkScreen(id); if (lark) return lark;
   if (id === "first") return {
     hideOmni: true, detent: "half", globe: { lon: -80, lat: 18, z: 1, hang: true },
     head: "",
     body: `<div class="col gap4 p4" style="align-items:flex-start">
-      <h1 class="t-2xl">Hang any story on the world and see if it hangs true.</h1>
-      <p class="t-base c2">Plumb checks what's reported against physics and evidence. It never tells you what to believe. It shows you where a story holds, and hands you the dials to try to break it.</p>
+      <h1 class="t-2xl">Don't take it on trust.</h1>
+      <p class="t-base c2">Hang any story on the real world, at the moment it happened, and push on it. Plumb shows where it holds, where it strains and where nobody knows yet. It never tells you what to believe.</p>
       <div class="row gap2 wrap" style="width:100%"><button class="btn primary grow" data-go="home">Ask something</button><button class="btn grow" data-go="case">Open a sample case</button></div>
       <p class="t-xs c3">No account needed to check things.</p>
     </div>`,
@@ -843,6 +1008,427 @@ function screenDef() {
   return null;
 }
 
+/* ===================================================================
+   Larkmoor screens (FICTIONAL event and place): time, the living map,
+   wider questions, the analyst and walkthroughs.
+   =================================================================== */
+const CAM = { site: { tx: -20, ty: 30, yaw: 18, pitch: 38, dist: 1050 }, route: { tx: 560, ty: -760, yaw: 335, pitch: 46, dist: 2500 }, far: { tx: -40, ty: 40, yaw: 18, pitch: 44, dist: 1900 }, north: { tx: -150, ty: 260, yaw: 190, pitch: 38, dist: 1100 } };
+const hhmm = h => { const m = Math.round(h * 60); return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const yearLabel = y => (y >= 2025 && y < 2025.5) ? "14 Jun 2025" : MONTHS[Math.floor((y % 1) * 12 + 1e-6)] + " " + Math.floor(y);
+const hourCov = h => h >= 15.5 && h < 15.66 ? "pictured" : h < 18.5 ? "described" : "none";
+const yearCov = y => y < 2019.5 ? "none" : [2019.5, 2021.5, 2023, 2024.5, 2025, 2026.5].some(p => y >= p && y < p + 0.5) ? "pictured" : "described";
+const COVW = { pictured: "pictured (imagery or a dated photo from then)", described: "described (map or written records only)", none: "nothing on record" };
+function vintage(y) {
+  if (y < 2019.5) return null;
+  const last = list => list.filter(([t]) => t <= y + 1e-6).pop()[1];
+  return { img: last([[2019.5, "Jul 2019"], [2021.5, "Jul 2021"], [2023, "Jan 2023"], [2024.5, "Jul 2024"], [2025, "11:02 on the day"], [2026.5, "Jul 2026"]]), map: last([[2019.5, "2019"], [2020, "2020"], [2023, "2023"], [2024.2, "Mar 2024"]]) };
+}
+const CHANGES = [
+  { y: 2021.5, what: "Car park built south-east of the main field", how: "Imagery, Jul 2021", kind: "Added" },
+  { y: 2022, what: "The old barn at Larkmoor Farm is gone", how: "Map survey 2023. It went some time after Jul 2021", kind: "Gone" },
+  { y: 2023, what: "Permanent fence along the farm's east boundary", how: "Map survey 2023", kind: "Added" },
+  { y: 2023, what: "Toilet block on the main field", how: "Imagery, Jan 2023", kind: "Added" },
+  { y: 2025, what: "The festival's temporary site: stage, marquees, fence and gates", how: "Organiser's site plan [3], this case's own layer", kind: "Added" },
+];
+const srcB = n => `<span class="src" aria-label="source ${n}">${n}</span>`;
+
+function stampHTML() {
+  const T = S.t, scr = S.screen;
+  let l1, l2, glyph = icon("clock", 20);
+  if (scr === "compare") { l1 = `${yearLabel(T.a)}  |  ${yearLabel(T.b)}`; l2 = "Each side shows its own imagery and map"; glyph = icon("split", 20); }
+  else if (scr === "years") { const vt = vintage(T.year); l1 = `${yearLabel(T.year)} · 16:40`; if (vt) l2 = `Imagery ${vt.img} · Map ${vt.map}`; else { l2 = "No imagery or map here before mid-2019"; glyph = bob("unknown", 24); } }
+  else { l1 = `${hhmm(T.hour)} · Sat 14 Jun 2025`; l2 = "Imagery 11:02 same day · Map Mar 2024"; }
+  const tgt = ["time", "years", "compare"].includes(scr) ? "" : "time";
+  return `<button class="stamp" ${tgt ? `data-go="${tgt}"` : ""} aria-label="On screen: ${l1}. ${l2}.${tgt ? " Open the time control." : ""}"><span class="c2" style="display:flex">${glyph}</span><span class="col"><span class="t-sm w7 tnum">${l1}</span><span class="t-xs c2">${l2}</span></span></button>`;
+}
+
+function tapeHTML(scale) {
+  const T = S.t, H = scale === "hours", N = 24, min = H ? 15 : 2015, max = H ? 19 : 2027, val = H ? T.hour : T.year, sw = (max - min) / N;
+  const pos = x => ((x - min) / (max - min) * 100).toFixed(2) + "%";
+  const segs = Array.from({ length: N }, (_, i) => { const x0 = min + i * sw, cov = H ? hourCov(x0) : yearCov(x0); return `<button class="tseg" data-tseg="${i}" data-scale="${scale}" aria-label="${H ? hhmm(x0) + " to " + hhmm(x0 + sw) : yearLabel(x0)}: ${COVW[cov]}" tabindex="-1"><span class="cov ${cov}"></span></button>`; }).join("");
+  const marks = H ? [[16 + 40 / 60, "1", "First call"], [17 + 7 / 60, "2", "First police at the gate"], [17 + 40 / 60, "3", "Site cleared"]] : [[2025.45, "C", "The case day"]];
+  const presets = H ? [["Case moment", 16 + 40 / 60], ["First police", 17 + 7 / 60], ["Site cleared", 17 + 40 / 60]] : [["Case day", 2025.45], ["Earliest data", 2019.5], ["Before any data", 2017.25]];
+  const vt = H ? true : vintage(val);
+  return `<div class="col gap1">
+    <div class="row gap2 hscroll" role="tablist" aria-label="Time scale">${[["time", "Hours of the event"], ["years", "Years of the place"]].map(([id, l]) => `<button class="hit" role="tab" aria-selected="${S.screen === id}" data-go="${id}"><span class="pill ${S.screen === id ? "on" : ""}">${l}</span></button>`).join("")}</div>
+    <div class="row gap2 wrap" style="align-items:baseline"><span class="t-2xl w7 tnum">${H ? hhmm(val) : yearLabel(val)}</span><span class="t-sm c2">${H ? "Sat 14 Jun 2025, local time" : vt ? "same place, at 16:40" : "nothing on record for this date"}</span></div>
+    <div style="position:relative;height:24px;margin:4px 52px 0" aria-hidden="true">${marks.map(([x, n]) => `<span class="mark" style="left:${pos(x)}">${n}</span>`).join("")}</div>
+    <div class="row gap2">
+      <button class="steps" data-tstep="-1" data-scale="${scale}" aria-label="Earlier">${icon("minus", 20)}</button>
+      <div class="track" role="slider" tabindex="0" data-ttrack="${scale}" aria-label="${H ? "Time of day" : "Year"}" aria-valuetext="${H ? hhmm(val) : yearLabel(val)}">${segs}<div class="thumb" style="left:${pos(val)}"></div></div>
+      <button class="steps" data-tstep="1" data-scale="${scale}" aria-label="Later">${icon("plus", 20)}</button>
+    </div>
+    <div class="row t-xs c3" style="justify-content:space-between;margin:0 52px">${(H ? ["15:00", "16:00", "17:00", "18:00", "19:00"] : ["2015", "2019", "2023", "2027"]).map(l => `<span>${l}</span>`).join("")}</div>
+    <div class="row gap2 hscroll">${presets.map(([l, x]) => `<button class="hit" data-tset="${x}" data-scale="${scale}"><span class="pill ${Math.abs(x - val) < 1e-6 ? "on" : ""}">${l}</span></button>`).join("")}</div>
+    <div class="zone-legend t-xs c2"><span class="row gap1"><span class="sw" style="height:14px;background:var(--zone-possible)"></span>pictured</span><span class="row gap1"><span class="sw" style="height:7px;background:var(--zone-possible)"></span>described</span><span class="row gap1"><span class="sw" style="height:2px;background:var(--edge)"></span>nothing</span>${H ? `<span>1 first call · 2 first police · 3 cleared</span>` : `<span>C the case day</span>`}</div>
+  </div>`;
+}
+
+const vrow = (k, v, n, note) => `<div class="row gap3" style="align-items:flex-start;padding:8px 0"><div class="grow col"><span class="t-xs w6 c2">${k}</span><span class="t-sm">${v}</span>${note ? `<span class="t-xs c3">${note}</span>` : ""}</div>${n ? srcB(n) : ""}</div>`;
+function timeBody() {
+  return `<div class="col px4 pb4">
+    <span class="t-sm w7 pt2">On screen at ${hhmm(S.t.hour)}</span>
+    ${vrow("Sun and shadows", `Computed for ${hhmm(S.t.hour)} on 14 Jun 2025`, "", "Exact for this moment")}<div class="hr"></div>
+    ${vrow("Imagery", "Satellite pass at 11:02 the same day, 10 m per pixel", "S1", "Its own shadows are from 11:02. The 3D shadows are for the moment you chose.")}<div class="hr"></div>
+    ${vrow("Buildings, roads, fences", "OpenStreetMap, last surveyed here in Mar 2024", "S2", "15 months before the day. Anything built or removed since is not on it.")}<div class="hr"></div>
+    ${vrow("Terrain", "Copernicus elevation model, 30 m, 2021", "S3")}<div class="hr"></div>
+    ${vrow("The festival site", "Organiser's site plan, version of 2 Jun 2025", "3", "This case's own layer. It only existed 13 to 15 June.")}<div class="hr"></div>
+    ${vrow("Timeline", "County inquiry timeline (fictional), minute by minute from 16:40", "1")}
+    <div class="row gap2 pt4"><button class="btn primary grow" data-go="compare">${icon("split", 20)}Compare two dates</button><button class="btn grow" data-go="sources">All sources</button></div>
+  </div>`;
+}
+function yearsBody() {
+  const vt = vintage(S.t.year);
+  if (!vt) return `<div class="col gap3 px4 pb4 pt2">
+    <div class="card p4 row gap3" style="align-items:flex-start">${bob("unknown", 48)}<div class="grow col gap1"><span class="t-base w6">Nothing for this place before mid-2019</span><span class="t-sm c2">No imagery and no map survey. The globe shows the 2021 terrain model and nothing else, outlined as unknown. It does not fill the gap with the nearest year.</span></div></div>
+    <div class="col gap1"><span class="t-sm w7">Who might have it</span><span class="t-sm c2">A county aerial survey, the farm's own photos, the organiser's earlier site plans.</span></div>
+    <button class="btn" data-action="evidence">I have imagery of this place</button>
+  </div>`;
+  const recs = CHANGES.filter(c => c.y <= S.t.year + 1e-6);
+  return `<div class="col px4 pb4">
+    <span class="t-sm w7 pt2">As of ${yearLabel(S.t.year)}</span>
+    ${vrow("Imagery", vt.img === "11:02 on the day" ? "Satellite pass, 11:02 on 14 Jun 2025" : "Satellite imagery, " + vt.img, "S1")}<div class="hr"></div>
+    ${vrow("Map", "OpenStreetMap as surveyed in " + vt.map, "S2", "A map shows the place as of its last survey, not as of the date you chose.")}
+    <span class="t-sm w7 pt4">Changes on record by then</span>
+    ${recs.length ? recs.map(c => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="tag">${c.kind}</span><div class="grow col"><span class="t-sm">${c.what}</span><span class="t-xs c3">${c.how}</span></div></div>`).join('<div class="hr"></div>') : `<p class="t-sm c2 pt2">None yet. This is the earliest record.</p>`}
+    <div class="row gap2 pt4"><button class="btn primary grow" data-go="compare">${icon("split", 20)}Compare two dates</button></div>
+  </div>`;
+}
+function compareHead() {
+  const T = S.t, pick = (k, opts) => `<div class="col gap1"><span class="t-xs w6 c2">${k === "a" ? "Left" : "Right"}</span><div class="row gap2 hscroll">${opts.map(([l, y]) => `<button class="hit" data-cmp="${k}" data-y="${y}"><span class="pill ${Math.abs(T[k] - y) < 1e-6 ? "on" : ""}">${l}</span></button>`).join("")}</div></div>`;
+  return `<div class="col gap2"><div class="row gap2"><span class="t-lg w7 grow">Two dates, one place</span></div>
+    ${pick("a", [["Jul 2019", 2019.5], ["Jul 2021", 2021.5], ["Jan 2023", 2023]])}
+    ${pick("b", [["Jul 2024", 2024.5], ["The case day", 2025.45], ["Jul 2026", 2026.5]])}
+    <div class="row gap2 hscroll" role="radiogroup" aria-label="View">${[["a", "Left only"], ["split", "Split"], ["b", "Right only"]].map(([k, l]) => `<button class="hit" role="radio" aria-checked="${T.side === k}" data-side="${k}"><span class="pill ${T.side === k ? "on" : ""}">${l}</span></button>`).join("")}</div></div>`;
+}
+function compareBody() {
+  const T = S.t, ch = CHANGES.filter(c => c.y > T.a + 1e-6 && c.y <= T.b + 1e-6);
+  return `<div class="col px4 pb4">
+    <p class="t-sm c2 pt2">Drag the line on the map, or use the buttons above. Things that changed are outlined: solid for added, dashed for gone.</p>
+    <span class="t-sm w7 pt4">${ch.length} ${ch.length === 1 ? "change" : "changes"} on record between them</span>
+    ${ch.map(c => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="tag">${c.kind}</span><div class="grow col"><span class="t-sm">${c.what}</span><span class="t-xs c3">${c.how}</span></div></div>`).join('<div class="hr"></div>')}
+    <div class="inset p4 col gap1" style="margin-top:12px"><span class="t-sm w6">Only recorded changes are listed</span><span class="t-sm c2">A change found by a map survey is dated to the survey, not to when it happened. The barn went some time between Jul 2021 and the 2023 survey.</span></div>
+  </div>`;
+}
+
+const LAYERS = [
+  ["The place", "From open data. Each layer has its own date.", [
+    ["imagery", "Imagery", "Satellite pass, 11:02 on 14 Jun 2025", "S1", "Allowed in Plumb and in exported video"],
+    ["terrain", "Terrain", "Copernicus elevation model, 30 m, 2021", "S3", "Free to use with credit"],
+    ["buildings", "Buildings", "OpenStreetMap, surveyed Mar 2024", "S2", "ODbL: credit shown on the map"],
+    ["roads", "Roads and paths", "OpenStreetMap, surveyed Mar 2024", "S2", "ODbL"],
+    ["barriers", "Permanent fences and gates", "OpenStreetMap, surveyed Mar 2024", "S2", "ODbL"],
+    ["shadows", "Shadows", "Computed for 16:40 from the sun's position", "", "Plumb's own calculation"],
+    ["labels", "Labels", "Place and road names", "S2", "ODbL"],
+  ]],
+  ["This case", "Added by the case. Each names its source and how exact it is.", [
+    ["site", "The festival's temporary site", "Organiser's site plan, 2 Jun 2025 · fence to about 5 m", "3", "Published by the organiser, used with credit"],
+    ["route", "Route of the first police car", "Claim 1 at its current dials", "1", "Plumb's calculation from [1] and [4]"],
+    ["positions", "Positions from the timeline", "First police car at the main gate, 17:07 · to about 20 m", "1", "County inquiry (fictional)"],
+  ]],
+];
+function layersBody() {
+  return `<div class="col pb4">${LAYERS.map(([g, note, rows]) => `<div class="px4 pt4 col"><span class="t-sm w7">${g}</span><span class="t-xs c2">${note}</span></div>
+    ${rows.map(([k, name, src, n]) => `<button class="row gap3" style="padding:10px 16px;min-height:56px;width:100%;align-items:flex-start" data-layer="${k}" role="switch" aria-checked="${S.layers[k]}"><span class="toggle ${S.layers[k] ? "on" : "off"}" style="margin-top:2px">${S.layers[k] ? icon("check", 16) : ""}</span><span class="grow col"><span class="t-sm w6">${name}</span><span class="t-xs c2">${src}</span></span>${n ? srcB(n) : ""}</button>`).join("")}`).join('<div class="hr" style="margin:8px 16px 0"></div>')}
+    <div class="px4 pt4"><button class="btn" style="width:100%" data-go="sources">Sources and licences</button></div></div>`;
+}
+function sourcesBody() {
+  const rows = LAYERS.flatMap(([, , r]) => r).filter(r => r[3] && S.layers[r[0]]);
+  return `<div class="col px4 pb4">
+    <p class="t-sm c2 pt2">Everything drawn on the map right now, where it comes from, how old it is, and what its licence allows. The credit line on the map is always visible and can't be turned off.</p>
+    <span class="t-sm w7 pt4">On screen</span>
+    ${rows.map(([, name, src, n, lic]) => `<div class="row gap3" style="padding:8px 0;align-items:flex-start">${srcB(n)}<div class="grow col"><span class="t-sm w6">${name}</span><span class="t-xs c2">${src}</span><span class="t-xs c3">${lic}</span></div></div>`).join('<div class="hr"></div>')}
+    <span class="t-sm w7 pt4">This case's sources</span>
+    ${[...LSRC, ["5", "Photo of the north edge, posted 15 Jun 2025 (one source)"]].map(([n, t]) => `<div class="row gap3" style="padding:8px 0;min-height:52px">${srcB(n)}<span class="grow t-sm">${t}</span><button class="btn small quiet" data-action="opensrc">Open</button></div>`).join('<div class="hr"></div>')}
+  </div>`;
+}
+
+function contentNoteLine() { return `<p class="t-xs c2">Content note: an attack in which 23 people were killed. No images of it are shown, and no one who was there is named.</p>`; }
+function hcaseHead() {
+  return `<div class="col gap2">
+    <div class="row gap3" style="align-items:flex-start"><div class="grow col gap1"><h1 class="t-xl">Larkmoor festival attack</h1><p class="t-sm c2">Fictional event and place · Sat 14 Jun 2025 · from 6 reports</p></div><div class="row" aria-label="Claims at a glance">${HCLAIMS.map(h => bob(h.v, 24)).join("")}</div></div>
+    ${contentNoteLine()}
+    <div class="row gap2 wrap t-xs c2"><span>1 holds · 2 strained · 1 breaks · 1 can't tell</span><span class="c3">· illustrative numbers</span></div>
+    <div class="row gap2 hscroll"><button class="hit" data-go="walk"><span class="pill">${icon("play", 16)}Walkthrough 1:00</span></button><button class="hit" data-go="analyst"><span class="pill">${icon("agent", 18)}Analyst draft · 3 to check</span></button><button class="hit" data-go="place"><span class="pill">${icon("layers", 18)}Layers</span></button></div>
+  </div>`;
+}
+function hClaimRow(h, i) {
+  return `${i ? '<div class="hr" style="margin-left:56px"></div>' : ""}<button class="claim" ${h.go ? `data-go="${h.go}"` : `data-action="soon"`}>
+    <div style="width:28px;height:28px;border-radius:14px;border:2px solid ${VCOL[h.v]};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;margin-top:2px" class="c-${h.v}">${h.n}</div>
+    <div class="grow col gap1"><span class="t-base w6">${h.title}</span><span class="t-sm c2">${h.sub}</span><span class="row gap2 wrap t-xs c3"><span class="tag">${h.shape}</span>${h.src} sources</span></div>
+    <div class="col" style="align-items:flex-end;gap:6px;flex:none">${chip(h.v)}<span class="c3">${icon("chev", 20)}</span></div>
+  </button>`;
+}
+
+function routeResultHTML() {
+  const v = S.values.r1, km = ROUTE.km(v), mins = ROUTE.mins(v), st = ROUTE_STARTS[v.start], at15 = Math.max(0, 15 - v.dispatch) * v.speed / 60;
+  const where = at15 >= km ? "It is already there." : `It is still ${fmt(km - at15, 1)} km out.`;
+  return `<div class="inset p4 col gap1"><span class="t-sm w6">On the map</span><span class="t-sm">From ${st.name.replace(/^a /, "a ")}, ${fmt(km, 1)} km${v.ridge ? " by Ridge Road" : " by the A-road and Mill Lane"}. At 15 minutes after the call: ${where} It arrives at ${hhmm(16 + 40 / 60 + mins / 60)}.</span><span class="t-xs c2">The timeline records the first car at the main gate at 17:07, 27 minutes after the call ${srcB("1")}</span></div>`;
+}
+function routeScreen() {
+  const c = ROUTE;
+  return {
+    omni: omni("back", "Claim 1 of 5"), detent: "half", stamp: true, globe: { place: { cam: CAM.route, route: true, positions: true } },
+    head: `<div class="col gap2"><div class="row gap2 wrap"><span class="tag">Physics · route</span><span class="t-xs c3">Larkmoor, fictional · illustrative</span></div><h2 class="t-base w6">${c.title}</h2><div id="readout">${readoutHTML(c)}</div></div>`,
+    body: `<div class="col">
+      <div class="px4 pt2 col gap2">
+        <div class="row gap2"><span class="t-sm w7 grow">Try to save it</span><span class="t-xs c3">illustrative numbers</span></div>
+        <p class="t-sm c2">As reported, it breaks. Find what would have to be true for it to hold. The route on the map follows the dials.</p>
+      </div>
+      ${S.layout === "wide" ? c.dials.map(d => dialHTML(c, d)).join('<div class="hr" style="margin:0 16px"></div>') : dialPicker(c).replace('class="row', 'id="dialpick" class="row') + dialHTML(c, c.dials.find(d => d.k === (S.dialFocus[c.id] || c.dials[0].k)))}
+      <div class="px4 pt4 pb4 col gap4">
+        <div id="routeres">${routeResultHTML()}</div>
+        <div class="col gap1"><span class="t-sm w7">Where the difficulty is</span><p class="t-sm">${c.hard}</p></div>
+        ${assumeHTML(c)}
+        <div class="col gap1"><span class="t-sm w7">Sources</span>${LSRC.map(([n, t]) => `<span class="row gap2 t-sm c2">${srcB(n)}${t}</span>`).join("")}</div>
+      </div>
+    </div>`,
+  };
+}
+
+function precStrip(P) {
+  const X = w => (w / PREC.max * 100).toFixed(2) + "%";
+  const sorted = [...P.set].sort((a, b) => a.w - b.w); let lastTop = -99, lastBot = -99;
+  const dots = sorted.map(c => { let top = 0; if (c.w - lastTop >= 2.6) lastTop = c.w; else { top = 44; lastBot = c.w; } return `<span class="case" style="left:${X(c.w)};top:${top}px" aria-hidden="true">${c.n}</span>`; }).join("");
+  return `<div class="col gap1">
+    <div style="position:relative;height:16px"><span class="t-xs w6" style="position:absolute;left:${X(PREC.reported)};margin-left:-4px">Reported: 4 weeks</span></div>
+    <div class="prec" role="img" aria-label="Documented cases from ${fmt(P.lo)} to ${fmt(P.hi)} weeks; the middle half from ${fmt(P.q1)} to ${fmt(P.q3)} weeks; reported 4 weeks">
+      <div class="band" style="left:${X(P.lo)};width:${X(P.hi - P.lo)}"></div><div class="mid" style="left:${X(P.q1)};width:${X(P.q3 - P.q1)}"></div>${dots}<div class="rep" style="left:${X(PREC.reported)}"></div>
+    </div>
+    <div class="row t-xs c3" style="justify-content:space-between"><span>0</span><span>10</span><span>20</span><span>30</span><span>40 weeks</span></div>
+    <div class="zone-legend t-xs c2"><span class="row gap1"><span class="sw" style="height:6px;background:var(--line)"></span>documented range</span><span class="row gap1"><span class="sw" style="height:14px;background:var(--zone-possible)"></span>middle half</span><span class="row gap1"><span class="sw" style="width:3px;background:var(--ink)"></span>reported</span><span class="row gap1"><span class="sw" style="border-radius:6px;border:2px solid var(--ink-2)"></span>one documented case</span></div>
+  </div>`;
+}
+function precReadout(P) {
+  const ang = P.v === "holds" ? 3 : P.v === "strained" ? 16 : 0;
+  const sentence = P.v === "unknown" ? "Too few documented cases match to say. Fewer than three are left." : P.v === "holds" ? `Inside the middle of what's documented: ${P.set.length - P.fast} of ${P.set.length} cases took longer.` : `Faster than ${P.set.length - P.fast} of ${P.set.length} documented cases. ${P.fast} ${P.fast === 1 ? "was" : "were"} as fast. Unusual, not unprecedented.`;
+  return `<div class="row gap3" style="align-items:flex-start" aria-live="polite">${bob(P.v, 64, { a: ang, sw: P.v === "unknown" ? 22 : 6 })}<div class="grow col gap1">
+    <div class="row gap2 wrap" style="align-items:center">${chip(P.v)}<span class="tag">Estimate</span></div>
+    ${P.lo === null ? "" : `<div class="row gap2 wrap" style="align-items:baseline"><span class="t-2xl w7 tnum">${fmt(P.lo)}–${fmt(P.hi)} weeks</span><span class="t-xs c2">documented range · ${P.set.length} cases</span></div>`}
+    <p class="t-sm">${sentence}</p></div></div>`;
+}
+function precedentScreen() {
+  const P = precVerdict(), F = S.prec;
+  return {
+    omni: omni("back", "Claim 4 of 5"), detent: "tall", stamp: true, globe: { place: { cam: CAM.far, quiet: true } },
+    head: `<div class="col gap2"><div class="row gap2 wrap"><span class="tag">Precedent</span><span class="t-xs c3">fictional cases · illustrative</span></div><h2 class="t-base w6">The weapons were obtained in under four weeks</h2><div id="precread">${precReadout(P)}</div></div>`,
+    body: `<div class="col gap4 px4 pb4 pt2">
+      <div class="inset p4 col gap1"><span class="t-sm w7">An estimate, not a measurement</span><span class="t-sm c2">There is no formula for this. The range is built from cases a court or a public inquiry has dated. It says how long, never how: Plumb does not describe methods, sources or routes, and won't answer for them.</span></div>
+      <div id="precstrip">${P.lo === null ? `<p class="t-sm c2">Fewer than three cases match these filters.</p>` : precStrip(P)}</div>
+      <div class="col gap1"><span class="t-sm w7">Which cases count</span><span class="t-xs c2">The precedent's dials. Narrow it and watch the range move.</span>
+        <div class="row gap2 wrap">${[["group", "Groups of 2 to 6"], ["country", "Same country only"], ["recent", "Since 2015"]].map(([k, l]) => `<button class="hit" data-precf="${k}" role="switch" aria-checked="${F[k]}"><span class="pill ${F[k] ? "on" : ""}">${F[k] ? icon("check", 16) : ""}${l}</span></button>`).join("")}</div></div>
+      <div class="col"><span class="t-sm w7">The documented cases</span>${PREC.cases.map(c => { const inn = P.set.includes(c); return `<div class="row gap3 ${inn ? "" : "dim"}" style="padding:8px 0;min-height:44px;align-items:flex-start"><span class="src" style="border-radius:10px">${c.n}</span><div class="grow col"><span class="t-sm">${c.w} ${c.w === 1 ? "week" : "weeks"} · ${c.where} · ${c.year} · group of ${c.size}</span><span class="t-xs c2">${c.src}${inn ? "" : " · not counted with these filters"}</span></div></div>`; }).join('<div class="hr"></div>')}</div>
+      <div class="col gap1"><span class="t-sm w7">What would narrow it</span><span class="t-sm">The inquiry's final report, with the dated records it relied on. It is due in 2026.</span></div>
+      <div class="col gap1"><span class="t-sm w7">Under these assumptions</span><span class="t-sm c2">· A case counts only if a court or a public inquiry dated it</span><span class="t-sm c2">· The clock runs from the first recorded attempt to having them</span><span class="t-sm c2">· Never Breaks: a precedent can show that something has happened, not that it can't</span></div>
+    </div>`,
+  };
+}
+
+const ANLOG = {
+  read: [["County inquiry timeline (fictional)", "42 pages · read pages 3 to 9", "1"], ["Organiser's site plan", "PDF, 4 pages", "3"], ["Traffic order for Ridge Road", "1 page", "4"], ["Two news reports", "both quote the timeline", "2"], ["31 court and inquiry records", "for the precedent search", ""], ["One photo of the north edge", "posted 15 Jun, a single source", "5"]],
+  ran: [["Route", "Wendmere station to the festival, 3 speeds, Ridge Road open and closed"], ["Flow", "4 exits, 12,000 people, 3 walking rates"], ["Precedent search", "31 records found, 9 dated by a court or inquiry"], ["Compared dates", "imagery from Jul 2019 against the day"]],
+  miss: [["The dispatch log", "Not published. The timeline quotes it once."], ["A dated photo of the north edge before the day", "Nothing in public archives"], ["Who decided to close Ridge Road, and when", "The order is signed but not explained"]],
+  check: [["The fence gap on the north edge comes from one photo", "Open the photo and the site plan side by side", "5"], ["Gate D's position is read from a blurry plan", "It could be 40 m further west", "3"]],
+};
+const DRAFTS = [
+  { k: "d1", title: "The first police could have reached the festival within 15 minutes", v: "breaks", shape: "Physics · route", srcs: ["1", "2", "4"] },
+  { k: "d2", title: "Everyone on the main field could have left within 10 minutes", v: "strained", shape: "Physics · flow", srcs: ["3", "1"] },
+  { k: "d3", title: "The attackers came in through the unfenced north edge", v: "unknown", shape: "Evidence", srcs: ["3", "5", "2"] },
+];
+function analystScreen() {
+  const A = S.an, mine = A.driver === "agent";
+  const who = mine ? "research-agent" : "Plumb's analyst";
+  const sec = (k, rows, f) => `<div class="col"><span class="t-sm w7 pt4">${k}</span>${rows.map(f).join('<div class="hr"></div>')}</div>`;
+  const draft = d => { const n = d.srcs.filter(s => A.opened[d.k + ":" + s]).length, done = n === d.srcs.length; return `<div class="card col" style="margin-top:8px">
+    <div class="row gap3 p4" style="align-items:flex-start;padding-bottom:8px"><div class="grow col gap1"><span class="row gap2 wrap"><span class="tag ${done ? "solid" : ""}">${done ? "Checked by you" : `Draft · ${n} of ${d.srcs.length} sources opened`}</span><span class="tag">${d.shape}</span></span><span class="t-base w6">${d.title}</span></div>${chip(d.v)}</div>
+    ${d.srcs.map(s => { const o = A.opened[d.k + ":" + s]; return `<div class="row gap3" style="padding:4px 16px;min-height:48px">${srcB(s)}<span class="grow t-sm ${o ? "" : "c2"}">${(LSRC.find(x => x[0] === s) || [s, "Photo of the north edge (one source)"])[1]}</span><button class="btn small ${o ? "quiet" : ""}" data-open="${d.k}:${s}" aria-pressed="${!!o}">${o ? icon("check", 18) + "Opened" : "Open"}</button></div>`; }).join("")}
+    <div style="height:8px"></div></div>`; };
+  return {
+    omni: omni("back", "Analyst"), detent: "full", stamp: true, globe: { place: { cam: CAM.site, check: true } },
+    head: `<div class="col gap2">
+      <div class="row gap2 hscroll" role="radiogroup" aria-label="Who is doing the reading">${[["plumb", "Plumb's analyst"], ["agent", "Your agent"]].map(([k, l]) => `<button class="hit" role="radio" aria-checked="${A.driver === k}" data-driver="${k}"><span class="pill ${A.driver === k ? "on" : ""}">${k === "agent" ? icon("agent", 18) : ""}${l}</span></button>`).join("")}</div>
+      <div class="row gap3">${bob("unknown", 40, { sw: 18 })}<div class="grow col"><span class="t-base w6">${who} is drafting the case</span><span class="t-sm c2">${mine ? "Driving Plumb's tools from your own agent · 23 calls" : "Built into Plumb"} · step 3 of 4</span></div><button class="btn small" data-go="hcase">Stop</button></div>
+      <p class="t-xs c2">Everything below is a draft until a person opens its sources. A draft can't be shared as a finding or exported to video.</p>
+    </div>`,
+    body: `<div class="col px4 pb4">
+      ${sec("Check this first", ANLOG.check, ([t, s, n]) => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="logk" style="color:var(--ink)">CHECK</span><div class="grow col"><span class="t-sm w6">${t}</span><span class="t-xs c2">${s}</span></div>${srcB(n)}</div>`)}
+      <span class="t-sm w7 pt4">Draft claims</span>
+      ${DRAFTS.map(draft).join("")}
+      ${sec("Couldn't find", ANLOG.miss, ([t, s]) => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="logk">MISSING</span><div class="grow col"><span class="t-sm">${t}</span><span class="t-xs c2">${s}</span></div></div>`)}
+      ${sec("Ran", ANLOG.ran, ([t, s]) => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="logk">RAN</span><div class="grow col"><span class="t-sm">${t}</span><span class="t-xs c2">${s}</span></div></div>`)}
+      ${sec("Read", ANLOG.read, ([t, s, n]) => `<div class="row gap3" style="padding:8px 0;align-items:flex-start"><span class="logk">READ</span><div class="grow col"><span class="t-sm">${t}</span><span class="t-xs c2">${s}</span></div>${n ? srcB(n) : ""}</div>`)}
+      <div class="pt4"><button class="btn quiet" style="width:100%" data-go="agent">${mine ? "Agent settings" : "Use your own agent instead"}</button></div>
+    </div>`,
+  };
+}
+function agentScreen() {
+  const G = S.agent;
+  const scopes = [["Read your cases and clips", true], ["Ask new questions", true], ["Run checks and move dials", true], ["Write drafts into a case", true]];
+  return {
+    omni: omni("back", "Analyst"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
+    head: `<div class="col gap2"><span class="t-lg w7">Who does the reading</span>
+      <div class="row gap2 wrap" role="radiogroup" aria-label="Analyst">${[["plumb", "Plumb's analyst"], ["agent", "My own agent"], ["off", "Nobody, I'll read"]].map(([k, l]) => `<button class="hit" role="radio" aria-checked="${G.mode === k}" data-amode="${k}"><span class="pill ${G.mode === k ? "on" : ""}">${l}</span></button>`).join("")}</div></div>`,
+    body: G.mode === "plumb" ? `<div class="col gap3 px4 pb4 pt2"><p class="t-sm">Plumb's own model reads public sources, places claims and runs the checks. It is taught the four verdicts and the copy rules, and it can only write drafts.</p><p class="t-sm c2">It never reads your private clips unless you send one to it.</p></div>`
+      : G.mode === "off" ? `<div class="col gap3 px4 pb4 pt2"><p class="t-sm">Plumb will still place claims and run checks when you ask, but nothing reads or summarises sources for you.</p></div>`
+      : `<div class="col px4 pb4">
+      <p class="t-sm c2 pt2">Plumb runs an MCP server. Add it to the agent you already use, and that agent can drive Plumb's tools: read, place, check and draft. You see every call it makes.</p>
+      <span class="t-sm w7 pt4">1 · Add this server to your agent</span>
+      <div class="row gap2 pt2"><div class="inset grow" style="padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:14px;line-height:20px">https://mcp.plumb.example/v1</div><button class="btn small" data-action="copy">Copy</button></div>
+      <span class="t-sm w7 pt4">2 · Give it a token</span>
+      ${G.token ? `<div class="row gap2 pt2"><div class="inset grow" style="padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:14px;line-height:20px">plb_live_7Q2K…9WXA</div><button class="btn small" data-action="copy">Copy</button></div><span class="t-xs c2 pt2">Shown once. Plumb keeps only a fingerprint of it.</span>` : `<div class="pt2"><button class="btn primary" style="width:100%" data-action="mktoken">Create a token</button></div>`}
+      <span class="t-sm w7 pt4">3 · What it may do</span>
+      ${scopes.map(([l], i) => `<button class="row gap3" style="min-height:48px;width:100%" data-scope="${i}" role="switch" aria-checked="${G.scopes[i]}"><span class="toggle ${G.scopes[i] ? "on" : "off"}">${G.scopes[i] ? icon("check", 16) : ""}</span><span class="grow t-sm">${l}</span></button>`).join("")}
+      <div class="row gap3" style="min-height:48px"><span class="toggle off c3" style="border-style:solid">${icon("lock", 16)}</span><span class="grow col"><span class="t-sm c2">Publish, share or save a break</span><span class="t-xs c3">Never. A person does that after opening the sources.</span></span></div>
+      <span class="t-sm w7 pt4">Connected</span>
+      ${G.connected ? `<div class="card p4 col gap2" style="margin-top:8px"><div class="row gap3">${icon("agent")}<div class="grow col"><span class="t-sm w6">research-agent</span><span class="t-xs c2">Last call 2 min ago · 23 calls today · drafts in 1 case</span></div></div><div class="row gap2"><button class="btn small grow" data-go="analyst">See its calls</button><button class="btn small grow" data-action="disconnect">Disconnect</button></div></div>`
+        : `<div class="inset p4 col gap1" style="margin-top:8px"><span class="t-sm w6">Waiting for your agent's first call…</span><span class="t-xs c2">Nothing has connected yet. If your agent says the token is refused, create a new one; old tokens stop working when you do.</span></div>`}
+      <p class="t-xs c3 pt4">Your agent's provider sees whatever your agent reads through Plumb. Plumb shows you every call so you know what that was.</p>
+    </div>`,
+  };
+}
+
+let shapeTimer = null;
+function startShape() { S.askStep = 0; clearInterval(shapeTimer); shapeTimer = setInterval(() => { if (S.screen !== "askShape") { clearInterval(shapeTimer); return; } S.askStep++; if (S.askStep >= 10) clearInterval(shapeTimer); const el = document.getElementById("askbody"); if (el) el.innerHTML = shapeBody(); }, 700); }
+function shapeBody() {
+  const st = S.askStep, shown = Math.max(0, st - 3), checked = Math.max(0, st - 5);
+  const steps = [["Reading the question", "It asks how something happened, at one place and time"], ["Found the place and the moment", "Larkmoor, Sat 14 Jun 2025, 16:40 to 17:40"], ["Splitting it into claims", "5 claims of 3 kinds, and 1 part that can't be checked"], ["Checking each claim", ""]];
+  const kinds = [["Physics", "computed, with dials"], ["Evidence", "explanations compared"], ["Precedent", "a range from documented cases"]];
+  const cnt = { Physics: HCLAIMS.slice(0, shown).filter(h => h.shape.startsWith("Physics")).length, Evidence: HCLAIMS.slice(0, shown).filter(h => h.shape === "Evidence").length, Precedent: HCLAIMS.slice(0, shown).filter(h => h.shape === "Precedent").length };
+  return `<div class="col gap1 px4">${steps.map((s, i) => `<div class="row gap3" style="min-height:44px"><div style="width:24px;height:24px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;${i < Math.min(st, 4) ? "background:var(--ink);color:var(--on-ink)" : "border:2px solid var(--line)"}">${i < Math.min(st, 4) ? icon("check", 16) : ""}</div><div class="grow col"><span class="t-sm ${i < st ? "w6" : "c3"}">${s[0]}</span>${s[1] && i < st ? `<span class="t-xs c2">${s[1]}</span>` : ""}</div></div>`).join("")}</div>
+    <div class="px4 pt2 col gap2"><span class="t-xs w6 c2">Reading it as</span><div class="row gap2 wrap">${kinds.map(([k, d]) => `<span class="tag ${cnt[k] ? "solid" : ""}" title="${d}">${k}${cnt[k] ? " " + cnt[k] : ""}</span>`).join("")}<span class="t-xs c3">${st < 2 ? "working out which kinds…" : "a wide question becomes several claims"}</span></div></div>
+    <div class="hr" style="margin:12px 16px 4px"></div>
+    <div class="col">${HCLAIMS.slice(0, shown).map((h, i) => { const done = i < checked; return `<div class="row gap3" style="padding:8px 16px;min-height:56px">${done ? bob(h.v, 24) : bob("unknown", 24)}<span class="grow col"><span class="t-sm ${done ? "" : "c3"}">${h.title}</span><span class="row gap2"><span class="tag">${h.shape}</span></span></span>${done ? chip(h.v) : `<span class="t-xs c3">checking</span>`}</div>`; }).join("")}
+    ${st >= 9 ? `<div class="row gap3" style="padding:8px 16px;min-height:56px;align-items:flex-start"><span style="width:24px;flex:none"></span><span class="grow col"><span class="t-sm c2">Why security failed, and who is to blame</span><span class="t-xs c3">A judgement, not a claim. Plumb lists the checkable facts it rests on, and leaves the judgement to you.</span></span></div>` : ""}</div>
+    <div class="p4 row gap2">${checked >= 5 ? `<button class="btn primary grow" data-go="note">Open the case</button>` : `<button class="btn grow" data-go="home">Stop</button>`}</div>`;
+}
+
+function walkStopCfg(i) { const s = STOPS[S.walk.order[i]]; return { cam: s.cam, hour: s.hour, routeV: s.route || null, check: !!s.check, positions: !!s.route }; }
+function walkScreen() {
+  const W = S.walk, i = W.i, s = STOPS[W.order[i]], n = STOPS.length, wide = S.layout === "wide";
+  const prog = `<div class="prog" role="tablist" aria-label="Stops">${W.order.map((k, j) => `<button class="${j === i ? "on" : j < i ? "done" : ""}" role="tab" aria-selected="${j === i}" aria-label="Stop ${j + 1}: ${STOPS[k].title}" data-stop="${j}"><span></span></button>`).join("")}</div>`;
+  const card = `<div class="caption" aria-live="polite">
+    <div class="row gap2 wrap"><span class="t-xs w7 c2">${i + 1} of ${n}</span><span class="t-xs c2 grow">${s.title}</span><span class="tag">${icon("film", 16)}Simulation, not footage</span></div>
+    ${s.v ? `<div class="row gap2 wrap">${chip(s.v)}${s.prec ? `<span class="tag">Estimate</span>` : ""}</div>` : ""}
+    ${i === 0 ? contentNoteLine() : ""}
+    <p class="t-base">${s.cap}</p>
+    <p class="t-xs c2"><b>Under these assumptions:</b> ${s.assume}</p>
+    ${s.moved ? `<p class="t-xs c-breaks w6">Dial moved: ${s.moved}</p>` : s.v ? `<p class="t-xs c2">Dials as reported</p>` : ""}
+    <p class="t-xs c3">Sources ${s.srcs} · ${hhmm(s.hour)} on 14 Jun 2025 · imagery 11:02 same day · map Mar 2024</p>
+    <div class="row gap2"><button class="iconbtn" data-walk="prev" aria-label="Previous stop" style="border:1px solid var(--line)">${icon("prev", 20)}</button><button class="iconbtn" data-walk="play" aria-label="${W.playing ? "Pause" : "Play"}" style="background:var(--ink);color:var(--on-ink)">${icon(W.playing ? "pause" : "play", 20)}</button><button class="iconbtn" data-walk="next" aria-label="Next stop" style="border:1px solid var(--line)">${icon("next", 20)}</button><span class="grow"></span>${s.v ? `<button class="btn small" data-go="${s.prec ? "precedent" : s.route ? "route" : "hcase"}">Open this claim</button>` : `<button class="btn small" data-go="hcase">Open the case</button>`}</div>
+  </div>`;
+  const top = `<div style="position:absolute;left:12px;right:12px;top:calc(var(--safe-top) + 4px)" class="col gap1 walktop">${prog}<div class="row gap2"><button class="iconbtn" data-go="hcase" aria-label="Close walkthrough" style="background:var(--surface);border:1px solid var(--rim)">${icon("close")}</button><span class="tag" style="border-color:var(--rim)">Larkmoor · fictional · 1:00</span></div></div>`;
+  if (!wide) return { raw: top + card, globe: { place: walkStopCfg(i) }, stamp: false };
+  const list = `<div class="panel"><div class="row gap2" style="padding:12px 12px 8px"><button class="iconbtn" data-go="hcase" aria-label="Close walkthrough">${icon("close")}</button><span class="grow t-base w6">Walkthrough · Larkmoor</span></div>
+    <p class="t-xs c2 px4">Fictional event · 6 stops · 1:00 · ${contentNoteLine().replace(/<\/?p[^>]*>/g, "")}</p><div class="hr" style="margin-top:12px"></div>
+    <div class="sheet-body scroll">${W.order.map((k, j) => { const t = STOPS[k]; return `<button class="claim" data-stop="${j}" aria-current="${j === i}" style="${j === i ? "background:var(--surface-2)" : ""}"><span class="t-sm w7 tnum" style="width:20px;flex:none;padding-top:2px">${j + 1}</span><span class="grow col gap1"><span class="t-sm w6">${t.title}</span><span class="t-xs c2">${t.sec} s${t.moved ? " · a dial moved" : ""}</span></span>${t.v ? chip(t.v) : ""}</button>`; }).join("")}</div>
+    <div class="hr"></div><div class="p4 row gap2"><button class="btn grow" data-go="walkEdit">Edit</button><button class="btn primary grow" data-go="export">Export video</button></div></div>`;
+  return { raw: list + `<div style="position:absolute;left:488px;right:24px;top:16px">${prog}</div>` + card, globe: { place: walkStopCfg(i) }, stamp: false };
+}
+function walkEditScreen() {
+  const W = S.walk;
+  return {
+    omni: omni("back", "Walkthrough"), detent: "full", globe: { place: walkStopCfg(0) },
+    head: `<div class="col gap2"><span class="t-lg w7">Larkmoor, in 6 stops</span><p class="t-sm c2">Drafted by Plumb's analyst from the case's claims, in the order they happened. Edit the words; the facts come from the claims.</p>
+      <div class="row gap2"><button class="btn small grow" data-go="walk">${icon("play", 18)}Preview</button><button class="btn small primary grow" data-go="export">${icon("film", 18)}Export video</button></div></div>`,
+    body: `<div class="col px4 pb4">${W.order.map((k, j) => { const s = STOPS[k]; return `<div class="card col gap2 p4" style="margin-top:12px">
+      <div class="row gap2"><span class="t-sm w7 tnum">${j + 1}</span><span class="grow t-sm w6">${s.title}</span>${s.v ? chip(s.v) : ""}</div>
+      <p class="t-sm">${s.cap}</p>
+      <div class="row gap2 t-xs c2" style="align-items:flex-start">${icon("lock", 16)}<span class="grow">Always shown: ${s.assume}${s.moved ? " · " + s.moved : ""} · sources ${s.srcs}</span></div>
+      <div class="row gap2 wrap"><button class="iconbtn" data-move="${j}" data-d="-1" aria-label="Move stop ${j + 1} earlier" style="border:1px solid var(--line)" ${j === 0 ? "disabled" : ""}>${icon("up", 20)}</button><button class="iconbtn" data-move="${j}" data-d="1" aria-label="Move stop ${j + 1} later" style="border:1px solid var(--line)" ${j === W.order.length - 1 ? "disabled" : ""}>${icon("down", 20)}</button><button class="btn small quiet" data-action="editcap">Edit words</button><span class="grow"></span><span class="t-xs c3">${s.sec} s</span></div>
+    </div>`; }).join("")}
+      <button class="btn" style="margin-top:12px" data-action="soon">Add a stop from a claim</button></div>`,
+  };
+}
+
+/* Export: the honesty layer is burned into every frame and can't be turned off. */
+const EXPF = { "16:9": [960, 540], "9:16": [540, 960], "1:1": [720, 720] };
+function exportFrameURL() {
+  const E = S.exp, [W, H] = EXPF[expFmt()], s = STOPS[E.stop], cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const c = cv.getContext("2d"), port = H > W, u = Math.min(W, H) / 45; // smallest burned-in text: 1/45 of the short side
+  PLACE.render(c, W, H, { x: 0, y: port ? H * 0.12 : H * 0.08, w: W, h: port ? H * 0.42 : H * 0.5 }, { cam: s.cam, hour: s.hour, routeV: s.route || null, check: !!s.check, positions: !!s.route, map: E.imagery === "map", noAttr: true }, 1);
+  const box = (x, y, w, h) => { c.fillStyle = OV.label; c.strokeStyle = OV.rim; c.lineWidth = 1; c.beginPath(); c.roundRect(x, y, w, h, u * 0.5); c.fill(); c.stroke(); };
+  const txt = (t, x, y, sz, col, wt) => { c.font = `${wt || 600} ${sz}px system-ui, sans-serif`; c.fillStyle = col || OV.ink; c.textBaseline = "top"; c.fillText(t, x, y); return c.measureText(t).width; };
+  const wrap = (t, maxW, sz, wt) => { c.font = `${wt || 400} ${sz}px system-ui, sans-serif`; const out = []; let line = ""; for (const w of t.split(" ")) { const tr = line ? line + " " + w : w; if (c.measureText(tr).width > maxW && line) { out.push(line); line = w; } else line = tr; } if (line) out.push(line); return out; };
+  const p = u * 1.2;
+  // top: the simulation badge and the moment and vintage
+  c.font = `700 ${u * 1.25}px system-ui`; const bw = c.measureText("SIMULATION · NOT FOOTAGE").width + p * 2;
+  box(p, p, bw, u * 3.6); txt("SIMULATION · NOT FOOTAGE", p * 2, p + u * 0.6, u * 1.25, OV.reported, 700); txt("Fictional event · illustrative numbers", p * 2, p + u * 2.1, u, OV.context, 500);
+  const vint = [`14 Jun 2025 · ${hhmm(s.hour)} local`, `Imagery ${E.imagery === "map" ? "off (map style)" : "11:02 same day"} · Map Mar 2024 · Terrain 2021`];
+  c.font = `600 ${u}px system-ui`; const vw = Math.max(...vint.map(t => c.measureText(t).width)) + p * 2;
+  const vx = port ? p : W - p - vw, vy = port ? p + u * 4.2 : p; box(vx, vy, vw, u * 3.6); txt(vint[0], vx + p, vy + u * 0.6, u * 1.1, OV.ink, 700); txt(vint[1], vx + p, vy + u * 2.1, u, OV.context, 500);
+  // bottom: verdict, caption, assumptions, moved dials, sources, link
+  const cw = W - p * 2, capSz = u * 1.45, cap = wrap(s.cap, cw - p * 2, capSz, 600);
+  const lines = [[`Under these assumptions: ${s.assume}`, OV.context], [s.moved ? `Dial moved: ${s.moved}` : s.v ? "Dials as reported" : "", s.moved ? OV.breaks : OV.context], [`Sources: ${s.srcs === "[1] [2] [4]" ? "[1] County inquiry timeline (fictional) · [2] News reports · [4] Traffic order" : s.srcs} · © OpenStreetMap contributors`, OV.context]].filter(l => l[0]);
+  const small = lines.flatMap(([t, col]) => wrap(t, cw - p * 2, u, 500).map(l => [l, col]));
+  const bh = p + (s.v ? u * 2.6 : 0) + cap.length * capSz * 1.3 + u * 0.5 + small.length * u * 1.35 + u * 2.4 + p * 0.6;
+  const by = H - p - bh; box(p, by, cw, bh);
+  let y = by + p * 0.8;
+  if (s.v) { const vc = OV[s.v]; c.fillStyle = OV.casing; c.beginPath(); c.roundRect(p * 2, y - u * 0.2, u * 13, u * 2, u); c.fill(); c.strokeStyle = vc; c.lineWidth = 1.5; c.stroke(); txt((s.v === "unknown" ? "Can't tell" : VERDICT[s.v]) + (s.prec ? " · estimate" : " as reported"), p * 2 + u * 0.8, y + u * 0.25, u * 1.1, vc, 700); y += u * 2.6; }
+  cap.forEach(l => { txt(l, p * 2, y, capSz, OV.ink, 600); y += capSz * 1.3; }); y += u * 0.5;
+  small.forEach(([l, col]) => { txt(l, p * 2, y, u, col, col === OV.breaks ? 700 : 500); y += u * 1.35; });
+  c.fillStyle = OV.rim; c.fillRect(p * 2, y + u * 0.2, cw - p * 2, 1);
+  txt("plumb.example/c/LRK-7Q2 · open it to push the dials yourself", p * 2, y + u * 0.7, u, OV.ink, 600);
+  return cv.toDataURL("image/png");
+}
+const expFmt = () => S.exp.fmt || (S.layout === "wide" ? "16:9" : "9:16");
+function exportScreen() {
+  const E = S.exp, fmtNow = expFmt(), wide = S.layout === "wide", total = STOPS.reduce((a, s) => a + s.sec, 0);
+  const pills = (k, opts) => `<div class="row gap2 wrap">${opts.map(([v, l]) => `<button class="hit" data-exp="${k}" data-v="${v}" role="radio" aria-checked="${(k === "fmt" ? fmtNow : E[k]) === v}"><span class="pill ${(k === "fmt" ? fmtNow : E[k]) === v ? "on" : ""}">${l}</span></button>`).join("")}</div>`;
+  const frameImg = `<img class="frameimg" alt="A frame of the exported video: the 3D site, a 'simulation, not footage' badge, the moment and data vintage, the verdict, the caption, the assumptions, any moved dials, the sources and a link back to the case." src="${exportFrameURL()}">`;
+  const status = E.state === "working" ? `<div class="inset p4 col gap2" aria-live="polite"><span class="t-sm w6">Rendering stop ${Math.min(6, 1 + Math.floor(E.pct / 17))} of 6…</span><div style="height:8px;border-radius:4px;background:var(--line);display:flex"><div style="width:${E.pct}%;background:var(--ink);border-radius:4px"></div></div><button class="btn small" data-action="expcancel">Cancel</button></div>`
+    : E.state === "done" ? `<div class="inset p4 col gap2" aria-live="polite"><span class="t-sm w6">${icon("check", 18)} Saved: larkmoor-walkthrough.mp4 · 1:00</span><span class="t-sm c2">The last frame links back to this case, live, so anyone who watches it can open it and push the dials.</span><div class="row gap2"><button class="btn primary grow" data-action="share">Share</button><button class="btn grow" data-action="expreset">Done</button></div></div>`
+    : E.state === "error" ? `<div class="inset p4 col gap2" aria-live="assertive" style="border:1px solid var(--breaks)"><span class="t-sm w6 c-breaks">Export stopped at stop 2. Nothing was saved.</span><span class="t-sm">The commercial aerial imagery's licence doesn't allow video. Use the satellite pass, or the map style.</span><button class="btn" data-exp="imagery" data-v="pass">Use the satellite pass</button></div>`
+    : `<button class="btn primary" data-action="export">${icon("film", 20)}Export ${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} video</button>`;
+  return {
+    omni: omni("back", "Export video"), detent: "full", globe: { place: { ...walkStopCfg(1), dim: true, quiet: true } }, extra: wide ? `<div style="position:absolute;left:488px;right:24px;top:24px;bottom:24px;display:flex;align-items:center;justify-content:center">${frameImg.replace('class="frameimg"', `class="frameimg" style="width:auto;height:auto;max-width:100%;max-height:100%;border-color:var(--rim)"`)}</div>` : "",
+    head: `<div class="col gap2"><div class="row gap2"><span class="t-lg w7 grow">Preview of one frame</span><span class="t-xs c3">stop ${E.stop + 1} of 6</span></div>
+      <div class="row gap2 hscroll">${STOPS.map((t, j) => `<button class="hit" data-exp="stop" data-v="${j}"><span class="pill ${E.stop === j ? "on" : ""}">Stop ${j + 1}</span></button>`).join("")}</div></div>`,
+    body: `<div class="col gap4 px4 pb4 pt2">
+      ${wide ? "" : frameImg}
+      <div class="col gap1"><span class="t-sm w7">Shape</span>${pills("fmt", [["9:16", "9:16 phone"], ["16:9", "16:9 wide"], ["1:1", "1:1 square"]])}</div>
+      <div class="col gap1"><span class="t-sm w7">Imagery</span>${pills("imagery", [["pass", "Satellite pass"], ["aerial", "Commercial aerial"], ["map", "Map style"]])}</div>
+      <div class="col gap1"><span class="t-sm w7">Voice</span>${pills("voice", [["none", "Captions only"], ["read", "Read the captions aloud"]])}</div>
+      <div class="col gap1"><span class="t-sm w7">In every frame</span><span class="t-xs c2">A video travels without the app around it, so these are burned in and can't be turned off.</span>
+        ${["Simulation, not footage", "The moment, and the date of the imagery and the map", "The verdict and the assumptions behind it", "Every dial that was moved, and whether it left what's documented", "The sources, and the map credit", "A link back to the live case"].map(t => `<div class="row gap3" style="min-height:36px"><span class="c3" style="display:flex">${icon("lock", 18)}</span><span class="t-sm">${t}</span></div>`).join("")}</div>
+      <p class="t-xs c2">The content note is the first frame of every export from a hard case. Drafts can't be exported.</p>
+      ${status}
+    </div>`,
+  };
+}
+
+function larkScreen(id) {
+  if (id === "note") return {
+    omni: omni("back", "Larkmoor festival attack"), detent: "half", globe: { place: { cam: CAM.far, dim: true, quiet: true } },
+    head: `<div class="row gap3">${bob("unknown", 40, { sw: 0 })}<div class="grow col"><span class="t-base w6">Before you open this case</span><span class="t-sm c2">Fictional event · used to show how Plumb handles hard subjects</span></div></div>`,
+    body: `<div class="col gap3 p4" style="padding-top:0">
+      <p class="t-base">This case is about an attack at a music festival in which 23 people were killed and 61 were hurt.</p>
+      <p class="t-sm c2">It shows no images or video of the attack or of anyone hurt. It names no one who was there; people are counted, never named, and never placed on the map. The checks are about roads, gates, timings and records.</p>
+      <div class="row gap2 wrap"><button class="btn primary grow" data-go="hcase">Open the case</button><button class="btn grow" data-go="home">Not now</button></div>
+      <p class="t-xs c3">Every number in this case is illustrative.</p></div>`,
+  };
+  if (id === "hcase") return { omni: omni("case", "How did the attackers get so much access to the Larkmoor festival?"), detent: "half", stamp: true, globe: { place: { cam: CAM.site, positions: true } }, head: hcaseHead(), body: `<div class="col">${HCLAIMS.map(hClaimRow).join("")}<p class="t-xs c3 p4">Each verdict means “under these assumptions”. Claims 1 and 4 are open in this prototype.</p></div>` };
+  if (id === "askShape") return {
+    omni: `<div class="omni"><button class="iconbtn" data-go="home" aria-label="Cancel">${icon("close")}</button><div class="title">How did the attackers get so much access to the Larkmoor festival?</div></div>`,
+    detent: "full", globe: { place: { cam: CAM.far, dim: true, quiet: true } },
+    head: `<div class="col gap2"><div class="row gap3">${bob("unknown", 40, { sw: 18 })}<div class="col"><span class="t-base w6">Building the case</span><span class="t-sm c2">A wide question. Plumb splits it into claims it can test.</span></div></div>${contentNoteLine()}</div>`,
+    body: `<div id="askbody">${shapeBody()}</div>`,
+  };
+  if (id === "time") return { omni: omni("back", "Time"), detent: "half", stamp: true, globe: { place: { cam: CAM.site, positions: true } }, head: tapeHTML("hours"), body: timeBody() };
+  if (id === "years") return { omni: omni("back", "Time"), detent: "half", stamp: true, globe: { place: { cam: CAM.site, year: S.t.year } }, head: tapeHTML("years"), body: yearsBody() };
+  if (id === "compare") return { omni: omni("back", "Compare dates"), detent: "half", stamp: true, globe: { place: { cam: CAM.site, compare: true } }, head: compareHead(), body: compareBody() };
+  if (id === "place") return { omni: omni("back", "Layers"), detent: "half", stamp: true, globe: { place: { cam: CAM.site, positions: true, route: true } }, head: `<div class="col gap1"><span class="t-lg w7">Larkmoor festival site</span><span class="t-sm c2">Close range: the globe becomes the place. Terrain, buildings, roads and fences, with shadows for the moment.</span></div>`, body: layersBody() };
+  if (id === "sources") return { omni: omni("back", "Sources"), detent: "full", stamp: true, globe: { place: { cam: CAM.site, positions: true, route: true } }, head: `<div class="col gap1"><span class="t-lg w7">What's on screen</span><span class="t-sm c2">${LAYERS.flatMap(g => g[2]).filter(r => S.layers[r[0]]).length} layers · 3 open-data sources · 4 case sources</span></div>`, body: sourcesBody() };
+  if (id === "route") return routeScreen();
+  if (id === "precedent") return precedentScreen();
+  if (id === "analyst") return analystScreen();
+  if (id === "agent") return agentScreen();
+  if (id === "walk") return walkScreen();
+  if (id === "walkEdit") return walkEditScreen();
+  if (id === "export") return exportScreen();
+  return null;
+}
+
 /* ---------- special full-screen surfaces ---------- */
 function extensionScreen() {
   const E = S.ext;
@@ -966,9 +1552,10 @@ function render() {
   else if (id === "specimen") html = specimenScreen();
   else if (id === "overlays") html = overlaysScreen();
   else {
-    const d = screenDef();
+    const d = screenDef(); S.def = d;
     const detent = S.detent || d.detent || "half";
-    if (!wide) {
+    if (d.raw) html = d.raw;
+    else if (!wide) {
       html = (d.hideOmni ? "" : d.omni || "")
         + `<div class="sheet" data-detent="${detent}" id="sheet">
             <div class="handle"><div class="grab"></div></div><button class="handle-hit" data-action="detent" aria-label="Resize sheet (${detent})"></button>
@@ -976,8 +1563,11 @@ function render() {
             <div class="sheet-body scroll" id="sheetbody">${d.body}</div></div>`;
     } else {
       html = `<div class="panel ${d.wide ? "widepanel" : ""}">${d.hideOmni ? "" : d.omni || ""}${d.head ? `<div class="sheet-head" style="padding-top:${d.hideOmni ? 16 : 4}px">${d.head}</div><div class="hr"></div>` : ""}<div class="sheet-body scroll" id="sheetbody">${d.body}</div></div>`
-        + `<div class="mapctl"><button class="iconbtn" data-go="around" aria-label="Around me">${icon("locate")}</button><button class="iconbtn" data-action="soon" aria-label="Map layers">${icon("layers")}</button></div>`;
+        + `<div class="mapctl"><button class="iconbtn" data-go="around" aria-label="Around me">${icon("locate")}</button><button class="iconbtn" data-go="${d.globe && d.globe.place ? "place" : ""}" ${d.globe && d.globe.place ? "" : 'data-action="soon"'} aria-label="Map layers">${icon("layers")}</button></div>`;
     }
+    if (d.extra && wide) html += d.extra;
+    if (d.stamp && wide) html += stampHTML();
+    else if (d.stamp && !d.raw) html = html.replace(d.omni, `<div class="topcol">${d.omni}${detent === "full" ? "" : stampHTML()}</div>`);
     GLOBE.cfg = d.globe || {};
     GLOBE.detent = detent;
   }
@@ -994,6 +1584,7 @@ function updateDials(cid) {
     const v = S.values[cid][d.k];
     const el = document.getElementById(`dial-${cid}-${d.k}`);
     if (!el) return;
+    if (d.labels) { el.outerHTML = dialHTML(c, d); return; }
     const tmp = document.createElement("div"); tmp.innerHTML = dialHTML(c, d);
     const fresh = tmp.firstElementChild;
     document.getElementById(`val-${cid}-${d.k}`).textContent = fresh.querySelector(`#val-${cid}-${d.k}`).textContent;
@@ -1002,6 +1593,8 @@ function updateDials(cid) {
     document.getElementById(`presets-${cid}-${d.k}`).innerHTML = fresh.querySelector(`#presets-${cid}-${d.k}`).innerHTML;
     const tr = el.querySelector(".track"); tr.setAttribute("aria-valuenow", v); tr.setAttribute("aria-valuetext", `${fmt(v, d.d)} ${d.unit}`);
   });
+  const rr = document.getElementById("routeres"); if (rr) rr.innerHTML = routeResultHTML();
+  if (S.screen === "route") { const pk = document.getElementById("dialpick"); if (pk) pk.outerHTML = dialPicker(c).replace('class="row', 'id="dialpick" class="row'); }
   GLOBE.draw();
 }
 function setDial(cid, k, x) {
@@ -1382,7 +1975,7 @@ const GLOBE = {
     EARTH.setSun(FLIGHT_INSTANT); EARTH.bake();
     const c = this.canvas;
     c.addEventListener("pointerdown", e => { this.drag = { x: e.clientX, y: e.clientY, lon: this.lon, lat: this.lat, moved: false }; c.setPointerCapture(e.pointerId); });
-    c.addEventListener("pointermove", e => { if (!this.drag) return; const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) this.drag.moved = true; if (this.cfg.local) return; const k = 0.3 / this.z; this.to = null; this.lon = this.drag.lon - dx * k; this.lat = clamp(this.drag.lat + dy * k, -80, 80); this.fast = true; this.draw(); });
+    c.addEventListener("pointermove", e => { if (!this.drag) return; const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) this.drag.moved = true; if (this.cfg.place) { if (this.cfg.place.compare && this.drag.moved) this.splitTo(e); return; } if (this.cfg.local) return; const k = 0.3 / this.z; this.to = null; this.lon = this.drag.lon - dx * k; this.lat = clamp(this.drag.lat + dy * k, -80, 80); this.fast = true; this.draw(); });
     c.addEventListener("pointerup", e => { const d = this.drag; this.drag = null; this.fast = false; this.draw(); if (d && !d.moved) this.tap(e); });
   },
   setSun(mode) { this.sunMode = mode; EARTH.setSun(mode === "now" ? Date.now() : FLIGHT_INSTANT); this.draw(); },
@@ -1393,10 +1986,13 @@ const GLOBE = {
   },
   view() { // visible region not covered by floating surfaces ("globe padding")
     const app = document.getElementById("app"), W = this.w, H = this.h;
-    if (S.layout === "wide") { const pw = (screenDef() || {}).wide ? 652 : 472; return { x: pw, y: 0, w: W - pw, h: H }; }
+    if (S.layout === "wide") { const pw = S.def && S.def.raw ? 472 : (S.def || {}).wide ? 652 : 472; return { x: pw, y: 0, w: W - pw, h: H }; }
     const st = parseFloat(getComputedStyle(app).getPropertyValue("--safe-top")) || 0, sb = parseFloat(getComputedStyle(app).getPropertyValue("--safe-bottom")) || 0;
-    const top = st + 72, sheetH = this.detent === "peek" ? 196 : this.detent === "full" ? H - st - sb - 84 : H * (this.detent === "tall" ? 0.64 : 0.54);
-    const bottom = H - sb - 8 - sheetH;
+    let top = st + 72, sheetH = this.detent === "peek" ? 196 : this.detent === "full" ? H - st - sb - 84 : H * (this.detent === "tall" ? 0.64 : 0.54), bottom = H - sb - 8 - sheetH;
+    // measure the floating surfaces when they exist, so a long question or the moment stamp never covers the focus
+    const ov = document.getElementById("overlay"), tEl = ov.querySelector(".topcol, .walktop, .omni"), bEl = ov.querySelector(".sheet, .caption");
+    if (tEl) top = tEl.offsetTop + tEl.offsetHeight + 8;
+    if (bEl && bEl.offsetHeight) bottom = Math.min(bottom, bEl.offsetTop - 8) || bottom;
     return { x: 0, y: top, w: W, h: Math.max(120, bottom - top) };
   },
   target() {
@@ -1413,7 +2009,7 @@ const GLOBE = {
     if (!this.visible) return;
     const t = this.target();
     const reduce = document.getElementById("app").dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce || this.cfg.local) { this.lon = t[0]; this.lat = t[1]; this.z = t[2]; this.to = null; this.fast = false; this.draw(); return; }
+    if (reduce || this.cfg.local || this.cfg.place) { this.lon = t[0]; this.lat = t[1]; this.z = t[2]; this.to = null; this.fast = false; this.draw(); return; }
     let dl = t[0] - this.lon; dl = ((dl + 540) % 360) - 180;
     this.from = [this.lon, this.lat, this.z]; this.to = [this.lon + dl, t[1], t[2]]; this.t0 = performance.now(); this.fast = true;
     const step = now => {
@@ -1440,6 +2036,7 @@ const GLOBE = {
     const ctx = this.ctx, W = this.w, H = this.h, v = this.view();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    if (this.cfg.place) { const pl = this.cfg.place, o = { ...pl, hour: pl.hour ?? S.t.hour, year: S.screen === "years" ? S.t.year : 2025.45 }; if (pl.compare) PLACE.compare(ctx, W, H, v, o, this.dpr); else { PLACE.hot = []; PLACE.render(ctx, W, H, v, o, this.dpr); } return; }
     if (this.cfg.local) { ctx.drawImage(AERIAL.get(W, H, this.dpr), 0, 0, W, H); this.drawLocal(v); return; }
     ctx.drawImage(STARS.get(W, H, this.dpr), 0, 0, W, H);
     const R = (S.layout === "wide" ? Math.min(v.w, v.h) * 0.46 : Math.min(v.w * 0.44, v.h * 0.8)) * this.z;
@@ -1596,11 +2193,286 @@ const GLOBE = {
     ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(cx, cy, 11.5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = OV.reported; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
     this.label(cx + 18, cy + 22, "You");
   },
+  splitTo(e) { const r = this.canvas.getBoundingClientRect(), x = (e.clientX - r.left) * this.w / r.width, v = this.view(); S.t.split = clamp((x - v.x) / v.w, 0, 1); S.t.side = "split"; this.draw(); },
   tap(e) {
-    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const r = this.canvas.getBoundingClientRect(), x = (e.clientX - r.left) * this.w / r.width, y = (e.clientY - r.top) * this.h / r.height;
+    if (this.cfg.place) { const h = PLACE.hot.find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h); if (h) { go(h.go); return; } if (this.cfg.place.compare) { this.splitTo(e); rerenderKeepScroll(); } return; }
     const hit = this.pins.find(p => Math.hypot(p.x - x, p.y - y) < 24);
     if (!hit) return;
     if (hit.tag === "case") go("case"); else if (hit.tag === "nearby") go("nearby"); else go("claim:" + hit.tag);
+  },
+};
+
+/* ===================================================================
+   The living map at close range: a stand-in for the GPU globe's 3D
+   tiles. Textured terrain, extruded buildings and trees, and shadows
+   computed from the sun at the chosen moment. It sits outside #app, so
+   shading is allowed. Larkmoor is FICTIONAL. Metres; x east, y north.
+   =================================================================== */
+const FX = [-1720, -1160, -780, -430, 390, 760, 1700], FY = [-1520, -1000, -290, 330, 1420];
+const GX = [-2400, -1720, -1160, -780, -430, 390, 760, 1180, 1700, 2400], GY = [-2400, -1520, -1000, -470, -290, 330, 860, 1420, 2400];
+const FENCE = [[-150, 330], [-430, 330], [-430, -290], [390, -290], [390, 330], [120, 330]];
+const GATES = [["A", 0, -290, "Main gate"], ["B", 390, 20, "Gate B"], ["C", -430, 80, "Gate C"], ["D", -150, 330, "Gate D"]];
+const ROADS = { aroad: [[1180, -2400], [1180, -470], [1185, 300], [1180, 860], [1170, 2400]], mill: [[-2400, -470], [2400, -470]], ridge: [[-2400, 860], [1180, 860]], access: [[0, -470], [0, -290]], ridgeTrack: [[-150, 860], [-150, 330]], farm: [[1180, 60], [760, 60], [560, 60]] };
+const BCOL = { farm: [[170, 160, 146], [92, 94, 100]], barn: [[150, 128, 104], [128, 104, 86]], shed: [[160, 162, 160], [178, 180, 180]], house: [[196, 182, 160], [150, 96, 80]], church: [[176, 168, 150], [96, 98, 104]], block: [[150, 154, 156], [124, 128, 132]], stage: [[44, 46, 50], [58, 60, 66]], rig: [[70, 72, 76], [90, 92, 96]], marquee: [[232, 230, 222], [244, 242, 236]], bar: [[150, 120, 90], [214, 210, 200]], tent: [[90, 120, 150], [120, 150, 170]] };
+const GABLE = { farm: 1, house: 1, church: 1, barn: 1, marquee: 1 };
+const PLACE = {
+  R: 2400, TW: 2048, tex: new Map(), sc: null, shadowCv: null, cmp: { key: "" }, hot: [], labs: [],
+  hgt(x, y) { return 36 * sstep(300, 900, y) + 26 * sstep(1500, 2400, y) - 6 * sstep(-560, -1200, y) + 7 * (n3(x / 430 + 5.3, y / 430 + 1.7, 0.7) - 0.5) + 16 * sstep(-1300, -2400, x) * n3(x / 500, y / 500, 2.1); },
+  // The sun at Larkmoor (52.1° N) on 14 June, from the local time (BST, one hour ahead of solar time).
+  sun(hour) { const lat = 52.1 * D2R, dec = 23.3 * D2R, H = (hour - 1 - 12) * 15 * D2R; const el = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H)); const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat)) + Math.PI; return { el, az, v: [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)] }; },
+  state(y) { return { data: y >= 2019.4, carPark: y >= 2021.4, barnGone: y >= 2022, fence23: y >= 2023, toilets: y >= 2023, festival: y >= 2025 && y < 2025.5, year: y }; },
+  build() {
+    if (this.sc) return this.sc;
+    const rnd = mulberry(2025), B = [], T = [];
+    const add = (x, y, w, d, h, rot, kind, o = {}) => B.push({ x, y, w, d, h, rot, kind, ...o });
+    add(640, 80, 16, 10, 8, 8, "farm"); add(700, 24, 34, 18, 9, 8, "barn"); add(720, 110, 24, 14, 8, 8, "barn", { gone: 2022 }); add(606, 8, 20, 12, 6, 8, "shed", { from: 2023 });
+    for (let i = 0; i < 12; i++) { const x = -640 + i * 78 + (rnd() - 0.5) * 20, y = -520 - (i % 2) * 64 - rnd() * 20; add(x, y, 10 + rnd() * 5, 8 + rnd() * 3, 5 + rnd() * 2, -4 + rnd() * 8, "house"); }
+    add(-760, -560, 20, 9, 9, 0, "church"); add(-776, -560, 6, 6, 22, 0, "block");
+    add(-280, -232, 14, 6, 4, 0, "block", { from: 2023 });
+    const fest = (x, y, w, d, h, kind, label) => add(x, y, w, d, h, 0, kind, { fest: true, label });
+    fest(0, 262, 40, 14, 12, "stage", "Main stage"); fest(-34, 236, 4, 4, 11, "rig"); fest(34, 236, 4, 4, 11, "rig");
+    for (let i = 0; i < 4; i++) fest(-332, -150 + i * 95, 26, 14, 6, "marquee");
+    for (let i = 0; i < 3; i++) fest(300, -130 + i * 110, 16, 8, 4, "bar");
+    fest(0, 60, 8, 8, 6, "rig");
+    for (let i = 0; i < 150; i++) fest(-760 + rnd() * 300, -250 + rnd() * 540, 3.2, 2.6, 1.5, "tent");
+    const tree = (x, y, r, h) => T.push({ x, y, r, h, k: rnd() });
+    for (const x of FX) for (let y = -1900; y < 1900; y += 24) if (rnd() < 0.45 && !(x === 390 || x === -430) || rnd() < 0.12) tree(x + (rnd() - 0.5) * 6, y, 3.5 + rnd() * 3, 9 + rnd() * 6);
+    for (const y of FY) for (let x = -1900; x < 1900; x += 24) { if (y === 330 && x > -170 && x < 140) continue; if (rnd() < (y === -290 || y === 330 ? 0.14 : 0.45)) tree(x, y + (rnd() - 0.5) * 6, 3.5 + rnd() * 3, 9 + rnd() * 6); }
+    for (let y = -1900; y < 1900; y += 30) if (rnd() < 0.35) tree(1166 - rnd() * 6, y, 4 + rnd() * 3, 10 + rnd() * 5);
+    const wood = (x0, y0, x1, y1) => { for (let x = x0; x < x1; x += 30) for (let y = y0; y < y1; y += 30) tree(x + (rnd() - 0.5) * 20, y + (rnd() - 0.5) * 20, 6 + rnd() * 4, 14 + rnd() * 7); };
+    wood(-1700, 350, -1180, 1400); wood(1200, -990, 1680, -490); wood(-420, 880, 200, 1080);
+    return this.sc = { B, T };
+  },
+  corners(b) { const r = b.rot * D2R, c = Math.cos(r), s = Math.sin(r); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [b.x + (u * b.w / 2) * c - (v * b.d / 2) * s, b.y + (u * b.w / 2) * s + (v * b.d / 2) * c]); },
+  shows(b, st, L) { if (b.fest) return st.festival && L.site; if (!L.buildings) return false; if (b.gone && st.year >= b.gone) return false; if (b.from && st.year < b.from) return false; return true; },
+  texture(st, map) {
+    const key = [st.carPark, st.festival, map].join();
+    if (this.tex.has(key)) return this.tex.get(key);
+    const TW = this.TW, R = this.R, k = TW / (2 * R), cv = document.createElement("canvas"); cv.width = cv.height = TW;
+    const c = cv.getContext("2d", { willReadFrequently: true }); c.setTransform(k, 0, 0, -k, R * k, R * k);
+    const rnd = mulberry(91), rgb = (a, m = 1) => `rgb(${a[0] * m | 0},${a[1] * m | 0},${a[2] * m | 0})`;
+    const CROPS = map ? [[50, 58, 54], [54, 60, 56], [48, 55, 52]] : [[84, 108, 52], [150, 142, 84], [96, 122, 64], [130, 112, 84], [110, 126, 72], [104, 118, 58]];
+    c.fillStyle = rgb(CROPS[2]); c.fillRect(-R, -R, 2 * R, 2 * R);
+    for (let i = 0; i < GX.length - 1; i++) for (let j = 0; j < GY.length - 1; j++) {
+      const x0 = GX[i], x1 = GX[i + 1], y0 = GY[j], y1 = GY[j + 1], cr = CROPS[Math.floor(rnd() * CROPS.length)];
+      c.fillStyle = rgb(cr); c.fillRect(x0, y0, x1 - x0, y1 - y0);
+      if (!map) { const along = (x1 - x0) > (y1 - y0); c.strokeStyle = `rgba(0,0,0,${0.06 + rnd() * 0.06})`; c.lineWidth = 3; c.beginPath(); for (let t = (along ? y0 : x0) + 12; t < (along ? y1 : x1); t += 24) { if (along) { c.moveTo(x0, t); c.lineTo(x1, t); } else { c.moveTo(t, y0); c.lineTo(t, y1); } } c.stroke(); }
+    }
+    const rect = (x0, y0, x1, y1, col) => { c.fillStyle = col; c.fillRect(x0, y0, x1 - x0, y1 - y0); };
+    // main field, camping field, farm yard, gardens
+    rect(-430, -290, 390, 330, map ? "rgb(56,64,58)" : st.festival ? "rgb(126,142,84)" : "rgb(104,128,70)");
+    if (st.festival && !map) {
+      c.strokeStyle = "rgba(170,156,112,0.7)"; c.lineCap = "round"; c.lineWidth = 7;
+      for (const [, gx, gy] of GATES) { c.beginPath(); c.moveTo(gx, gy); c.quadraticCurveTo(gx * 0.4, gy * 0.4 + 60, 0, 200); c.stroke(); }
+      c.fillStyle = "rgba(150,146,104,0.55)"; c.beginPath(); c.ellipse(0, 170, 140, 70, 0, 0, 7); c.fill();
+      rect(-780, -290, -430, 330, "rgb(116,130,78)");
+    }
+    rect(560, -20, 800, 160, map ? "rgb(66,70,70)" : "rgb(146,142,132)");
+    for (let i = 0; i < 12; i++) rect(-680 + i * 78, -640, -620 + i * 78, -490, map ? "rgb(54,62,58)" : rgb([88, 112, 66], 0.9 + rnd() * 0.2));
+    if (st.carPark) { rect(80, -455, 360, -305, map ? "rgb(76,78,78)" : "rgb(142,138,128)"); if (!map) { c.strokeStyle = "rgba(230,228,220,0.5)"; c.lineWidth = 1; c.beginPath(); for (let x = 90; x < 360; x += 6) { c.moveTo(x, -445); c.lineTo(x, -390); c.moveTo(x, -370); c.lineTo(x, -315); } c.stroke(); } if (st.festival && !map) { const cols = ["#d8d6d0", "#262626", "#8a8d92", "#a33a2e", "#2c4f7c", "#bfb8a8"]; for (let x = 92; x < 356; x += 6) for (const y0 of [-442, -367]) for (let y = y0; y < y0 + 52; y += 13) if (rnd() < 0.8) { c.fillStyle = cols[Math.floor(rnd() * 6)]; c.fillRect(x - 1.6, y, 3.2, 4.4); } } }
+    // woods
+    for (const [x0, y0, x1, y1] of [[-1720, 330, -1160, 1420], [1180, -1000, 1700, -470], [-430, 870, 210, 1090]]) { rect(x0, y0, x1, y1, map ? "rgb(40,58,46)" : "rgb(40,58,34)"); if (!map) for (let n = 0; n < (x1 - x0) * (y1 - y0) / 500; n++) { c.fillStyle = `rgba(${rnd() < 0.5 ? "20,34,18" : "70,92,52"},0.5)`; c.beginPath(); c.arc(x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0), 5 + rnd() * 6, 0, 7); c.fill(); } }
+    // hedges along field edges
+    c.strokeStyle = map ? "rgb(72,84,76)" : "rgb(44,64,38)"; c.lineWidth = map ? 3 : 6; c.beginPath();
+    for (const x of FX) { c.moveTo(x, -R); c.lineTo(x, R); } for (const y of FY) { c.moveTo(-R, y); c.lineTo(R, y); } c.stroke();
+    // roads: verge, then surface
+    const road = (pts, w, col, verge) => { c.lineJoin = "round"; c.lineCap = "butt"; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); if (verge) { c.strokeStyle = verge; c.lineWidth = w + 6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); };
+    const A = map ? "rgb(168,166,158)" : "rgb(68,70,72)", V = map ? null : "rgb(146,142,122)", TR = map ? "rgb(118,116,108)" : "rgb(164,152,122)";
+    road(ROADS.aroad, 10, A, V); road(ROADS.mill, 6, A, V); road(ROADS.ridge, 6, A, V); road(ROADS.access, 5, TR); road(ROADS.ridgeTrack, 4, TR); road(ROADS.farm, 4, TR);
+    if (!map) { // centre line on the A-road, sensor grain and a little haze, so it reads as a photograph
+      c.strokeStyle = "rgba(230,214,140,0.6)"; c.lineWidth = 0.6; c.setLineDash([6, 8]); c.beginPath(); ROADS.aroad.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.setLineDash([]);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      for (let n = 0; n < 500; n++) { c.fillStyle = `rgba(${rnd() < 0.5 ? "0,0,0" : "255,250,220"},0.035)`; c.beginPath(); c.arc(rnd() * TW, rnd() * TW, 20 + rnd() * 90, 0, 7); c.fill(); }
+      const id = c.getImageData(0, 0, TW, TW), d = id.data, gr = mulberry(5);
+      for (let i = 0; i < d.length; i += 4) { const n = (gr() - 0.5) * 18; d[i] = d[i] * 0.95 + 9 + n; d[i + 1] = d[i + 1] * 0.95 + 10 + n; d[i + 2] = d[i + 2] * 0.95 + 12 + n; }
+      c.putImageData(id, 0, 0);
+    }
+    this.tex.set(key, cv); return cv;
+  },
+  camera(cam, view) {
+    const yaw = cam.yaw * D2R, pit = cam.pitch * D2R, cp = Math.cos(pit), sp = Math.sin(pit);
+    const fw = [Math.sin(yaw) * cp, Math.cos(yaw) * cp, -sp], rt = [Math.cos(yaw), -Math.sin(yaw), 0];
+    const up = [rt[1] * fw[2], -rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]];
+    const tz = this.hgt(cam.tx, cam.ty), pos = [cam.tx - fw[0] * cam.dist, cam.ty - fw[1] * cam.dist, tz - fw[2] * cam.dist];
+    const f = Math.min(view.w * (view.w >= 700 ? 0.75 : 0.95), view.h * 1.8) * (cam.zoom || 1), cx = view.x + view.w / 2, cy = view.y + view.h / 2;
+    const P = (x, y, z) => { const dx = x - pos[0], dy = y - pos[1], dz = z - pos[2], zc = dx * fw[0] + dy * fw[1] + dz * fw[2]; return [cx + f * (dx * rt[0] + dy * rt[1]) / zc, cy - f * (dx * up[0] + dy * up[1] + dz * up[2]) / zc, zc]; };
+    return { pos, f, P, horizon: cy - f * Math.tan(pit) };
+  },
+  // A line on the ground, sampled so it follows the terrain.
+  ground(P, pts, lift = 1) { const p = new Path2D(); let pen = false; for (let i = 0; i < pts.length - 1; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 40)); for (let k = (i ? 1 : 0); k <= n; k++) { const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n, q = P(x, y, this.hgt(x, y) + lift); if (q[2] < 30) { pen = false; continue; } pen ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]); pen = true; } } return p; },
+  lab(x, y, text, color, view) { // a label, skipped if it would collide with one already drawn
+    const ctx = GLOBE.ctx; ctx.font = "600 12px system-ui, sans-serif"; const w = ctx.measureText(text).width + 14;
+    let lx = x; if (lx + w > GLOBE.w - 8) lx = Math.max(8, x - w - 40);
+    if (view && (y < view.y + 6 || y > view.y + view.h - 6)) return;
+    if (this.labs.some(r => lx < r.x + r.w + 4 && lx + w + 4 > r.x && Math.abs(y - r.y) < 26)) return;
+    this.labs.push({ x: lx, y, w }); GLOBE.label(x, y, text, color);
+  },
+  render(ctx, W, H, view, o, dpr = 1) {
+    const saved = [GLOBE.ctx, GLOBE.w]; GLOBE.ctx = ctx; GLOBE.w = W; this.labs = [];
+    try { this.paint(ctx, W, H, view, o, dpr); } finally { [GLOBE.ctx, GLOBE.w] = saved; }
+  },
+  paint(ctx, W, H, view, o, dpr) {
+    const L = o.layers || S.layers, st = this.state(o.year ?? 2025.45), sun = this.sun(o.hour ?? S.t.hour), cam = this.camera(o.cam || CAM.site, view), P = cam.P;
+    const sc = this.build(), map = o.map || !L.imagery, tex = st.data ? this.texture(st, map) : null;
+    const day = sstep(-0.04, 0.2, sun.el), sv = sun.v;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // sky and the haze at the horizon (only the edge of the loaded area shows below it)
+    const hy = cam.horizon, sky = ctx.createLinearGradient(0, hy - H * 0.5, 0, hy + 2);
+    sky.addColorStop(0, day > 0.5 ? "#6F95BF" : "#1B2638"); sky.addColorStop(1, day > 0.5 ? "#C9D6DF" : "#3A4250");
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = map ? "#3A403E" : day > 0.5 ? "#7E8C76" : "#2C3330"; ctx.fillRect(0, Math.max(0, hy), W, H);
+    // terrain, textured, back to front
+    const N = GLOBE.fast ? 18 : 30, R = this.R, step = 2 * R / N, k = this.TW / (2 * R), V = [];
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const x = -R + i * step, y = -R + j * step, z = L.terrain ? this.hgt(x, y) : 0; V.push({ x, y, z, p: P(x, y, z) }); }
+    const tris = [];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = V[j * (N + 1) + i], b = V[j * (N + 1) + i + 1], c = V[(j + 1) * (N + 1) + i], d = V[(j + 1) * (N + 1) + i + 1]; for (const t of [[a, b, d], [a, d, c]]) if (t.every(q => q.p[2] > 40)) tris.push(t); }
+    tris.sort((s, t) => (t[0].p[2] + t[1].p[2] + t[2].p[2]) - (s[0].p[2] + s[1].p[2] + s[2].p[2]));
+    const flatL = Math.max(0.12, sv[2]);
+    for (const [A, B, C] of tris) {
+      const ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z, vx = C.x - A.x, vy = C.y - A.y, vz = C.z - A.z;
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz) || 1; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const rel = day > 0 ? Math.max(0, (nx * sv[0] + ny * sv[1] + nz * sv[2]) / nl) / flatL : 1;
+      const [p0, p1, p2] = [A.p, B.p, C.p], mx = (p0[0] + p1[0] + p2[0]) / 3, my = (p0[1] + p1[1] + p2[1]) / 3;
+      const inf = q => { const dx = q[0] - mx, dy = q[1] - my, l = Math.hypot(dx, dy) || 1; return [q[0] + dx / l * 0.8, q[1] + dy / l * 0.8]; };
+      const [q0, q1, q2] = [inf(p0), inf(p1), inf(p2)];
+      ctx.save(); ctx.beginPath(); ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.lineTo(q2[0], q2[1]); ctx.closePath(); ctx.clip();
+      if (tex) {
+        const u0 = (A.x + R) * k, v0 = (R - A.y) * k, u1 = (B.x + R) * k, v1 = (R - B.y) * k, u2 = (C.x + R) * k, v2 = (R - C.y) * k;
+        const den = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
+        const a = ((p1[0] - p0[0]) * (v2 - v0) - (p2[0] - p0[0]) * (v1 - v0)) / den, b = ((p2[0] - p0[0]) * (u1 - u0) - (p1[0] - p0[0]) * (u2 - u0)) / den;
+        const d = ((p1[1] - p0[1]) * (v2 - v0) - (p2[1] - p0[1]) * (v1 - v0)) / den, e = ((p2[1] - p0[1]) * (u1 - u0) - (p1[1] - p0[1]) * (u2 - u0)) / den;
+        ctx.setTransform(a * dpr, d * dpr, b * dpr, e * dpr, (p0[0] - a * u0 - b * v0) * dpr, (p0[1] - d * u0 - e * v0) * dpr); ctx.drawImage(tex, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      } else { ctx.fillStyle = "#4E5355"; ctx.fill(); }
+      ctx.restore();
+      const sh = clamp(1 - rel, -0.5, 0.9);
+      if (Math.abs(sh) > 0.02) { ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath(); ctx.fillStyle = sh > 0 ? `rgba(0,0,0,${sh * 0.5})` : `rgba(255,244,220,${-sh * 0.12})`; ctx.fill(); }
+    }
+    // shadows for this moment: one layer, so overlaps don't darken twice
+    if (st.data && L.shadows && sun.el > 0.03) {
+      const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+      if (!this.shadowCv) this.shadowCv = document.createElement("canvas");
+      const shc = this.shadowCv; if (shc.width !== pw || shc.height !== ph) { shc.width = pw; shc.height = ph; }
+      const s = shc.getContext("2d"); s.setTransform(1, 0, 0, 1, 0, 0); s.clearRect(0, 0, pw, ph); s.setTransform(dpr, 0, 0, dpr, 0, 0); s.fillStyle = "#000";
+      const ox = -sv[0] / sv[2], oy = -sv[1] / sv[2], poly = pts => { s.beginPath(); pts.forEach((q, i) => i ? s.lineTo(q[0], q[1]) : s.moveTo(q[0], q[1])); s.closePath(); s.fill(); };
+      for (const b of sc.B) { if (!this.shows(b, st, L)) continue; const cs = this.corners(b), z0 = this.hgt(b.x, b.y), hh = b.h + (GABLE[b.kind] ? Math.min(b.w, b.d) * 0.3 : 0); const lo = cs.map(([x, y]) => P(x, y, z0)), hi = cs.map(([x, y]) => P(x + ox * hh, y + oy * hh, z0)); if (lo.concat(hi).some(q => q[2] < 40)) continue; poly(lo); poly(hi); for (let i = 0; i < 4; i++) poly([lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]]); }
+      for (const t of sc.T) { const z0 = this.hgt(t.x, t.y), gx = t.x + ox * t.h * 0.75, gy = t.y + oy * t.h * 0.75, c0 = P(gx, gy, z0); if (c0[2] < 40 || c0[0] < -60 || c0[0] > W + 60 || c0[1] < -60 || c0[1] > H + 60) continue; const pts = []; for (let a = 0; a < 8; a++) { const an = a / 8 * Math.PI * 2; pts.push(P(gx + Math.cos(an) * t.r * 1.1 + ox * t.h * 0.25 * Math.max(0, Math.cos(an - Math.atan2(oy, ox))), gy + Math.sin(an) * t.r * 1.1 + oy * t.h * 0.25 * Math.max(0, Math.cos(an - Math.atan2(oy, ox))), z0)); } poly(pts); }
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.45 * sstep(0.03, 0.25, sun.el); ctx.drawImage(shc, 0, 0); ctx.restore();
+    }
+    // vector layers drawn on the ground
+    // road vectors only in map style; on imagery the roads are in the photograph. A closure from the case is always drawn.
+    if (st.data && L.roads && map) for (const k of ["aroad", "mill", "access", "ridgeTrack", "farm", "ridge"]) GLOBE.cased(this.ground(P, ROADS[k], 1.5), OV.context, 1.5);
+    if (st.festival && L.site) GLOBE.cased(this.ground(P, ROADS.ridge, 1.5), OV.unknown, 2.5, [6, 6]);
+    if (st.data && L.barriers) { GLOBE.cased(this.ground(P, [[560, -20], [800, -20], [800, 160], [560, 160], [560, -20]], 1.2), OV.context, 1.2); if (st.fence23) GLOBE.cased(this.ground(P, [[760, -290], [760, 330]], 1.2), OV.context, 1.2); }
+    // buildings, structures and trees, far to near
+    const objs = [];
+    if (st.data) {
+      for (const b of sc.B) if (this.shows(b, st, L)) { const q = P(b.x, b.y, this.hgt(b.x, b.y)); if (q[2] > 40) objs.push({ d: q[2], b }); }
+      for (const t of sc.T) { const z0 = this.hgt(t.x, t.y), q = P(t.x, t.y, z0 + t.h - t.r); if (q[2] < 40 || q[0] < -40 || q[0] > W + 40 || q[1] < -40 || q[1] > H + 40) continue; objs.push({ d: q[2], t, q }); }
+      objs.sort((a, b) => b.d - a.d);
+      const shade = (col, f) => `rgb(${clamp(col[0] * f, 0, 255) | 0},${clamp(col[1] * f, 0, 255) | 0},${clamp(col[2] * f, 0, 255) | 0})`;
+      const fillP = (pts, col) => { ctx.beginPath(); pts.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); };
+      for (const ob of objs) {
+        if (ob.t) { const t = ob.t, rr = cam.f * t.r / ob.q[2], lf = 0.35 + 0.75 * day; ctx.fillStyle = shade([30 + t.k * 16, 48 + t.k * 20, 28 + t.k * 8], lf); ctx.beginPath(); ctx.arc(ob.q[0], ob.q[1], Math.max(0.8, rr), 0, 7); ctx.fill(); if (rr > 1.5 && day > 0.2) { const z0 = this.hgt(t.x, t.y), q2 = P(t.x + sv[0] * t.r, t.y + sv[1] * t.r, z0 + t.h - t.r + sv[2] * t.r); ctx.fillStyle = shade([70 + t.k * 22, 94 + t.k * 20, 52 + t.k * 12], lf); ctx.beginPath(); ctx.arc(ob.q[0] + (q2[0] - ob.q[0]) * 0.35, ob.q[1] + (q2[1] - ob.q[1]) * 0.35, rr * 0.55, 0, 7); ctx.fill(); } continue; }
+        const b = ob.b, cs = this.corners(b), z0 = this.hgt(b.x, b.y), col = BCOL[b.kind], lo = cs.map(([x, y]) => P(x, y, z0)), hi = cs.map(([x, y]) => P(x, y, z0 + b.h));
+        if (lo.some(q => q[2] < 40)) continue;
+        const lit = (nx, ny, nz) => 0.42 + 0.7 * day * Math.max(0, nx * sv[0] + ny * sv[1] + nz * sv[2]);
+        for (let i = 0; i < 4; i++) { const a = cs[i], c2 = cs[(i + 1) % 4], ex = c2[0] - a[0], ey = c2[1] - a[1], l = Math.hypot(ex, ey), nx = ey / l, ny = -ex / l; if ((cam.pos[0] - (a[0] + c2[0]) / 2) * nx + (cam.pos[1] - (a[1] + c2[1]) / 2) * ny <= 0) continue; fillP([lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]], shade(col[0], lit(nx, ny, 0))); }
+        if (GABLE[b.kind]) { // pitched roof, ridge along the long side
+          const long = b.w >= b.d, rh = z0 + b.h + Math.min(b.w, b.d) * 0.3, r = b.rot * D2R, ua = [Math.cos(r), Math.sin(r)], va = [-Math.sin(r), Math.cos(r)];
+          const ax = long ? ua : va, hl = (long ? b.w : b.d) / 2, r0 = P(b.x - ax[0] * hl, b.y - ax[1] * hl, rh), r1 = P(b.x + ax[0] * hl, b.y + ax[1] * hl, rh);
+          // [roof corners, outward side direction]; gables are [edge i, edge j, ridge end]
+          const planes = long ? [[[hi[0], hi[1], r1, r0], [-va[0], -va[1]]], [[hi[2], hi[3], r0, r1], va]] : [[[hi[1], hi[2], r1, r0], ua], [[hi[3], hi[0], r0, r1], [-ua[0], -ua[1]]]];
+          const gables = long ? [[1, 2, r1], [3, 0, r0]] : [[0, 1, r0], [2, 3, r1]];
+          for (const [i, j, rp] of gables) { const a = cs[i], c2 = cs[j], ex = c2[0] - a[0], ey = c2[1] - a[1], l = Math.hypot(ex, ey), nx = ey / l, ny = -ex / l; if ((cam.pos[0] - (a[0] + c2[0]) / 2) * nx + (cam.pos[1] - (a[1] + c2[1]) / 2) * ny > 0) fillP([hi[i], hi[j], rp], shade(col[0], lit(nx, ny, 0))); }
+          planes.map(([pts, sd]) => ({ pts, sd, d: (pts[0][2] + pts[1][2]) / 2 })).sort((p, q) => q.d - p.d).forEach(({ pts, sd }) => { const nl = Math.hypot(sd[0] * 0.6, sd[1] * 0.6, 1); fillP(pts, shade(col[1], lit(sd[0] * 0.6 / nl, sd[1] * 0.6 / nl, 1 / nl))); });
+        } else fillP(hi, shade(col[1], lit(0, 0, 1)));
+        if (b.fest && b.kind !== "tent") { ctx.beginPath(); hi.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.strokeStyle = OV.reported; ctx.lineWidth = 1.25; ctx.stroke(); }
+      }
+    }
+    // dusk and night: the whole place darkens; low sun warms it
+    if (sun.el < 0.1) { ctx.fillStyle = `rgba(12,20,40,${0.55 * (1 - sstep(-0.08, 0.1, sun.el))})`; ctx.fillRect(0, 0, W, H); }
+    else if (sun.el < 0.35) { ctx.fillStyle = `rgba(255,150,70,${0.08 * (1 - sstep(0.1, 0.35, sun.el))})`; ctx.fillRect(0, 0, W, H); }
+    if (o.dim) { ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fillRect(0, 0, W, H); }
+    this.overlays(ctx, W, H, view, o, st, L, P);
+  },
+  overlays(ctx, W, H, view, o, st, L, P) {
+    if (o.quiet) { if (st.festival && L.site) GLOBE.cased(this.ground(P, FENCE, 2.2), OV.reported, 2); return; }
+    const at = (x, y, lift = 0) => { const q = P(x, y, this.hgt(x, y) + lift); return q[2] > 40 ? q : null; };
+    if (!st.data) { // a gap is shown as an unknown, never filled in from the nearest year
+      GLOBE.cased(this.ground(P, [[-1200, -1200], [1200, -1200], [1200, 1200], [-1200, 1200], [-1200, -1200]], 1), OV.unknown, 2.5, [6, 6]);
+      const q = at(0, 0); if (q) { this.lab(q[0] - 120, q[1], "Nothing on record here before mid-2019", OV.unknown, view); this.lab(q[0] - 120, q[1] + 30, "Terrain only, from the 2021 model", OV.context, view); }
+    }
+    if (st.festival && L.site) {
+      GLOBE.cased(this.ground(P, FENCE, 2.2), OV.reported, 2);
+      GLOBE.cased(this.ground(P, [[120, 330], [-150, 330]], 1), OV.unknown, 2.5, [6, 6]);
+      for (const [g, x, y] of GATES) { const q = at(x, y, 2); if (q) GLOBE.pinAt(q[0], q[1], OV.reported, g); }
+      const qa = at(0, -290, 2); if (qa) this.lab(qa[0] + 20, qa[1] + 4, "Main gate · plan [3]", OV.ink, view);
+      const qn = at(-15, 330, 1); if (qn && !o.check) this.lab(qn[0] + 22, qn[1] - 22, "No fence on the plan here [3]", OV.unknown, view);
+      const qs = at(0, 262, 12); if (qs && L.labels) this.lab(qs[0] + 16, qs[1] - 8, "Main stage", OV.ink, view);
+    }
+    if (st.data && L.labels) {
+      const lab = (x, y, t, c2) => { const q = at(x, y, 4); if (q) this.lab(q[0], q[1], t, c2 || OV.ink, view); };
+      lab(640, 120, "Larkmoor Farm"); lab(1180, -1300, "A-road to Wendmere"); lab(-1000, -470, "Mill Lane"); if (!o.routeV && !o.route) lab(-300, -640, "Larkmoor"); // the village label sits under the arrival pin
+      lab(500, 860, st.festival ? "Ridge Road · closed 13–15 Jun [4]" : "Ridge Road", st.festival ? OV.unknown : OV.ink);
+    }
+    const rv = o.routeV || (o.route && L.route ? S.values.r1 : null);
+    if (rv && st.festival) this.route(rv, P, view);
+    if (o.positions && L.positions && st.festival && (o.hour ?? S.t.hour) >= 17 + 7 / 60) { const q = at(0, -330, 2); if (q) { ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(q[0], q[1], 8, 0, 7); ctx.fill(); ctx.fillStyle = OV.reported; ctx.beginPath(); ctx.arc(q[0], q[1], 5.5, 0, 7); ctx.fill(); this.lab(q[0] + 14, q[1] + 20, "First police car, 17:07 [1]", OV.ink, view); } }
+    if (o.check) { const q = at(-15, 330, 1); if (q) { const p = new Path2D(); p.arc(q[0], q[1], 30, 0, 7); GLOBE.cased(p, OV.unknown, 2.5, [6, 6]); this.lab(q[0] + 36, q[1] - 30, "Check: from one photo [5]", OV.unknown, view); } }
+    if (!o.noAttr) { const t = "© OpenStreetMap contributors · Sources", x = view.x + 8, y = view.y + view.h - 18; GLOBE.label(x, y, t); ctx.font = "600 12px system-ui"; this.hot = [{ x, y: y - 22, w: ctx.measureText(t).width + 14, h: 44, go: "sources" }]; }
+  },
+  routePath(v) {
+    if (v.ridge) return v.start === 1 ? [[1170, 2400], [1180, 860], [-150, 860], [-150, 330]] : [[-2400, 860], [-150, 860], [-150, 330]];
+    return v.start === 1 ? [[1170, 2400], [1180, 860], [1185, 300], [1180, -470], [0, -470], [0, -290]] : [[1180, -2400], [1180, -470], [0, -470], [0, -290]];
+  },
+  route(v, P, view) {
+    const pts = this.routePath(v), ver = verdictOf(ROUTE, v), col = OV[ver], km = ROUTE.km(v), mins = ROUTE.mins(v);
+    const seg = []; let inLen = 0; for (let i = 0; i < pts.length - 1; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); seg.push(l); inLen += l; }
+    GLOBE.cased(this.ground(P, pts, 2), col, 4);
+    const pointAt = d => { for (let i = 0; i < seg.length; i++) { if (d <= seg[i]) { const t = d / seg[i]; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]; } d -= seg[i]; } return pts[pts.length - 1]; };
+    // where the route first comes into view: its start label
+    let first = null; for (let d = 0; d < inLen; d += 40) { const [x, y] = pointAt(d), q = P(x, y, this.hgt(x, y)); if (q[2] > 40 && q[0] > view.x + 10 && q[0] < view.x + view.w - 10 && q[1] > view.y + 10 && q[1] < view.y + view.h - 10) { first = q; break; } }
+    const offKm = km - inLen / 1000, gone = Math.max(0, 15 - v.dispatch) * v.speed / 60;
+    if (first) this.lab(first[0] + 12, first[1] - 24, `From ${ROUTE_STARTS[v.start].name.replace(/^a /, "")} · ${fmt(km, 1)} km`, OV.ink, view);
+    if (gone < offKm && first) this.lab(first[0] + 12, first[1] + 6, `At 15 min: still ${fmt(km - gone, 1)} km out`, col, view);
+    else if (gone < km) { const [x, y] = pointAt((gone - offKm) * 1000), q = P(x, y, this.hgt(x, y) + 2); if (q[2] > 40) { GLOBE.ctx.fillStyle = OV.casing; GLOBE.ctx.beginPath(); GLOBE.ctx.arc(q[0], q[1], 8, 0, 7); GLOBE.ctx.fill(); GLOBE.ctx.fillStyle = col; GLOBE.ctx.beginPath(); GLOBE.ctx.arc(q[0], q[1], 5.5, 0, 7); GLOBE.ctx.fill(); this.lab(q[0] + 14, q[1], "At 15 min", col, view); } }
+    // the claim's pin sits beside the gate it ends at, with a cased leader back to it
+    const e = pts[pts.length - 1], qe = P(e[0], e[1], this.hgt(e[0], e[1]) + 2);
+    if (qe[2] > 40) { const px = qe[0] - 44, py = qe[1] + 30, ld = new Path2D(); ld.moveTo(qe[0], qe[1]); ld.lineTo(px, py); GLOBE.cased(ld, OV.reported, 1.5); GLOBE.pinAt(px, py, col, "1"); this.lab(px - 20, py + 32, `Arrives ${fmt(mins)} min after the call`, col, view); }
+  },
+  compare(ctx, W, H, view, o, dpr) {
+    const T = S.t, key = [W, H, dpr, T.a, T.b, o.hour, JSON.stringify(S.layers), view.x, view.y, view.w, view.h].join("|");
+    if (this.cmp.key !== key) {
+      const mk = () => { const c = document.createElement("canvas"); c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); return c; };
+      const A = mk(), B = mk();
+      this.render(A.getContext("2d"), W, H, view, { ...o, year: T.a, noAttr: true }, dpr);
+      this.render(B.getContext("2d"), W, H, view, { ...o, year: T.b, noAttr: true }, dpr);
+      this.cmp = { key, A, B };
+    }
+    const sx = view.x + view.w * T.split;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.cmp.A, 0, 0);
+    ctx.save(); ctx.beginPath(); ctx.rect(sx * dpr, 0, W * dpr, H * dpr); ctx.clip(); ctx.drawImage(this.cmp.B, 0, 0); ctx.restore();
+    const saved = [GLOBE.ctx, GLOBE.w]; GLOBE.ctx = ctx; GLOBE.w = W; this.labs = [];
+    try {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const P = this.camera(o.cam || CAM.site, view).P, a = this.state(T.a), b = this.state(T.b);
+      const outline = (pts, added) => GLOBE.cased(this.ground(P, pts, 1.5), added ? OV.reported : OV.context, added ? 2 : 2, added ? null : [5, 5]);
+      if (!a.carPark && b.carPark) outline([[80, -455], [360, -455], [360, -305], [80, -305], [80, -455]], true);
+      if (!a.barnGone && b.barnGone) { const cs = this.corners({ x: 720, y: 110, w: 24, d: 14, rot: 8 }); outline([...cs, cs[0]], false); }
+      if (!a.toilets && b.toilets) { const cs = this.corners({ x: -280, y: -232, w: 14, d: 6, rot: 0 }); outline([...cs, cs[0]], true); }
+      if (!a.fence23 && b.fence23) outline([[760, -290], [760, 330]], true);
+      const q = (x, y) => P(x, y, this.hgt(x, y) + 2);
+      if (!a.carPark && b.carPark) { const p = q(360, -380); this.lab(p[0] + 8, p[1], "Added: car park", OV.reported, view); }
+      if (!a.barnGone && b.barnGone) { const p = q(735, 110); this.lab(p[0] + 8, p[1] - 14, "Gone: old barn", OV.context, view); }
+      const line = new Path2D(); line.moveTo(sx, view.y); line.lineTo(sx, view.y + view.h); GLOBE.cased(line, OV.reported, 2);
+      const cy = view.y + view.h * 0.5; ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(sx, cy, 18, 0, 7); ctx.fill(); ctx.fillStyle = OV.label; ctx.beginPath(); ctx.arc(sx, cy, 15.5, 0, 7); ctx.fill();
+      ctx.strokeStyle = OV.reported; ctx.lineWidth = 2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(sx - 4, cy - 5); ctx.lineTo(sx - 9, cy); ctx.lineTo(sx - 4, cy + 5); ctx.moveTo(sx + 4, cy - 5); ctx.lineTo(sx + 9, cy); ctx.lineTo(sx + 4, cy + 5); ctx.stroke();
+      ctx.font = "600 12px system-ui, sans-serif";
+      if (T.split > 0.08) { const t = yearLabel(T.a), w = ctx.measureText(t).width + 14; GLOBE.label(sx - 24 - w, cy + 34, t); }
+      if (T.split < 0.92) GLOBE.label(sx + 24, cy + 34, yearLabel(T.b));
+      const t = "© OpenStreetMap contributors · Sources", x = view.x + 8, y = view.y + view.h - 18; GLOBE.label(x, y, t); this.hot = [{ x, y: y - 22, w: ctx.measureText(t).width + 14, h: 44, go: "sources" }];
+    } finally { [GLOBE.ctx, GLOBE.w] = saved; }
   },
 };
 
@@ -1622,10 +2494,33 @@ document.addEventListener("click", e => {
   if (ds.extpick !== undefined) { S.ext.pick[+ds.extpick] = !S.ext.pick[+ds.extpick]; render(); return; }
   if (ds.coll) { S.ext.coll = ds.coll; render(); return; }
   if (ds.setting) { setting(ds.setting, +ds.i); return; }
+  if (ds.tseg !== undefined) { const H = ds.scale === "hours", min = H ? 15 : 2015, sw = (H ? 4 : 12) / 24, x0 = min + +ds.tseg * sw; setMoment(H, H ? x0 + sw / 2 : (x0 <= 2025.45 && x0 + sw > 2025.45 ? 2025.45 : x0)); return; }
+  if (ds.tstep) { const H = ds.scale === "hours"; setMoment(H, (H ? S.t.hour : S.t.year) + +ds.tstep * (H ? 10 / 60 : 0.5)); return; }
+  if (ds.tset !== undefined) { setMoment(ds.scale === "hours", +ds.tset); return; }
+  if (ds.cmp) { S.t[ds.cmp] = +ds.y; rerenderKeepScroll(); return; }
+  if (ds.side) { S.t.side = ds.side; S.t.split = ds.side === "a" ? 1 : ds.side === "b" ? 0 : 0.5; rerenderKeepScroll(); return; }
+  if (ds.layer) { S.layers[ds.layer] = !S.layers[ds.layer]; rerenderKeepScroll(); return; }
+  if (ds.precf) { S.prec[ds.precf] = !S.prec[ds.precf]; rerenderKeepScroll(); return; }
+  if (ds.open) { S.an.opened[ds.open] = true; rerenderKeepScroll(); return; }
+  if (ds.driver) { S.an.driver = ds.driver; rerenderKeepScroll(); return; }
+  if (ds.amode) { S.agent.mode = ds.amode; rerenderKeepScroll(); return; }
+  if (ds.scope !== undefined) { S.agent.scopes[+ds.scope] = !S.agent.scopes[+ds.scope]; rerenderKeepScroll(); return; }
+  if (ds.stop !== undefined) { S.walk.i = +ds.stop; if (S.screen === "walk") { startWalk(); render(); } return; }
+  if (ds.walk) { const W = S.walk; if (ds.walk === "play") { W.playing = !W.playing; if (W.playing && W.i >= STOPS.length - 1) W.i = 0; } if (ds.walk === "next") W.i = Math.min(STOPS.length - 1, W.i + 1); if (ds.walk === "prev") W.i = Math.max(0, W.i - 1); startWalk(); render(); return; }
+  if (ds.move !== undefined) { const j = +ds.move, k = j + +ds.d, o = S.walk.order; if (k >= 0 && k < o.length) { [o[j], o[k]] = [o[k], o[j]]; } rerenderKeepScroll(); return; }
+  if (ds.exp) { const E = S.exp; E[ds.exp] = ds.exp === "stop" ? +ds.v : ds.v; if (ds.exp === "imagery") E.state = "idle"; rerenderKeepScroll(); return; }
   const a = ds.action;
   if (a === "back") return back();
+  if (a === "copy") { toast("Copied."); return; }
+  if (a === "mktoken") { S.agent.token = true; S.agent.connected = false; rerenderKeepScroll(); return; }
+  if (a === "disconnect") { S.agent.connected = false; toast("research-agent can no longer use Plumb. Its drafts stay, marked as drafts."); return; }
+  if (a === "opensrc") { toast("Opens the source itself, at the page Plumb read."); return; }
+  if (a === "editcap") { toast("Edit the words of this stop. The verdict, assumptions and sources come from the claim and can't be edited here."); return; }
+  if (a === "export") { const E = S.exp; E.state = "working"; E.pct = 0; rerenderKeepScroll(); E.timer = setInterval(() => { E.pct += 8; if (E.imagery === "aerial" && E.pct >= 24) { clearInterval(E.timer); E.timer = null; E.state = "error"; } else if (E.pct >= 100) { clearInterval(E.timer); E.timer = null; E.state = "done"; } if (S.screen === "export") rerenderKeepScroll(); }, 260); return; }
+  if (a === "expcancel") { clearInterval(S.exp.timer); S.exp.timer = null; S.exp.state = "idle"; rerenderKeepScroll(); return; }
+  if (a === "expreset") { S.exp.state = "idle"; rerenderKeepScroll(); return; }
   if (a === "submit") { S.ask = document.getElementById("ask").value; go("asking"); return; }
-  if (a === "detent") { const order = ["peek", "half", "full"]; const cur = document.getElementById("sheet").dataset.detent; S.detent = order[(Math.max(0, order.indexOf(cur === "tall" ? "half" : cur)) + 1) % 3]; document.getElementById("sheet").dataset.detent = S.detent; t.setAttribute("aria-label", `Resize sheet (${S.detent})`); GLOBE.detent = S.detent; setTimeout(() => GLOBE.draw(), 330); GLOBE.draw(); return; }
+  if (a === "detent") { const order = ["peek", "half", "full"]; const cur = document.getElementById("sheet").dataset.detent; S.detent = order[(Math.max(0, order.indexOf(cur === "tall" ? "half" : cur)) + 1) % 3]; document.getElementById("sheet").dataset.detent = S.detent; t.setAttribute("aria-label", `Resize sheet (${S.detent})`); GLOBE.detent = S.detent; const sp = document.querySelector(".stamp"); if (sp) sp.hidden = S.detent === "full"; setTimeout(() => GLOBE.draw(), 330); GLOBE.draw(); return; }
   if (a === "resetDials") { const c = claimById(S.claim); c.dials.forEach(d => S.values[c.id][d.k] = d.rep); updateDials(c.id); return; }
   if (a === "saveBreak") { S.saved++; toast("Saved to the case. Others who open this claim will see your settings."); return; }
   if (a === "share") { toast("Link copied. It opens on this view, with your dial settings."); return; }
@@ -1649,6 +2544,8 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && S.screen !== "home" && S.screen !== "first") { back(); return; }
   if (e.target.id === "ask" && e.key === "Enter" && e.target.value.trim()) { S.ask = e.target.value; go(S.ask.includes("paywalled") ? "askError" : "asking"); }
+  const tt = e.target.closest && e.target.closest("[data-ttrack]");
+  if (tt && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { const H = tt.dataset.ttrack === "hours"; setMoment(H, (H ? S.t.hour : S.t.year) + (e.key === "ArrowRight" ? 1 : -1) * (H ? 10 / 60 : 0.5)); e.preventDefault(); document.querySelector("[data-ttrack]")?.focus(); return; }
   const tr = e.target.closest && e.target.closest("[data-track]");
   if (tr && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { const [cid, k] = tr.dataset.track.split(":"); const d = claimById(cid).dials.find(d => d.k === k); setDial(cid, k, S.values[cid][k] + d.step * (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); tr.focus(); }
   if (e.target.tagName !== "INPUT" && !tr && (e.key === "]" || e.key === "[")) step(e.key === "]" ? 1 : -1);
@@ -1661,6 +2558,10 @@ document.addEventListener("pointermove", e => { if (trackDrag) dragTo(e); });
 document.addEventListener("pointerup", () => { trackDrag = null; });
 function dragTo(e) { const r = trackDrag.getBoundingClientRect(); const [cid, k] = trackDrag.dataset.track.split(":"); const d = claimById(cid).dials.find(d => d.k === k); setDial(cid, k, d.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (d.max - d.min)); }
 
+function setMoment(hours, x) {
+  if (hours) S.t.hour = clamp(Math.round(x * 60) / 60, 15, 19); else S.t.year = clamp(x, 2015, 2026.99);
+  rerenderKeepScroll();
+}
 function rerenderKeepScroll() { const b = document.getElementById("sheetbody"); const st = b ? b.scrollTop : 0; render(); const n = document.getElementById("sheetbody"); if (n) n.scrollTop = st; }
 function toast(msg) { S.toast = msg; rerenderKeepScroll(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; const el = document.querySelector(".toast"); if (el) el.remove(); }, 3200); }
 function flashTap() {

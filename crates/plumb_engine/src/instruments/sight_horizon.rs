@@ -12,6 +12,9 @@
 //!   height, `k_eff = k · mean(e^(−z/8.4 km))` for `z` from 0 to `h`.
 //! * The farthest an object of height `h₂` can be seen is `d(h₁) + d(h₂)`; at a larger distance
 //!   `D` the lowest `(D − d(h₁))² / (2R_eff)` of it is hidden behind the curve.
+//! * The claim only *breaks* if it is beyond the reach at the highest plausible refraction too.
+//!   Between the two reaches the answer is *can't tell*: the longest sightlines ever photographed
+//!   (Pic de Finestrelles to Pic Gaspard, 443 km) needed unusual refraction.
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -141,12 +144,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(1.0 - hidden / h_t).clamp(0.0, 1.0)
 	};
 	if dist > 0.0 {
-		b.margin(Margin::new(
-			"Distance claimed against the farthest the top could be seen",
-			dist,
-			reach,
-			Unit::Kilometre,
-		));
+		// Light bends more in cold, still air than the usual coefficient says. A claim only breaks if
+		// it is beyond the reach at the top of the plausible range as well.
+		let best_reach = reach.max(reach_bent);
+		b.margin(
+			Margin::new(
+				"Distance claimed against the farthest the top could be seen",
+				dist,
+				reach,
+				Unit::Kilometre,
+			)
+			.with_best_case(dist * reach / best_reach.max(1e-9), Unit::Kilometre),
+		);
 		b.fact(Fact::new(
 			"hidden_height",
 			"Height of the object hidden behind the curve at the claimed distance",

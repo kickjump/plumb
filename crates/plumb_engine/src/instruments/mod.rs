@@ -1,10 +1,13 @@
-//! The eight instruments. Each module documents its formulas and exposes `spec` and `run`.
+//! The eleven instruments. Each module documents its formulas and exposes `spec` and `run`.
 
+pub mod blast_effects;
 pub mod booster_return;
+pub mod fall_ballistic;
 pub mod launch_ascent;
 pub mod launch_delta_v;
 pub mod motion_travel;
 pub mod orbit_state;
+pub mod reentry_heating;
 pub mod sight_horizon;
 pub mod sound_arrival;
 mod stages;

@@ -65,6 +65,14 @@ pub enum Unit {
 	SquareMetre,
 	/// A switch stored as 0 or 1.
 	Flag,
+	/// Watts per square metre, shown as watts per square centimetre.
+	HeatFlux,
+	/// Joules per square metre, shown as megajoules per square metre.
+	HeatLoad,
+	/// Joules, shown as gigajoules.
+	Joule,
+	/// Pascals, shown as pascals (for very small overpressures and sound levels).
+	Pascal,
 }
 
 impl Unit {
@@ -79,7 +87,10 @@ impl Unit {
 			Self::Radian => "rad",
 			Self::Ratio | Self::Count | Self::Flag | Self::Fraction => "1",
 			Self::GForce => "m/s²",
-			Self::KiloPascal => "Pa",
+			Self::KiloPascal | Self::Pascal => "Pa",
+			Self::HeatFlux => "W/m²",
+			Self::HeatLoad => "J/m²",
+			Self::Joule => "J",
 			Self::Celsius => "K",
 			Self::EpochSeconds => "s since 1970-01-01T00:00Z",
 			Self::KilogramPerSecond => "kg/s",
@@ -101,6 +112,9 @@ impl Unit {
 			Self::GForce => ("g", 1.0 / crate::math::G0, 0.0),
 			Self::KiloPascal => ("kPa", 1e-3, 0.0),
 			Self::Celsius => ("°C", 1.0, -273.15),
+			Self::HeatFlux => ("W/cm²", 1e-4, 0.0),
+			Self::HeatLoad => ("MJ/m²", 1e-6, 0.0),
+			Self::Joule => ("GJ", 1e-9, 0.0),
 			_ => return None,
 		};
 		Some(DisplayUnit {
