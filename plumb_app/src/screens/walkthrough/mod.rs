@@ -20,7 +20,6 @@ use plumb_shared::case::NO_CONTRARY_EVIDENCE_NOTE;
 use plumb_shared::case::WalkthroughStep;
 use plumb_shared::records::CaseDetail;
 use sequence::Content;
-use sequence::Stop;
 use sequence::sequence;
 
 use super::data::Load;
@@ -44,7 +43,6 @@ use crate::ui::investigation::CopyText;
 use crate::ui::investigation::Loading;
 use crate::ui::investigation::MapPin;
 use crate::ui::investigation::Problem;
-use crate::ui::investigation::Section;
 use crate::ui::investigation::Title;
 use crate::ui::sheet::Detent;
 use crate::ui::walkthrough::WalkthroughFrame;
