@@ -20,7 +20,14 @@
 //!   engine behind "try to break it".
 //! * [`robustness`] samples the inputs left open across their plausible ranges with a seeded
 //!   generator and reports the share of samples under which the check holds. It says how much
-//!   room the physics leaves. It is **not** the probability that anything happened.
+//!   room the physics leaves, counts every draw in the denominator, says that inputs were drawn
+//!   independently unless the request groups inputs that come from one event, and is **not** the
+//!   probability that anything happened.
+//! * The instruments for events on the ground take numbers a map service supplies and do no
+//!   geometry of their own: `route.time` (could a route of this length be covered in this time),
+//!   `flow.capacity` (how many vehicles or people can pass a road or exit), `sight.obstruction`
+//!   (is the line between two points blocked by something in between) and `timeline.order` (can two
+//!   reported times both be right).
 //! * [`vehicles`] holds data presets (Starship with Super Heavy, Falcon 9 Block 5, Saturn V),
 //!   each number a sourced range.
 //!

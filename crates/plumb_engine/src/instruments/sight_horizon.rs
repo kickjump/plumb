@@ -60,7 +60,7 @@ fn mean_k(k: f64, h: f64) -> f64 {
 
 /// The radius the Earth appears to have to a ray that reaches height `h`, once the bending of
 /// light is allowed for: the bending happens near the ground, so it is averaged over the height.
-fn effective_radius(h: f64, k: f64) -> f64 {
+pub(crate) fn effective_radius(h: f64, k: f64) -> f64 {
 	R_EARTH / (1.0 - mean_k(k, h))
 }
 
@@ -90,6 +90,24 @@ pub fn hidden_height(h_obs: f64, h_target: f64, d: f64, k: f64) -> f64 {
 		return f64::INFINITY;
 	}
 	r_target / cos(angle) - r_target
+}
+
+/// The margin of a claimed distance against the farthest the top of the object could be seen.
+///
+/// Light bends more in cold, still air than the usual coefficient `k` says, so a claim only breaks
+/// if it is beyond the reach at the top of the plausible range `k_hi` as well. Shared with
+/// `sight.obstruction`, so that with nothing in the way the two instruments cannot disagree.
+pub(crate) fn distance_margin(h_o: f64, h_t: f64, k: f64, k_hi: f64, dist: f64) -> Margin {
+	let reach = horizon_distance(h_o, k) + horizon_distance(h_t, k);
+	let reach_bent = horizon_distance(h_o, k_hi) + horizon_distance(h_t, k_hi);
+	let best_reach = reach.max(reach_bent);
+	Margin::new(
+		"Distance claimed against the farthest the top could be seen",
+		dist,
+		reach,
+		Unit::Kilometre,
+	)
+	.with_best_case(dist * reach / best_reach.max(1e-9), Unit::Kilometre)
 }
 
 pub(crate) fn spec() -> InstrumentSpec {
@@ -168,18 +186,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(1.0 - hidden / h_t).clamp(0.0, 1.0)
 	};
 	if dist > 0.0 {
-		// Light bends more in cold, still air than the usual coefficient says. A claim only breaks if
-		// it is beyond the reach at the top of the plausible range as well.
-		let best_reach = reach.max(reach_bent);
-		b.margin(
-			Margin::new(
-				"Distance claimed against the farthest the top could be seen",
-				dist,
-				reach,
-				Unit::Kilometre,
-			)
-			.with_best_case(dist * reach / best_reach.max(1e-9), Unit::Kilometre),
-		);
+		b.margin(distance_margin(h_o, h_t, k, k_hi, dist));
 		b.fact(Fact::new(
 			"hidden_height",
 			"Height of the object hidden behind the curve at the claimed distance",

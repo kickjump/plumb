@@ -1,17 +1,21 @@
-//! The eleven instruments. Each module documents its formulas and exposes `spec` and `run`.
+//! The fifteen instruments. Each module documents its formulas and exposes `spec` and `run`.
 
 pub mod blast_effects;
 pub mod booster_return;
 pub mod fall_ballistic;
+pub mod flow_capacity;
 pub mod launch_ascent;
 pub mod launch_delta_v;
 pub mod motion_travel;
 pub mod orbit_state;
 pub mod reentry_heating;
+pub mod route_time;
 pub mod sight_horizon;
+pub mod sight_obstruction;
 pub mod sound_arrival;
 mod stages;
 pub mod sun_shadow;
+pub mod timeline_order;
 
 use crate::input::InputSpec;
 use crate::input::Source;

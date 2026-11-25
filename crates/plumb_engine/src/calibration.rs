@@ -129,6 +129,7 @@ pub fn cases() -> Vec<Case> {
 	all.extend(entry_cases());
 	all.extend(fall_cases());
 	all.extend(blast_cases());
+	all.extend(ground_cases());
 	all
 }
 
@@ -851,6 +852,175 @@ fn blast_cases() -> Vec<Case> {
 				.with("claimed_window_distance", 10_000.0),
 			wiki("Kinney–Graham scaling (arXiv 2408.04078)", "TNT_equivalent"),
 			"A counterfactual: the blast of a kilogram falls to a window-breaking push within tens of metres.",
+		),
+	]
+}
+
+/// Events on the ground: a long drive, an evacuation, a far sight line and a pair of timestamps.
+fn ground_cases() -> Vec<Case> {
+	use InstrumentId::FlowCapacity;
+	use InstrumentId::RouteTime;
+	use InstrumentId::SightObstruction;
+	use InstrumentId::TimelineOrder;
+	// The 1971 Cannonball run: 4 608 km in 35 h 54 min.
+	let cannonball = |seconds: f64| {
+		Inputs::new()
+			.with("route_length", 4_608_000.0)
+			.with("time_available", seconds)
+			.with("mode", 4.0)
+			.with("road_type", 3.0)
+	};
+	let one_lane = |count: f64| {
+		Inputs::new()
+			.with("kind", 1.0)
+			.with("count", count)
+			.with("time_available", 3_600.0)
+			.with("lanes", 1.0)
+	};
+	// The 443 km sight line from Pic de Finestrelles to Pic Gaspard, with a ridge or with none.
+	let gaspard = |height: f64, at: f64| {
+		Inputs::new()
+			.with("observer_height", 2_827.7)
+			.with("target_height", 3_883.0)
+			.with("distance", 443_000.0)
+			.with("refraction_coefficient", 0.20)
+			.with("obstruction_height", height)
+			.with("obstruction_distance", at)
+	};
+	// The Chelyabinsk meteor's flash, about 03:20 UTC on 15 February 2013, and the shock wave that
+	// came after it. The sound had 49.8 km to cover (40 km along the ground from 29.7 km up), at best
+	// at 343.2 m/s, the speed of sound at 20 degrees Celsius.
+	let flash = epoch_seconds(2013, 2, 15, 3, 20, 33);
+	let wave = |gap: f64, uncertainty: f64| {
+		Inputs::new()
+			.with("first_time", flash)
+			.with("second_time", flash + gap)
+			.with("first_uncertainty", 1.0)
+			.with("second_uncertainty", uncertainty)
+			.with("min_gap", 49_800.0 / 343.2)
+	};
+	vec![
+		case(
+			"route-cannonball-1971",
+			RouteTime,
+			"Dan Gurney and Brock Yates drive a Ferrari Daytona from New York to Los Angeles in 35 h 54 min, 4 608 km",
+			Expectation::Consistent,
+			cannonball(129_240.0),
+			wiki(
+				"Wikipedia, Cannonball Baker Sea-to-Shining-Sea Memorial Trophy Dash: 35 hours 54 minutes to travel 2,863 miles (4,608 km), about 80 mph",
+				"Cannonball_Baker_Sea-to-Shining-Sea_Memorial_Trophy_Dash",
+			),
+			"The distance is the page's 4 608 km; the Ferrari Daytona page gives 2 876 miles (4 628 km) for the same run, a half percent more. The run was made at illegal speeds, so it needs 99% of the most an ordinary motorway journey averages (about 130 km/h): Strained, which counts as consistent.",
+		),
+		case(
+			"route-cannonball-too-fast",
+			RouteTime,
+			"The same drive said to have taken 20 hours",
+			Expectation::Breaks,
+			cannonball(72_000.0),
+			wiki(
+				"Wikipedia, Cannonball Run challenge: the record is 25 h 39 min",
+				"Cannonball_Run_challenge",
+			),
+			"A counterfactual: 64 m/s, above even the record for the route, 110 mph.",
+		),
+		case(
+			"route-cannonball-record",
+			RouteTime,
+			"The current record, 25 h 39 min for about 2 813 miles, set by Arne Toman, Doug Tabbutt and Dunadel Daryoush in May 2020",
+			Expectation::CantTell,
+			Inputs::new()
+				.with("route_length", 4_527_000.0)
+				.with("time_available", 92_340.0)
+				.with("mode", 4.0)
+				.with("road_type", 3.0),
+			wiki(
+				"Wikipedia, Cannonball Run challenge",
+				"Cannonball_Run_challenge",
+			),
+			"A real run that is faster than an ordinary journey: the check says it needs a record-level effort and cannot rule it out, which is the honest answer. (The record ceiling in the engine is this run, so it is not called impossible.)",
+		),
+		case(
+			"flow-evacuation-lane",
+			FlowCapacity,
+			"A lane of freeway in the Hurricane Katrina evacuation carries 1 919 vehicles in an hour",
+			Expectation::Consistent,
+			one_lane(1_919.0),
+			Source::new(
+				"Louisiana Transportation Research Center, Empirical Characterization of Mass Evacuation Traffic Flow: Baton Rouge recorded a lane flow of 1,919 vehicles per hour (read through a search summary, not the report)",
+				"https://www.ltrc.lsu.edu/pdf/2008/08-0930.PDF",
+			),
+			"Taken as one lane for one hour with no queue; the report's figure may be a flow rate over a shorter time. The instrument's default capacity, 2 300 vehicles per lane per hour, is the manual's freeway figure.",
+		),
+		case(
+			"flow-fifty-thousand-cars",
+			FlowCapacity,
+			"Fifty thousand cars said to have left by two lanes in an hour",
+			Expectation::Breaks,
+			one_lane(50_000.0).with("lanes", 2.0),
+			Source::new(
+				"Highway Capacity Manual, 7th ed.: a freeway lane passes at most 2 400 passenger cars per hour (read through a search summary)",
+				"https://nap.nationalacademies.org/resource/26432/Highway_Capacity_Manual_Edition_7.1_Chapters.pdf",
+			),
+			"A counterfactual: 25 000 cars per lane per hour against a capacity of about 2 400, one car every 0.14 seconds. There is no real, sourced case for people on foot in this table: the pedestrian figures were not calibrated against a measured evacuation.",
+		),
+		case(
+			"flow-crowd-through-a-door",
+			FlowCapacity,
+			"Five thousand people said to have left through a 3 m wide door in ten minutes",
+			Expectation::Breaks,
+			Inputs::new()
+				.with("kind", 2.0)
+				.with("count", 5_000.0)
+				.with("time_available", 600.0)
+				.with("width", 3.0),
+			Source::new(
+				"SFPE Handbook, hydraulic model: the greatest flow is about 1.3 persons per second per metre of effective width (read through a search summary)",
+				"https://www.thunderheadeng.com/docs/2026-2/pathfinder/appendices/technical-reference/sfpe/",
+			),
+			"A counterfactual: the door passes at most about 240 people a minute, and 5 000 in ten minutes needs 500.",
+		),
+		case(
+			"obstruction-gaspard-curve-only",
+			SightObstruction,
+			"Pic Gaspard photographed from Pic de Finestrelles, 443 km, with nothing but the curve of the Earth in the way",
+			Expectation::Consistent,
+			gaspard(0.0, 220_000.0),
+			wiki(
+				"Wikipedia, Pic Gaspard and Pic de Finestrelles: photographed on 16 July 2016 from 443 km",
+				"Pic_Gaspard",
+			),
+			"With no obstruction the instrument agrees with sight.horizon, which calls this case consistent at the top of the plausible bending of light (0.20): a sight line that needed unusually strong bending. Whether terrain was in the way is not given in the source.",
+		),
+		case(
+			"obstruction-gaspard-ridge",
+			SightObstruction,
+			"The same sight line with a 3 500 m ridge 50 km from the observer",
+			Expectation::Breaks,
+			gaspard(3_500.0, 50_000.0),
+			wiki("Wikipedia, Pic Gaspard", "Pic_Gaspard"),
+			"A counterfactual: the line of sight is only about 1 650 m above sea level 50 km out.",
+		),
+		case(
+			"timeline-chelyabinsk",
+			TimelineOrder,
+			"The Chelyabinsk meteor's shock wave is reported 2 min 40 s after its flash",
+			Expectation::Consistent,
+			wave(160.0, 17.0),
+			wiki(
+				"Wikipedia, Chelyabinsk meteor: the shock wave arrived 2 min 23 s to 2 min 57 s after the flash",
+				"Chelyabinsk_meteor",
+			),
+			"The gap is the midpoint of the published range, with half the range as the second time's uncertainty. The absolute time of the flash is about 03:20 UTC and does not matter: only the gap does. The least gap is the 49.8 km the sound had to cover at the speed of sound at 20 degrees Celsius.",
+		),
+		case(
+			"timeline-chelyabinsk-too-quick",
+			TimelineOrder,
+			"The same shock wave said to have arrived 40 s after the flash",
+			Expectation::Breaks,
+			wave(40.0, 2.0),
+			wiki("Wikipedia, Chelyabinsk meteor", "Chelyabinsk_meteor"),
+			"A counterfactual: the sound could not cover 49.8 km in 40 s.",
 		),
 	]
 }
