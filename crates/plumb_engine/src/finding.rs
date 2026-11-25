@@ -14,6 +14,17 @@
 //! | 0.90 or less | **Holds** |
 //! | not a finite number, or nothing was claimed to test | **Can't tell** |
 //!
+//! A margin may also carry a **best case** ([`Margin::with_best_case`]): what the claim would
+//! need if every cautious choice the model made were swapped for the most generous reading
+//! that is still physically honest. Such a margin only counts as breaking if even its best
+//! case is above 1. When the usual reading is above 1 but the best case fits, the model
+//! cannot separate "works" from "does not" within its own error, and the margin is
+//! **Can't tell**.
+//!
+//! Across margins, one that definitely breaks decides the verdict (nothing else can rescue
+//! it); otherwise a margin that cannot be judged makes the whole finding Can't tell;
+//! otherwise the worst margin decides.
+//!
 //! The verdict is about *consistency under the stated assumptions*. It is never a
 //! statement that something did or did not happen.
 
@@ -101,6 +112,14 @@ pub struct Margin {
 	pub required_text: String,
 	/// See `required_text`.
 	pub available_text: String,
+	/// What the claim would need under the most generous reading of the model's own cautious
+	/// choices, when the instrument supplies one. A margin with a best case is only
+	/// [`Verdict::Breaks`] when the best case is above `available` too.
+	#[serde(default)]
+	pub best_case_required: Option<f64>,
+	/// `best_case_required` written as a sentence piece, for display.
+	#[serde(default)]
+	pub best_case_text: Option<String>,
 }
 
 impl Margin {
@@ -117,7 +136,23 @@ impl Margin {
 			status: status_of(utilisation),
 			required_text: unit.show(required),
 			available_text: unit.show(available),
+			best_case_required: None,
+			best_case_text: None,
 		}
+	}
+
+	/// Attach the best case (see the module documentation). If the usual reading breaks but the
+	/// best case fits, the margin becomes [`Verdict::CantTell`].
+	#[must_use]
+	pub fn with_best_case(mut self, best_required: f64, unit: Unit) -> Self {
+		self.best_case_required = Some(best_required);
+		self.best_case_text = Some(unit.show(best_required));
+		if self.status == Verdict::Breaks
+			&& status_of(utilisation(best_required, self.available)) != Verdict::Breaks
+		{
+			self.status = Verdict::CantTell;
+		}
+		self
 	}
 }
 
@@ -149,22 +184,22 @@ pub fn status_of(u: f64) -> Verdict {
 	}
 }
 
-/// The one place where margins become a verdict: the worst margin decides.
-/// With no margins there is nothing to judge, so the answer is "can't tell".
+/// The one place where margins become a verdict. A margin that definitely breaks decides it:
+/// nothing else can rescue the claim. Otherwise a margin that cannot be judged makes the
+/// whole finding "can't tell", and otherwise the worst margin decides. With no margins there
+/// is nothing to judge, so the answer is "can't tell".
 pub fn judge(margins: &[Margin]) -> Verdict {
-	let mut worst: Option<Verdict> = None;
-	for m in margins {
-		match (m.status, worst) {
-			(Verdict::CantTell, _) => return Verdict::CantTell,
-			(s, None) => worst = Some(s),
-			(s, Some(w)) => {
-				if s.severity() > w.severity() {
-					worst = Some(s);
-				}
-			}
-		}
+	if margins.iter().any(|m| m.status == Verdict::Breaks) {
+		return Verdict::Breaks;
 	}
-	worst.unwrap_or(Verdict::CantTell)
+	if margins.iter().any(|m| m.status == Verdict::CantTell) {
+		return Verdict::CantTell;
+	}
+	margins
+		.iter()
+		.map(|m| m.status)
+		.max_by_key(|s| s.severity())
+		.unwrap_or(Verdict::CantTell)
 }
 
 /// Something that makes the claim hard.
@@ -368,6 +403,10 @@ impl FindingBuilder {
 				m.utilisation = 0.0;
 				m.status = Verdict::CantTell;
 			}
+			if m.best_case_required.is_some_and(|b| !b.is_finite()) {
+				m.best_case_required = None;
+				m.best_case_text = None;
+			}
 		}
 		for f in &mut self.facts {
 			f.low = f.low.filter(|v| v.is_finite());
@@ -443,6 +482,31 @@ mod tests {
 		assert_eq!(judge(&[a.clone(), b.clone()]), Verdict::Strained);
 		assert_eq!(judge(&[a, b, c]), Verdict::Breaks);
 		assert_eq!(judge(&[]), Verdict::CantTell);
+	}
+
+	#[test]
+	fn a_definite_break_is_not_rescued_by_a_margin_that_cannot_be_judged() {
+		let broken = Margin::new("a", 11.0, 10.0, Unit::Metre);
+		let unknown = Margin::new("b", f64::NAN, 10.0, Unit::Metre);
+		assert_eq!(judge(&[unknown.clone(), broken]), Verdict::Breaks);
+		assert_eq!(judge(&[unknown]), Verdict::CantTell);
+	}
+
+	#[test]
+	fn a_best_case_that_fits_turns_a_break_into_cant_tell() {
+		let m = Margin::new("a", 11.0, 10.0, Unit::Metre);
+		assert_eq!(m.status, Verdict::Breaks);
+		assert_eq!(
+			m.clone().with_best_case(9.5, Unit::Metre).status,
+			Verdict::CantTell
+		);
+		assert_eq!(
+			m.clone().with_best_case(10.5, Unit::Metre).status,
+			Verdict::Breaks
+		);
+		// A margin that fits is never changed by a best case.
+		let fine = Margin::new("a", 9.5, 10.0, Unit::Metre).with_best_case(5.0, Unit::Metre);
+		assert_eq!(fine.status, Verdict::Strained);
 	}
 
 	#[test]

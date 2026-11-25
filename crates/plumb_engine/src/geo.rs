@@ -70,6 +70,12 @@ pub enum GeometryRole {
 	Place,
 	/// A named moment on a path, such as staging.
 	Event,
+	/// A path through the air of something falling or thrown.
+	Fall,
+	/// The ground where something could land, as a circle.
+	Impact,
+	/// A ring around an explosion where the blast reaches a stated strength.
+	Blast,
 }
 
 /// A line through space and time.

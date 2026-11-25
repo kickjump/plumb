@@ -1,0 +1,131 @@
+#:schema https://leptoskit.dev/schemas/leptoskit.v0.schema.json
+
+schema_version = 0
+
+[app]
+name = "plumb"
+version = "0.1.0"
+default_platform = "web"
+platforms = [
+    "web",
+    "ios",
+    "android",
+    "macos",
+    "windows",
+    "linux",
+    "extension",
+]
+render = "ssr"
+
+[serve]
+address = "127.0.0.1"
+port = 3000
+probes = true
+
+[services.atlas]
+package = "plumb_atlas"
+
+[build]
+backend = true
+client_package = "plumb_app"
+features = []
+rustflags = []
+
+[bundle]
+optimize = "fast"
+split = true
+wasm_opt = true
+precompress = true
+
+[native]
+update_contract = "mobile-v1"
+plugins = [
+    "http",
+    "secure-store",
+    "passkeys",
+    "web-auth",
+]
+package_id = "io.github.ifiokjr.plumb"
+viewport_width = 390.0
+viewport_height = 844.0
+
+[native.plugin-options.http]
+origins = [
+    "http://localhost:3000",
+    "http://10.0.2.2:3000",
+]
+
+[codepush]
+enabled = false
+allow_http = false
+server = ""
+channel = "production"
+mandatory = false
+staging_dir = "codepush"
+public_keys = []
+
+[rpc]
+path = "/rpc"
+transports = ["json"]
+default_transport = "json"
+servers = []
+exclude = []
+include_internal = false
+targets = []
+
+[rpc.jobs]
+workers = 4
+poll_seconds = 5
+retention_days = 7
+
+[rpc.jobs.queues]
+
+[db]
+dialect = "sqlite"
+features = ["server"]
+migrations = "migrations"
+url_env = "DATABASE_URL"
+
+[auth]
+keys_env = "AUTH_ENCRYPTION_KEYS"
+idle_days = 14
+absolute_days = 90
+access_minutes = 15
+
+[extension]
+name = "plumb"
+browsers = [
+    "chromium",
+    "firefox",
+]
+
+[extension.popup]
+route = "/"
+
+[extension.background]
+events = ["runtime.message"]
+
+[extension.firefox]
+id = "plumb@example.com"
+data_collection = ["none"]
+
+[[plugins]]
+name = "router"
+leptos = false
+
+[plugins.options]
+dir = "plumb_app/src/routes"
+
+[lint]
+markup = "builder"
+clippy = true
+exclude = []
+
+[lint.rules]
+component_attribute = "deny"
+markup_style = "deny"
+redundant_view = "warn"
+spacer_view = "warn"
+children_last = "warn"
+image_label = "warn"
+color_literal = "allow"

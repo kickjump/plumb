@@ -6,20 +6,146 @@ Every finding reads "consistent or inconsistent under these assumptions", never 
 
 ## Status
 
-The project is being rebuilt on [LeptosKit](https://github.com/leptoskit/leptoskit) for the web, iOS, Android, HarmonyOS, macOS, Linux, Windows, and a browser extension. This commit is the clean base that the rebuild lands on.
+The [LeptosKit](https://github.com/leptoskit/leptoskit) workspace has a shared placeholder home, an SSR server, SQLite migrations, email-code sign-in and Chromium and Firefox extension builds. Product screens come later.
 
 ## Layout
 
-| Path       | What it holds                               |
-| ---------- | ------------------------------------------- |
-| `crates/`  | Library crates, added as the rebuild lands  |
-| `xtask/`   | Project tasks, run with `cargo xtask <task>` |
+| Path                                          | What it holds                                         |
+| --------------------------------------------- | ----------------------------------------------------- |
+| `plumb_app/`                                  | Shared UI, routes, account screens and extension code |
+| `src/`, `plumb_backend/`, `plumb_shared/`       | SSR server, backend and shared types                  |
+| `plumb_db/`, `migrations/`                     | SQLite schema and committed migrations                |
+| `android/`, `ios/`, `linux/`, `macos/`, `windows/` | Native host projects                            |
+| `web/`, `assets/`                             | Web entry point and styles                            |
+| `crates/`, `xtask/`                            | Project libraries and Cargo tasks                     |
+| `leptoskit.toml`, `monosecret.toml`              | Build configuration and secret declarations          |
 
 ## Develop
 
+Run these from the workspace root. On this Mac, use the mr boxington Cargo shim on `PATH`. Release web builds need Binaryen (`wasm-opt`) and esbuild on `PATH`.
+
 ```bash
+cargo xtask lk -- --version
+cargo xtask lk -- doctor --all
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo xtask --help
+cargo xtask lk -- lint --deny-warnings
+cargo xtask lk -- db check
+cargo xtask lk -- build --platform web --release
+cargo xtask lk -- build --platform extension
 ```
+
+Linux CI installs GTK 4 and ALSA development libraries. Run these after the LeptosKit lint, which prepares the Linux host's registrant. The excluded native crates need their own platform toolchains.
+
+```bash
+cargo clippy --locked --workspace --all-targets --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows -- -D warnings
+cargo test --locked --workspace --exclude plumb_android --exclude plumb_ios --exclude plumb_macos --exclude plumb_windows
+cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_globe --features plumb_globe/web
+```
+
+### Globe imagery
+
+Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+
+### Data and RPC
+
+A case is a versioned JSON document with its sources, claims, evidence matrix and
+unknowns. SQLite indexes its slug, ownership, visibility, title, location and
+event time. A write validates the document and refreshes the row metadata.
+Physics claims store their instrument, SI inputs and cited ranges. The server
+runs the current engine on each read. Evidence questions count as Can't tell.
+
+See [the case schema](plumb_shared/tests/case.schema.json) and the
+[test fixture](plumb_shared/tests/fixtures/harbour-sound.json) for the format.
+Register bundled files in [the bundled case list](plumb_shared/src/case.rs).
+After migrations, server startup publishes that list in one transaction. A
+changed file updates the existing public row by slug and preserves its ID.
+Identical files leave the row untouched. An owned slug stops the import. The
+same documents are embedded for offline clients. Refresh the schema snapshot
+with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
+
+All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+The generated Rust request types live under `plumb_backend::rpc`. Client
+builds can use that crate without its `server` feature. Other languages can
+use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
+return a continuation offset when another page is available.
+
+| Records | Operations | Access |
+| ------- | ---------- | ------ |
+| Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
+| Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
+| Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
+
+Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
+narrow the search, then measures and sorts by WGS 84 geodesic distance. The
+stored coordinates describe the subject of the question. The search point is
+used only for the query. A question can surface a case link while that case
+is public.
+
+The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
+or 600 signed-in calls per caller. Tighter limits on `ask_question` and
+`answer_question` would help curb public spam. A lower cap on case-list calls
+would limit expensive batches of physics evaluations if needed.
+
+### Local sign-in
+
+Set `AUTH_ENCRYPTION_KEYS` through a local Monosecret provider or in the ignored `.env`. Generate a development key once from the workspace root using Bash:
+
+```bash
+(umask 077; set -o noclobber; printf 'AUTH_ENCRYPTION_KEYS=%s:%s\n' \
+  "$(date +%Y-%m)" "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')" > .env)
+set -a
+. ./.env
+set +a
+cargo xtask lk -- dev --platform web
+```
+
+Open `/sign-in` for the email form. The debug server captures codes at `/_leptoskit/mail`. To serve a release locally, set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM` and run `monosecret run -- cargo xtask lk -- serve`. For a local SMTP catcher, use values such as `smtp://127.0.0.1:1025` and `plumb@example.test`. The server applies migrations to `plumb.sqlite3` by default. Tests and CI use no secrets.
+
+### Updating LeptosKit
+
+Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates the git declarations in `Cargo.toml` and refreshes `Cargo.lock` together. All host and app manifests inherit those declarations. `cargo xtask lk --revision` prints the revision used by the wrapper and CI. The next SDK invocation installs that CLI into `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<rev>/`.
+
+### Atlas service
+
+`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and immutable tile endpoints:
+
+- **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
+- **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
+- **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
+- **Raw response cache:** External HTTP responses are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`.
+
+```bash
+cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
+cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
+cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
+cargo xtask atlas coverage
+cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
+```
+
+### Native hosts
+
+`io.github.ifiokjr.plumb` is a placeholder package ID. Update it in `leptoskit.toml` and the Apple and Android host files when choosing the permanent ID. To restore the ignored Gradle wrapper JAR from the pinned CLI on a fresh checkout:
+
+```bash
+starter="$(mktemp -d)"
+cargo xtask lk -- new "$starter/plumb" --name plumb
+cp "$starter/plumb/android/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/
+```
+
+On macOS, select the Xcode SDK explicitly when building from a shell that does not already set `SDKROOT`.
+
+```bash
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo xtask lk -- build --platform macos
+```
+
+| Platform  | Scaffold                   | Verification on this Mac                                           |
+| --------- | -------------------------- | ------------------------------------------------------------------ |
+| Web       | SSR and Wasm hydration     | Served the release build and checked the home and account routes    |
+| iOS       | SwiftUI host               | Built an arm64 simulator app                                        |
+| Android   | Gradle and Kotlin host     | Built and inspected an arm64 debug APK                              |
+| macOS     | SwiftUI host               | Built and launched the native app                                   |
+| Windows   | Win32 host                 | Build requires Windows and MSVC                                     |
+| Linux     | GTK 4 host                 | GTK host checks run in Linux CI                                     |
+| Extension | Chromium and Firefox popup | Built both packages and passed the Chromium popup and worker checks |
+| HarmonyOS | Not started                | Experimental separate starter                                       |

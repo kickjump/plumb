@@ -15,6 +15,7 @@ use plumb_engine::Finding;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
 use plumb_engine::RobustnessRequest;
+use plumb_engine::analysis::UpstreamRequest;
 use plumb_engine::break_point;
 use plumb_engine::evaluate;
 use plumb_engine::geo::distance;
@@ -122,20 +123,25 @@ fn main() {
 	show(&back);
 
 	println!(
-		"\n## Try to break it: how light would the booster have to be for the return to stop breaking?"
+		"\n## Try to break it: how little propellant could the booster have left at staging before the return breaks?"
 	);
 	let bp = break_point(&BreakPointRequest {
 		instrument: InstrumentId::BoosterReturn,
 		inputs: back_inputs.clone(),
-		key: "stage1_dry_mass".to_owned(),
+		key: "propellant_at_staging".to_owned(),
 		goal: BreakGoal::Breaks,
 		reported: None,
-		plausible: ship.span("stage1_dry_mass"),
+		plausible: ship.span("propellant_at_staging"),
 	})
 	.expect("break point");
 	println!("  {}", bp.summary);
 
-	println!("\n## How much room does the physics leave? (booster return, 400 samples, seed 2026)");
+	println!(
+		"\n## How much room does the physics leave? (booster return after a sampled ascent, 400 samples, seed 2026)"
+	);
+	// Each sample flies the ascent first and carries its staging conditions, and the booster it
+	// shares with the return, forward, so the return is never asked about a staging that the
+	// ascent could not have produced.
 	let room = robustness(&RobustnessRequest {
 		instrument: InstrumentId::BoosterReturn,
 		inputs: Inputs::new(),
@@ -143,6 +149,26 @@ fn main() {
 		ranges: ship.ranges_for(InstrumentId::BoosterReturn),
 		samples: 400,
 		seed: 2026,
+		upstream: Some(UpstreamRequest {
+			instrument: InstrumentId::LaunchAscent,
+			inputs: Inputs::new().with("payload_mass", 44_000.0),
+			vary: Some(
+				[
+					"stage1_dry_mass",
+					"stage1_thrust_vac",
+					"stage1_isp_sl",
+					"stage1_isp_vac",
+					"stage2_dry_mass",
+					"stage2_thrust_vac",
+					"stage2_isp_vac",
+					"drag_coefficient",
+					"propellant_at_staging",
+				]
+				.map(str::to_owned)
+				.to_vec(),
+			),
+			ranges: ship.ranges_for(InstrumentId::LaunchAscent),
+		}),
 	})
 	.expect("robustness");
 	println!("  {}", room.summary);

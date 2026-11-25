@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API 0.7.62.11">
+<note>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</note>
+<meta osm_base="2026-11-25T08:22:51Z"/>
+
+<action type="modify">
+<old>
+  <way id="561982670" version="1" timestamp="2018-02-17T11:37:06Z" changeset="56438177">
+    <nd ref="1" lat="25.9879096" lon="-97.1869012"/>
+    <nd ref="2" lat="25.9878492" lon="-97.1867346"/>
+    <nd ref="3" lat="25.9877914" lon="-97.1867605"/>
+    <nd ref="4" lat="25.9878518" lon="-97.1869272"/>
+    <nd ref="1" lat="25.9879096" lon="-97.1869012"/>
+    <tag k="building" v="industrial"/>
+    <tag k="name" v="South Pad Shed"/>
+    <tag k="height" v="12 m"/>
+  </way>
+</old>
+<new>
+  <way id="561982670" version="2" timestamp="2019-06-15T14:00:00Z" changeset="71234567">
+    <nd ref="1" lat="25.9879200" lon="-97.1869100"/>
+    <nd ref="2" lat="25.9878492" lon="-97.1867346"/>
+    <nd ref="3" lat="25.9877914" lon="-97.1867605"/>
+    <nd ref="4" lat="25.9878518" lon="-97.1869272"/>
+    <nd ref="1" lat="25.9879200" lon="-97.1869100"/>
+    <tag k="building" v="industrial"/>
+    <tag k="name" v="South Pad Shed"/>
+    <tag k="height" v="18 m"/>
+    <tag k="building:levels" v="2"/>
+  </way>
+</new>
+</action>
+
+<action type="delete">
+<old>
+  <way id="561982671" version="1" timestamp="2018-02-17T11:37:06Z" changeset="56438177">
+    <nd ref="5" lat="25.9877184" lon="-97.1865884"/>
+    <nd ref="6" lat="25.9876927" lon="-97.1866009"/>
+    <nd ref="7" lat="25.9876492" lon="-97.1864900"/>
+    <nd ref="8" lat="25.9876749" lon="-97.1864775"/>
+    <nd ref="5" lat="25.9877184" lon="-97.1865884"/>
+    <tag k="building" v="industrial"/>
+  </way>
+</old>
+<new>
+  <way id="561982671" visible="false" version="2" timestamp="2019-12-28T22:45:25Z" changeset="78967223"/>
+</new>
+</action>
+
+<action type="create">
+  <way id="8000001" version="1" timestamp="2019-09-01T08:00:00Z" changeset="74000001">
+    <nd ref="10" lat="25.9972" lon="-97.1552"/>
+    <nd ref="11" lat="25.9972" lon="-97.1548"/>
+    <nd ref="12" lat="25.9968" lon="-97.1548"/>
+    <nd ref="13" lat="25.9968" lon="-97.1552"/>
+    <nd ref="10" lat="25.9972" lon="-97.1552"/>
+    <tag k="building" v="industrial"/>
+    <tag k="name" v="High Bay"/>
+    <tag k="height" v="81 m"/>
+  </way>
+</action>
+</osm>

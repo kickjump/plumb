@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "slug": "harbour-sound",
+  "title": "A sound at the harbour",
+  "summary": "Could we hear the ferry from the other side of the harbour?",
+  "prompt": {"kind": "question", "text": "Does the delay match the distance?"},
+  "illustrative": true,
+  "place": {"label": "Harbour entrance", "point": {"lat_deg": 0.0, "lon_deg": 0.0}},
+  "time": {"start": "2026-01-05T12:00:00Z", "end": null},
+  "sources": [
+    {
+      "id": "field-notes",
+      "kind": "measurement",
+      "url": "https://example.test/field-notes",
+      "title": "Field notes",
+      "site": "Harbour log",
+      "author": null,
+      "published_at": "2026-01-05T12:30:00Z",
+      "excerpt": "We heard the signal 8.7 seconds after seeing its flash.",
+      "retrieved_at": "2026-01-06T10:30:00Z",
+      "content_sha256": null
+    }
+  ],
+  "claims": [
+    {
+      "id": "sound-delay",
+      "statement": "The ferry's signal took 8.7 seconds to cross 3 km of water.",
+      "source_ids": ["field-notes"],
+      "place": {"label": "Harbour entrance", "point": {"lat_deg": 0.0, "lon_deg": 0.0}},
+      "time": {"start": "2026-01-05T12:00:00Z", "end": null},
+      "check": {"physics": {
+        "instrument": "sound.arrival",
+        "inputs": {
+          "air_temperature": 288.15,
+          "bearing_to_source": 0.0,
+          "delay": 8.7,
+          "delay_timing_tolerance": 0.1,
+          "distance": 3000.0,
+          "observer_latitude": 0.0,
+          "observer_longitude": 0.0,
+          "speed_uncertainty": 0.03,
+          "wind_along_path": 0.0
+        },
+        "assumptions": {
+          "air_temperature": {"reported": 288.15, "plausible": {"low": 268.15, "likely": 288.15, "high": 303.15}, "source_ids": ["field-notes"]},
+          "bearing_to_source": {"reported": null, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["field-notes"]},
+          "delay": {"reported": 8.7, "plausible": {"low": 8.6, "likely": 8.7, "high": 8.8}, "source_ids": ["field-notes"]},
+          "delay_timing_tolerance": {"reported": null, "plausible": {"low": 0.03, "likely": 0.1, "high": 0.3}, "source_ids": ["field-notes"]},
+          "distance": {"reported": 3000.0, "plausible": {"low": 2700.0, "likely": 3000.0, "high": 3300.0}, "source_ids": ["field-notes"]},
+          "observer_latitude": {"reported": 0.0, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["field-notes"]},
+          "observer_longitude": {"reported": 0.0, "plausible": {"low": 0.0, "likely": 0.0, "high": 0.0}, "source_ids": ["field-notes"]},
+          "speed_uncertainty": {"reported": null, "plausible": {"low": 0.01, "likely": 0.03, "high": 0.06}, "source_ids": ["field-notes"]},
+          "wind_along_path": {"reported": null, "plausible": {"low": -5.0, "likely": 0.0, "high": 5.0}, "source_ids": ["field-notes"]}
+        },
+        "dials": ["delay", "air_temperature", "distance"]
+      }}
+    },
+    {
+      "id": "ferry-signal",
+      "statement": "The ferry sounded the signal.",
+      "source_ids": ["field-notes"],
+      "place": {"label": "Outer harbour", "point": {"lat_deg": 0.027, "lon_deg": 0.0}},
+      "time": null,
+      "check": {"evidence": {
+        "question": "Which vessel signalled?",
+        "would_settle": "Time-stamped recordings showing the ferry and nearby boats."
+      }}
+    }
+  ],
+  "hypotheses": [
+    {"id": "ferry", "title": "Ferry signal", "description": "The sound came from the ferry."},
+    {"id": "shore", "title": "Shore signal", "description": "The sound came from the quay."}
+  ],
+  "evidence": [
+    {"text": "A flash preceded the sound.", "source_ids": ["field-notes"], "fits": {"ferry": "fits", "shore": "says_nothing"}}
+  ],
+  "unknowns": [
+    {"question": "Which vessel signalled?", "would_settle": "Synchronized recording", "held_by": ["Harbour office"], "claim_ids": ["ferry-signal"]}
+  ]
+}
