@@ -139,11 +139,16 @@ impl Renderer {
 						id,
 						Path {
 							points: &points,
-							style: stroke(*tone, 3.0),
-							dash: matches!(tone, Tone::Unknown | Tone::Context)
-								.then_some(dash(120_000.0)),
+							style: stroke(*tone, if *tone == Tone::Reported { 1.8 } else { 4.0 }),
+							dash: match tone {
+								Tone::PushedHolds | Tone::PushedStrained | Tone::PushedBreaks => {
+									Some(path_dash(points.as_slice()))
+								}
+								Tone::Unknown | Tone::Context => Some(dash(120_000.0)),
+								_ => None,
+							},
 							reveal: 1.0,
-							head: Some(stroke(*tone, 7.0)),
+							head: (*tone != Tone::Reported).then_some(stroke(*tone, 7.0)),
 							altitude_exaggeration: *altitude_scale,
 						},
 					);
@@ -334,23 +339,27 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 		if scene.world && narrow {
 			padding.top = 84.0;
 		}
-		if scene.world && scene.positions.len() <= 1 {
+		let centre = scene
+			.positions
+			.first()
+			.copied()
+			.unwrap_or(Position::new(26.0, -90.0, 0.0));
+		let nearby = scene.positions.iter().all(|position| {
+			(position.latitude - centre.latitude).abs() < 18.0
+				&& (position.longitude - centre.longitude).abs() < 18.0
+		});
+		if scene.world && nearby {
 			session.host.set_insets(plumb_globe::Insets {
 				left: padding.left,
 				top: padding.top,
 				right: padding.right,
 				bottom: padding.bottom,
 			});
-			let centre = scene
-				.positions
-				.first()
-				.copied()
-				.unwrap_or(Position::new(26.0, -90.0, 0.0));
 			globe.fly_to(
 				Position::new(
 					centre.latitude,
 					centre.longitude,
-					if narrow { 40_000_000.0 } else { 16_000_000.0 },
+					if narrow { 24_000_000.0 } else { 13_000_000.0 },
 				),
 				0.5,
 			);
@@ -370,19 +379,32 @@ impl From<Position> for plumb_globe::Position {
 
 fn stroke(tone: Tone, width: f32) -> StrokeStyle {
 	let core = match tone {
-		Tone::Holds => [0x86, 0xbd, 0xd9, 0xff],
-		Tone::Strained => [0xe3, 0xb3, 0x5c, 0xff],
-		Tone::Breaks => [0xf2, 0x8f, 0x69, 0xff],
+		Tone::Holds | Tone::PushedHolds => [0x7f, 0xa8, 0xd1, 0xff],
+		Tone::Strained | Tone::PushedStrained => [0xf2, 0xc9, 0x4c, 0xff],
+		Tone::Breaks | Tone::PushedBreaks => [0xf0, 0x85, 0x66, 0xff],
 		Tone::Unknown => [0xd2, 0xce, 0xc3, 0xff],
-		Tone::Reported => [0xf4, 0xf1, 0xe8, 0xff],
+		Tone::Reported => [0xff, 0xfa, 0xf0, 0xff],
 		Tone::Context => [0xc9, 0xcd, 0xd0, 0xff],
 	};
 	StrokeStyle {
 		core,
-		casing: [0x06, 0x08, 0x0a, 0xff],
+		casing: [0x1b, 0x16, 0x22, 0xe6],
 		width,
 		casing_width: 1.75,
 	}
+}
+
+fn path_dash(points: &[PathPoint]) -> Dash {
+	let length: f64 = points
+		.windows(2)
+		.map(|pair| {
+			pair[0]
+				.position
+				.to_ecef()
+				.distance(pair[1].position.to_ecef())
+		})
+		.sum();
+	dash((length / 14.0).max(1.0))
 }
 
 fn dash(length: f64) -> Dash {

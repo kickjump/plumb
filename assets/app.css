@@ -40,3 +40,24 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 #plumb-layout:has(#plumb-investigation) {
 	background: transparent;
 }
+
+[data-testid="plumb-ink-layer"] {
+	pointer-events: none;
+}
+
+:where(button, a, input, [tabindex]):focus-visible {
+	outline: 2px solid #7a695f;
+	outline-offset: 2px;
+}
+
+[data-lk-appearance="dark"] :where(button, a, input, [tabindex]):focus-visible {
+	outline-color: #f1e8d8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#plumb-investigation *,
+	[data-testid="kit"] * {
+		animation-duration: 0s !important;
+		transition-duration: 0s !important;
+	}
+}

@@ -405,7 +405,18 @@ impl DialState {
 	/// The current value as people read it.
 	#[must_use]
 	pub fn value_text(&self) -> String {
-		self.spec.format(self.value)
+		if self.spec.same(self.value, self.spec.snap(self.value))
+			|| self.spec.same(self.value, self.spec.reported)
+		{
+			self.spec.format(self.value)
+		} else {
+			let shown = self.spec.display(self.value);
+			if self.spec.unit.symbol.is_empty() {
+				shown.to_string()
+			} else {
+				format!("{shown} {}", self.spec.unit.symbol)
+			}
+		}
 	}
 
 	/// Sets the value, kept inside the hard range, without snapping. Returns whether it changed.

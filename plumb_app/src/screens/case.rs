@@ -16,6 +16,7 @@ use crate::routes::CaseRoute;
 use crate::routes::ClaimRoute;
 use crate::routes::Navigation;
 use crate::routes::Route;
+use crate::ui::bob::Lean;
 use crate::ui::bob::PlumbBob;
 use crate::ui::claim_row::ClaimRow;
 use crate::ui::claim_row::ClaimRowModel;
@@ -26,7 +27,7 @@ use crate::ui::controls::PillGroup;
 use crate::ui::controls::PillOption;
 use crate::ui::evidence_matrix::EvidenceMatrix;
 use crate::ui::evidence_matrix::EvidenceRow;
-use crate::ui::investigation::BobStrip;
+use crate::ui::investigation::BobRod;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::Caption;
 use crate::ui::investigation::CopyText;
@@ -230,9 +231,10 @@ fn CaseScreen(
 		let finding = detail.findings.get(&claim.id);
 		let verdict = finding.map_or(Verdict::CantTell, |finding| finding.verdict);
 		if globe_ready {
-			globe::add_pin(&mut map, &claim.place);
+			let offset = globe::add_pin(&mut map, &claim.place);
 			pins.push(MapPin(
 				globe::pin_id(0),
+				offset,
 				(index + 1).to_string(),
 				claim.statement.clone(),
 				verdict,
@@ -316,16 +318,22 @@ fn CaseScreen(
 		for (index, claim) in document.claims.iter().enumerate() {
 			let finding = detail.findings.get(&claim.id);
 			let verdict = finding.map_or(Verdict::CantTell, |finding| finding.verdict);
-			verdicts.push(verdict);
+			verdicts.push((
+				verdict,
+				finding
+					.and_then(|finding| finding.margins.first())
+					.map(|margin| Lean::from_utilisation(margin.utilisation)),
+			));
 			counts.add(verdict);
 			let open = open_claim(claim.id.clone());
 			if globe_ready {
-				globe::add_pin(&mut map, &claim.place);
+				let offset = globe::add_pin(&mut map, &claim.place);
 				if let Some(finding) = finding {
 					globe::add_finding(&mut map, finding);
 				}
 				pins.push(MapPin(
 					globe::pin_id(index),
+					offset,
 					(index + 1).to_string(),
 					claim.statement.clone(),
 					verdict,
@@ -398,7 +406,7 @@ fn CaseScreen(
 fn CaseHead(
 	document: &CaseDocument,
 	counts: VerdictCounts,
-	verdicts: Vec<Verdict>,
+	verdicts: Vec<(Verdict, Option<Lean>)>,
 	tab: Tab,
 	open_tab: impl Fn(Tab) + Send + Sync + 'static,
 ) -> Element {
@@ -411,17 +419,9 @@ fn CaseHead(
 	}
 	View()
 		.class("gap-2")
-		.child(
-			View()
-				.class("flex-row items-start gap-3")
-				.child(
-					View()
-						.class("flex-1 gap-1")
-						.child(Title(document.title.clone()))
-						.child(CopyText(document.summary.clone())),
-				)
-				.child(BobStrip(verdicts)),
-		)
+		.child(Title(document.title.clone()))
+		.child(CopyText(document.summary.clone()))
+		.child(BobRod(verdicts))
 		.child(Caption(counts))
 		.child(PillGroup(
 			"Case sections".into(),

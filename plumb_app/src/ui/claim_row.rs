@@ -14,6 +14,8 @@ use super::bob::PlumbBob;
 use super::controls::Skeleton;
 use super::icon::Glyph;
 use super::icon::Icon;
+use super::ink;
+use super::lettering;
 use super::theme::Step;
 use super::theme::Tone;
 use super::theme::Weight;
@@ -69,15 +71,16 @@ impl ClaimRowModel {
 fn ring(number: u32, verdict: Verdict) -> Element {
 	let look = style(verdict);
 	View()
-		.class(classes(&[
-			"items-center justify-center w-7 h-7 mt-0.5 border-2 rounded-[14px]",
-			look.colour.border,
-		]))
+		.class("relative items-center justify-center w-[30px] h-[30px]")
 		.aria_hidden(true)
-		.child(Text(number.to_string()).class(classes(&[
-			"text-[13px] leading-4 font-bold",
-			look.colour.text,
-		])))
+		.child(ink::ellipse(
+			30.0,
+			30.0,
+			ink::tone(look.colour),
+			None,
+			i64::from(number),
+		))
+		.child(lettering::lettering(number.to_string(), 17, look.colour))
 }
 
 /// A checked claim as a row. Pressing it opens the claim. Put a [`Divider`](super::controls::Divider)

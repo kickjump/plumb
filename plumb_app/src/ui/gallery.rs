@@ -224,6 +224,32 @@ fn thrust_to_weight(thrust_newtons: f64) -> f64 {
 }
 
 /// What the live readout makes of the thrust dial.
+fn chart_example() -> Element {
+	use leptoskit_skribble::charts::ChartTheme;
+	use leptoskit_skribble::charts::LineSeries;
+	use leptoskit_skribble::charts::WiredLineChart;
+
+	use super::ink;
+
+	WiredLineChart::builder()
+		.series(LineSeries::Values(vec![8.0, 6.0, 4.0, 1.0, -2.0]))
+		.width(280.0)
+		.height(102.0)
+		.seed(43)
+		.theme(ChartTheme {
+			background: ink::THEME.paper(),
+			foreground: ink::THEME.ink(),
+			grid: ink::tone(color::LINE),
+			rise: ink::THEME.ink(),
+			fall: ink::THEME.ink(),
+			roughness: 0.9,
+			stroke_width: ink::CONTROL,
+			..ChartTheme::SKRIBBLE
+		})
+		.label("Illustrative time margin in seconds")
+		.build()
+}
+
 fn live_readout(dial: &DialState) -> ReadoutModel {
 	let twr = thrust_to_weight(dial.value());
 	// The weight the engines must beat, over the lift they make: the engine's utilisation.
@@ -1000,7 +1026,7 @@ pub fn Gallery() -> Element {
 							View()
 								.class("flex-row items-center gap-3")
 								.child(PlumbBob(Verdict::Holds, 40, None))
-								.child(text("Plumb UI kit", Step::X2l, Weight::Bold, Tone::Ink)),
+								.child(super::lettering::lettering("Plumb UI kit".into(), 32, color::INK)),
 						)
 						.child(text(
 							"Every component in every state. Every number here is illustrative sample data, not a verified fact about any flight.",
@@ -1017,13 +1043,18 @@ pub fn Gallery() -> Element {
 				))
 				.child(section(
 					"Type, radius, spacing, motion",
-					"The system font only, with no letter spacing. Hierarchy comes from size, weight and the three inks.",
+					"Skribble lettering names and measures things. System type carries sentences and controls.",
 					vec![type_scale(), radii_and_space(), motion_table()],
 				))
 				.child(section(
 					"Plumb bob",
-					"Above 48 px the lean is continuous and the arc shows the swing. At 48 px and below it snaps to four silhouettes. At 24 px it never stands alone: it sits in a chip with the word.",
+					"The same peg, string and weight at every size. The limit tick is one full measure and the dashed plumb bob records uncertainty.",
 					vec![bobs(), specimen("Lean for a margin's utilisation, from the engine's own bands", lean_ladder())],
+				))
+				.child(section(
+					"Chart",
+					"Illustrative time margin in seconds.",
+					vec![chart_example()],
 				))
 				.child(section(
 					"Verdict chip",

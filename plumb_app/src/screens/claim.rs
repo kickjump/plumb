@@ -326,6 +326,12 @@ impl Play {
 		if let Some(value) = value {
 			dial.update(|dial| dial.set_preset_value(value));
 			self.changed();
+			if kind == PresetKind::Flip {
+				let value = dial.with_untracked(DialState::value_text);
+				self.search.update(|search| {
+					search.message = Some(format!("The computed crossing is at {value}."));
+				});
+			}
 		} else {
 			self.search.update(|search| {
 				search.active = None;
@@ -424,6 +430,7 @@ pub(super) fn physics_claim(
 	let search = play.search.get();
 	let goal = Goal::for_verdict(baseline.verdict);
 	let dials = play.dials.iter().map(Get::get).collect::<Vec<_>>();
+	let rulers = claim_rulers(key, &play, &dials, run.updating);
 	let current = run.finding.as_ref().unwrap_or(baseline);
 	let mut headline = View()
 		.class("gap-2")
@@ -432,7 +439,7 @@ pub(super) fn physics_claim(
 		if run.inputs != check.inputs {
 			globe::add_reported_paths(map, baseline);
 		}
-		globe::add_finding(map, current);
+		globe::add_claim_finding(map, current, run.inputs != check.inputs);
 	}
 	if run.updating {
 		headline = headline.child(Status("Checking these settings…"));
@@ -497,7 +504,15 @@ pub(super) fn physics_claim(
 			});
 		}
 	};
-	if run.finding.is_ok() {
+	let moved = dials.iter().any(DialState::is_moved);
+	if moved {
+		let reported = readout(goal, baseline, &[], document, claim);
+		headline = headline.child(crate::ui::readout::ReportedFinding(
+			reported.verdict,
+			reported.metric,
+		));
+	}
+	if run.finding.is_ok() && (!moved || !run.updating) {
 		headline = headline.child(Readout(
 			readout(goal, current, &dials, document, claim),
 			on_save,
@@ -557,6 +572,8 @@ pub(super) fn physics_claim(
 					"Holds here"
 				},
 				searching: false,
+				ruler: rulers.get(index).cloned(),
+				verdict: (!run.updating).then_some(current.verdict),
 			};
 			let visibility = if index == active {
 				""
@@ -631,6 +648,35 @@ pub(super) fn physics_claim(
 		Caption(count),
 	]));
 	(headline, body)
+}
+
+fn claim_rulers(
+	key: (&String, &String),
+	play: &Play,
+	dials: &[DialState],
+	updating: bool,
+) -> Vec<crate::ui::dial::Ruler> {
+	#[cfg(all(
+		target_arch = "wasm32",
+		feature = "hydrate",
+		not(feature = "extension")
+	))]
+	return super::ruler::rulers(
+		(key.0.as_str(), key.1.as_str()),
+		play.instrument,
+		&play.inputs(),
+		dials,
+		updating,
+	);
+	#[cfg(not(all(
+		target_arch = "wasm32",
+		feature = "hydrate",
+		not(feature = "extension")
+	)))]
+	{
+		let _ = (key, play, updating);
+		vec![crate::ui::dial::Ruler::unavailable(); dials.len()]
+	}
 }
 
 fn readout(

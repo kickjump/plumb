@@ -5,12 +5,15 @@ use plumb_engine::Verdict;
 use plumb_shared::case::EventTime;
 use plumb_shared::records::CaseSummary;
 
+use super::bob::Lean;
 use super::bob::PlumbBob;
 use super::claim_row::ClaimRowSkeleton;
 use super::controls::ActionButton;
 use super::controls::ButtonKind;
 use super::icon::Glyph;
 use super::icon::Icon;
+use super::ink;
+use super::lettering;
 use super::sheet::Detent;
 use super::sheet::SurfaceContent;
 use super::sheet::floating;
@@ -52,7 +55,7 @@ fn globe_status() -> Option<Element> {
 #[component]
 fn GlobeStatus(message: &'static str) -> Element {
 	Status(message).id("plumb-globe-status").class(classes(&[
-		"absolute top-36 left-4 right-4 min-[760px]:left-[472px]",
+		"absolute top-36 left-4 right-4 min-[760px]:left-[492px]",
 		Step::Sm.class(),
 		color::ON_GLOBE.text,
 	]))
@@ -60,20 +63,12 @@ fn GlobeStatus(message: &'static str) -> Element {
 
 #[component]
 pub fn Title(text: String) -> Element {
-	Heading(1, text).class(classes(&[
-		Step::Xl.class(),
-		Weight::Bold.class(),
-		Tone::Ink.class(),
-	]))
+	lettering::heading(text, 26, 1)
 }
 
 #[component]
 pub fn ClaimTitle(text: String) -> Element {
-	Heading(1, text).class(classes(&[
-		Step::Base.class(),
-		Weight::Semibold.class(),
-		Tone::Ink.class(),
-	]))
+	lettering::heading(text, 23, 1)
 }
 
 #[component]
@@ -90,11 +85,7 @@ pub fn Caption(text: String) -> Element {
 pub fn Section(title: String, items: Vec<Element>) -> Element {
 	View()
 		.class("gap-1")
-		.child(Heading(2, title).class(classes(&[
-			Step::Sm.class(),
-			Weight::Bold.class(),
-			Tone::Ink.class(),
-		])))
+		.child(lettering::heading(title, 21, 2).child(ink::rod(ink::seed("heading"), 210.0)))
 		.children(items)
 }
 
@@ -152,59 +143,67 @@ pub fn CaseCard(case: CaseSummary, open: impl Fn() + Send + Sync + 'static) -> E
 	.into_iter()
 	.flat_map(|(verdict, count)| std::iter::repeat_n(verdict, count as usize))
 	.collect();
+	let seed = ink::seed(&case.slug);
 	Pressable(case.title.clone())
 		.class(classes(&[
-			"gap-1 p-3 border",
-			Radius::Lg.class(),
-			color::LINE.border,
+			"relative gap-2 p-3",
+			color::SURFACE.bg,
 			color::SURFACE_2.active_bg,
 		]))
 		.on_press(open)
-		.child(
-			View()
-				.class("flex-row items-start justify-between gap-2")
-				.child(Text(case.title).class(classes(&[
-					"flex-1",
-					Step::Base.class(),
-					Weight::Semibold.class(),
-					Tone::Ink.class(),
-				])))
-				.child(BobStrip(verdicts)),
-		)
+		.child(ink::frame(400.0, 100.0, ink::NOTE, seed, None))
+		.child(lettering::lettering(case.title, 25, color::INK))
 		.child(CopyText(case.summary))
 		.child(Caption(case.place.label))
+		.child(BobStrip(verdicts))
 }
 
 #[component]
 pub fn MapPin(
 	id: String,
+	offset: [f64; 2],
 	label: String,
 	name: String,
 	verdict: Verdict,
 	open: impl Fn() + Send + Sync + 'static,
 ) -> Element {
-	let colour = verdict::style(verdict).colour;
+	let claim = label.bytes().all(|byte| byte.is_ascii_digit());
+	let seed = ink::seed(&id);
+	let marker = if claim {
+		let fill = if verdict == Verdict::CantTell {
+			ink::THEME.paper()
+		} else {
+			ink::tone(verdict::style(verdict).wash)
+		};
+		View()
+			.class("relative w-8 h-8 items-center justify-center")
+			.child(ink::ellipse(
+				32.0,
+				32.0,
+				ink::tone(color::SLATE),
+				Some(fill),
+				seed,
+			))
+			.child(lettering::lettering(label, 17, color::SWIPE_INK))
+	} else {
+		View()
+			.class("relative min-h-8 items-center justify-center px-3")
+			.child(ink::frame(
+				160.0,
+				32.0,
+				ink::NOTE,
+				seed,
+				Some(ink::THEME.paper()),
+			))
+			.child(lettering::lettering(label, 16, color::INK))
+	};
 	Pressable(name)
 		.id(id)
 		.test_id("map-pin")
-		.class(classes(&[
-			"absolute left-0 top-0 min-w-11 min-h-11 items-center justify-center",
-		]))
+		.class("absolute left-0 top-0 min-w-11 min-h-11 items-center")
 		.on_press(open)
-		.child(
-			View()
-				.class(classes(&[
-					"min-w-7 h-7 px-2 border-2 items-center justify-center",
-					Radius::pill(28).as_str(),
-					&format!("border-[{}]", colour.night),
-					color::SLATE.bg,
-				]))
-				.child(Text(label).class(classes(&[
-					Step::Xs.class(),
-					Weight::Bold.class(),
-					color::ON_GLOBE.text,
-				]))),
-		)
+		.child(marker)
+		.child(ink::pin_stem(offset))
 }
 
 #[component]
@@ -215,7 +214,7 @@ pub fn MomentStamp(
 	detent: Detent,
 ) -> Element {
 	let position = if wide_panel {
-		"min-[760px]:left-[652px]"
+		"min-[760px]:left-[662px]"
 	} else {
 		"min-[760px]:left-[472px]"
 	};
@@ -241,13 +240,12 @@ pub fn MomentStamp(
 	);
 	View()
 		.class(classes(&[
-			"absolute top-20 left-3 px-3 py-2 border flex-row items-center gap-2 min-[760px]:top-4",
+			"absolute top-20 left-3 px-3 py-2 flex-row items-center gap-2 min-[760px]:top-6",
 			position,
 			phone,
-			Radius::Xl.class(),
 			color::SURFACE.bg,
-			color::RIM.border,
 		]))
+		.child(ink::frame(240.0, 72.0, ink::NOTE, 72, None))
 		.child(Icon(Glyph::Clock, 20, Tone::Ink2))
 		.child(
 			View()
@@ -260,4 +258,37 @@ pub fn MomentStamp(
 				.child(Caption(place))
 				.child(Caption("Globe imagery · July 2004".into())),
 		)
+}
+
+#[component]
+pub fn BobRod(findings: Vec<(Verdict, Option<Lean>)>) -> Element {
+	View().class("gap-1").child(ink::rod(493, 270.0)).child(
+		View()
+			.class("flex-row flex-wrap gap-x-2 gap-y-1")
+			.children(findings.into_iter().map(|(verdict, lean)| {
+				View()
+					.class("items-center")
+					.child(PlumbBob(verdict, 32, lean))
+					.child(verdict::verdict_chip(verdict, false, false))
+			})),
+	)
+}
+
+#[component]
+pub fn CatalogueNote(text: String) -> Element {
+	View()
+		.class(classes(&["px-3 py-2", color::SURFACE.bg]))
+		.child(CopyText(text))
+}
+
+#[component]
+pub fn PaperSwitch() -> Element {
+	use super::theme::Mode;
+	let (label, next) = match Mode::current() {
+		Mode::Paper => ("Use dark paper", Mode::Night),
+		Mode::Night => ("Use light paper", Mode::Paper),
+	};
+	ActionButton(label.into(), ButtonKind::Secondary, true, move || {
+		next.apply()
+	})
 }

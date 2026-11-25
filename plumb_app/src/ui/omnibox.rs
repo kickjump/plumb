@@ -16,7 +16,7 @@ use plumb_engine::Verdict;
 use super::bob::PlumbBob;
 use super::icon::Glyph;
 use super::icon::Icon;
-use super::theme::Radius;
+use super::ink;
 use super::theme::Step;
 use super::theme::Tone;
 use super::theme::Weight;
@@ -152,15 +152,16 @@ pub fn Omnibox(
 
 	let frame = View()
 		.class(classes(&[
-			"flex-row items-center min-h-14 px-1 gap-1 border",
-			Radius::X2l.class(),
+			"relative flex-row items-center min-h-[52px] px-1 gap-1",
 			color::SURFACE.bg,
-			if floating {
-				color::RIM.border
-			} else {
-				color::LINE.border
-			},
 		]))
+		.child(ink::frame(
+			390.0,
+			52.0,
+			ink::CONTROL,
+			if floating { 154 } else { 155 },
+			None,
+		))
 		.test_id("omnibox");
 
 	let filter = matches!(&mode, OmniboxMode::Filter { .. });

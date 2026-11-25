@@ -22,7 +22,7 @@
 use leptoskit::prelude::*;
 
 use super::controls::Divider;
-use super::theme::Radius;
+use super::ink;
 use super::theme::Timing;
 use super::theme::classes;
 use super::theme::color;
@@ -89,6 +89,8 @@ pub struct SurfaceContent {
 	pub head: Option<Element>,
 	/// The body, in a scroll view.
 	pub body: Element,
+	/// Separate slips on the desktop home screen.
+	pub loose: bool,
 }
 
 impl SurfaceContent {
@@ -99,7 +101,14 @@ impl SurfaceContent {
 			omnibox: None,
 			head: None,
 			body,
+			loose: false,
 		}
+	}
+
+	/// Shows the desktop home catalogue as separate slips.
+	pub fn loose(mut self) -> Self {
+		self.loose = true;
+		self
 	}
 
 	/// With an omnibox.
@@ -140,13 +149,19 @@ fn inner(head: Option<Element>, body: Element, head_top: &str) -> Vec<Element> {
 
 /// The box: `surface`, a 1 px `rim` border, radius 24.
 fn card(extra: &str) -> Element {
-	View().class(classes(&[
-		"flex-col overflow-hidden border",
-		Radius::X3l.class(),
-		color::SURFACE.bg,
-		color::RIM.border,
-		extra,
-	]))
+	View()
+		.class(classes(&[
+			"flex-col overflow-hidden",
+			color::SURFACE.bg,
+			extra,
+		]))
+		.child(ink::frame(
+			450.0,
+			720.0,
+			ink::SHEET,
+			ink::seed("investigation slip"),
+			None,
+		))
 }
 
 /// The omnibox over a phone's sheet: 12 px from each side, below the top inset.
@@ -189,6 +204,7 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 		omnibox,
 		head,
 		body,
+		..
 	} = content;
 	let layer = View()
 		.class(classes(&[
@@ -203,6 +219,7 @@ fn sheet_parts(detent: RwSignal<Detent>, content: SurfaceContent, extra: &str) -
 				omnibox: None,
 				head,
 				body,
+				loose: false,
 			},
 		));
 	omnibox
@@ -224,10 +241,37 @@ pub fn sheet(detent: RwSignal<Detent>, content: SurfaceContent) -> Fragment {
 }
 
 /// The panel, with `extra` classes on its root.
+fn home_panel(content: SurfaceContent, extra: &str) -> Element {
+	use plumb_engine::Verdict;
+
+	use super::bob::PlumbBob;
+	use super::lettering;
+
+	View()
+		.class(format!("absolute left-6 top-6 bottom-6 w-[450px] {extra}"))
+		.test_id("panel")
+		.child(
+			View()
+				.class("flex-row items-center gap-3 pb-4")
+				.child(PlumbBob(Verdict::CantTell, 34, None))
+				.child(lettering::lettering("Plumb".into(), 38, color::ON_GLOBE)),
+		)
+		.children(content.omnibox)
+		.child(
+			ScrollView()
+				.class("flex-1")
+				.test_id("surface-body")
+				.child(content.body),
+		)
+}
+
 fn panel(content: SurfaceContent, wide: bool, extra: &str) -> Element {
-	let width = if wide { "w-[620px]" } else { "w-[440px]" };
+	if content.loose {
+		return home_panel(content, extra);
+	}
+	let width = if wide { "w-[620px]" } else { "w-[450px]" };
 	let mut panel =
-		card(&format!("absolute left-4 top-4 bottom-4 {width} {extra}")).test_id("panel");
+		card(&format!("absolute left-6 top-6 bottom-6 {width} {extra}")).test_id("panel");
 	if let Some(omnibox) = content.omnibox {
 		panel = panel.child(View().class("m-3").child(omnibox));
 	}
@@ -391,13 +435,13 @@ mod tests {
 	}
 
 	#[test]
-	fn the_panel_docks_left_at_440_and_holds_the_omnibox_inside() {
+	fn the_panel_docks_left_at_450_and_holds_the_omnibox_inside() {
 		let _owner = crate::ui::testing::owner();
 		let tester = WidgetTester::new(screen(|| one(Panel(content(), false))), 1440.0, 900.0)
 			.expect("the panel lays out");
 		let panel = tester.find(&Finder::test_id("panel")).expect("panel");
-		assert!((panel.frame.x - 16.0).abs() < 0.5 && (panel.frame.y - 16.0).abs() < 0.5);
-		assert!((panel.frame.width - 440.0).abs() < 0.5, "{:?}", panel.frame);
+		assert!((panel.frame.x - 24.0).abs() < 0.5 && (panel.frame.y - 24.0).abs() < 0.5);
+		assert!((panel.frame.width - 450.0).abs() < 0.5, "{:?}", panel.frame);
 		assert!(
 			(panel.frame.height - 868.0).abs() < 0.5,
 			"16 px from top and bottom"
@@ -499,7 +543,7 @@ pub(crate) fn globe_insets(
 
 	if width >= f64::from(PANEL_FROM) {
 		return Insets {
-			left: if wide_panel { 652.0 } else { 472.0 },
+			left: if wide_panel { 662.0 } else { 492.0 },
 			top: 64.0,
 			right: 28.0,
 			bottom: 24.0,
