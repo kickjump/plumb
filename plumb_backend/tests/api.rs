@@ -596,6 +596,16 @@ async fn rejected_inputs_name_the_invalid_fields() {
 	}
 }
 
+/// The fixture's row, whatever else the bundle has published.
+async fn fixture_row(server: &Server) -> Case {
+	Case::query()
+		.filter(|row| row.slug.eq("harbour-sound"))
+		.first(&server.db)
+		.await
+		.unwrap()
+		.expect("the fixture case is published")
+}
+
 #[tokio::test]
 async fn the_bundle_is_idempotent_and_updates_existing_rows() {
 	let server = Server::start().await;
@@ -606,11 +616,11 @@ async fn the_bundle_is_idempotent_and_updates_existing_rows() {
 	plumb_backend::publish_cases(&server.db, vec![document.clone()])
 		.await
 		.unwrap();
-	let original = Case::query().one(&server.db).await.unwrap();
+	let original = fixture_row(&server).await;
 	plumb_backend::publish_cases(&server.db, vec![document.clone()])
 		.await
 		.unwrap();
-	let same = Case::query().one(&server.db).await.unwrap();
+	let same = fixture_row(&server).await;
 	assert_eq!(original.id, same.id);
 	assert_eq!(original.updated_at, same.updated_at);
 	assert_eq!(same.document.0, document);
@@ -623,7 +633,7 @@ async fn the_bundle_is_idempotent_and_updates_existing_rows() {
 	plumb_backend::publish_cases(&server.db, vec![updated.clone()])
 		.await
 		.unwrap();
-	let changed = Case::query().one(&server.db).await.unwrap();
+	let changed = fixture_row(&server).await;
 	assert_eq!(changed.id, original.id);
 	assert_eq!(changed.created_at, original.created_at);
 	assert_eq!(changed.document.0, updated);
@@ -640,5 +650,10 @@ async fn the_bundle_is_idempotent_and_updates_existing_rows() {
 		.await
 		.unwrap_err();
 	assert!(error.to_string().contains("summary"), "{error}");
-	assert_eq!(Case::query().count(&server.db).await.unwrap(), 1);
+	// The bundled cases and the fixture; the failed batch left nothing behind.
+	let bundled = plumb_shared::case::bundled_cases().unwrap().len();
+	assert_eq!(
+		Case::query().count(&server.db).await.unwrap(),
+		u64::try_from(bundled + 1).unwrap()
+	);
 }
