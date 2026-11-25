@@ -8,5 +8,5 @@ use leptoskit::prelude::component;
 /// Fills the available viewport behind the active route.
 #[component]
 pub fn Layout(children: Children) -> Element {
-	View().class("min-h-screen flex-1 bg-slate-950").children(children)
+	View().id("plumb-layout").class("min-h-screen flex-1 bg-slate-950").children(children)
 }

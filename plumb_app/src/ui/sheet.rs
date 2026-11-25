@@ -487,3 +487,32 @@ mod tests {
 		assert_ne!(head.kind, NativeKind::ScrollView);
 	}
 }
+
+/// Pixel bounds the globe can use without drawing essential points beneath a surface.
+#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
+pub(crate) fn globe_insets(
+	[width, height]: [f64; 2],
+	detent: Detent,
+	wide_panel: bool,
+) -> crate::globe::Insets {
+	use crate::globe::Insets;
+
+	if width >= f64::from(PANEL_FROM) {
+		return Insets {
+			left: if wide_panel { 652.0 } else { 472.0 },
+			top: 64.0,
+			right: 28.0,
+			bottom: 24.0,
+		};
+	}
+	Insets {
+		top: 172.0,
+		bottom: match detent {
+			Detent::Peek => 210.0,
+			Detent::Half => height * 0.54 + 8.0,
+			Detent::Tall | Detent::Full => height * 0.64 + 8.0,
+		},
+		left: 24.0,
+		right: 24.0,
+	}
+}

@@ -472,6 +472,13 @@ impl DialState {
 		}
 	}
 
+	/// Applies a searched crossing, widening the display if it lies past the current ends.
+	pub fn set_preset_value(&mut self, value: f64) {
+		self.spec.min = self.spec.min.min(value);
+		self.spec.max = self.spec.max.max(value);
+		self.set(value);
+	}
+
 	/// The 24 segments, lowest first.
 	#[must_use]
 	pub fn segments(&self) -> [Segment; SEGMENTS] {
