@@ -14,7 +14,7 @@ use plumb_globe::TileRequest;
 type Tile = Option<(Observation, Vec<u8>)>;
 const CACHE_LIMIT: usize = 256;
 
-pub fn load(globe: &mut Globe) -> Result<(), Box<dyn Error>> {
+pub fn load(globe: &mut Globe, atlas: Option<&str>) -> Result<(), Box<dyn Error>> {
 	if !globe.enable_imagery() {
 		return Err("the GPU cannot hold the GIBS imagery atlas".into());
 	}
@@ -36,7 +36,7 @@ pub fn load(globe: &mut Globe) -> Result<(), Box<dyn Error>> {
 				.iter()
 				.map(|&request| {
 					let directory = &directory;
-					scope.spawn(move || (request, load_tile(directory, request)))
+					scope.spawn(move || (request, load_tile(directory, request, atlas)))
 				})
 				.collect::<Vec<_>>()
 				.into_iter()
@@ -80,7 +80,7 @@ fn cache_dir() -> Result<PathBuf, Box<dyn Error>> {
 	Ok(home.join(relative))
 }
 
-fn load_tile(directory: &Path, request: TileRequest) -> (Tile, usize) {
+fn load_tile(directory: &Path, request: TileRequest, atlas: Option<&str>) -> (Tile, usize) {
 	let address = request.address;
 	let path = directory.join(format!(
 		"{}-{}-{}-{}-{}.tile",
@@ -90,13 +90,14 @@ fn load_tile(directory: &Path, request: TileRequest) -> (Tile, usize) {
 		address.row(),
 		address.column()
 	));
-	let historical = SystemTime::now()
-		.duration_since(SystemTime::UNIX_EPOCH)
-		.ok()
-		.and_then(|duration| {
-			time::OffsetDateTime::from_unix_timestamp(duration.as_secs() as i64).ok()
-		})
-		.is_some_and(|now| now.date().to_julian_day() - request.date.to_julian_day() > 2);
+	let historical = atlas.is_none()
+		&& SystemTime::now()
+			.duration_since(SystemTime::UNIX_EPOCH)
+			.ok()
+			.and_then(|duration| {
+				time::OffsetDateTime::from_unix_timestamp(duration.as_secs() as i64).ok()
+			})
+			.is_some_and(|now| now.date().to_julian_day() - request.date.to_julian_day() > 2);
 
 	if historical
 		&& let Ok(cached) = fs::read(&path)
@@ -105,19 +106,22 @@ fn load_tile(directory: &Path, request: TileRequest) -> (Tile, usize) {
 		return (Some(tile), 0);
 	}
 
+	let url = atlas.map_or_else(|| request.url(), |base| request.atlas_url(base));
 	let Ok(response) = Command::new("curl")
 		.args([
 			"-q",
 			"--silent",
 			"--show-error",
 			"--include",
+			"--user-agent",
+			"map-data-client/1.0",
 			"--suppress-connect-headers",
 			"--max-time",
 			"25",
 			"--max-filesize",
 			"2000000",
 			"--",
-			&request.url(),
+			&url,
 		])
 		.output()
 	else {

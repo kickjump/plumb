@@ -28,7 +28,7 @@ use tokio::sync::Semaphore;
 /// Generic client identifier sent on every outbound request.
 ///
 /// Intentionally carries no personal, machine, or repository information.
-pub const ATLAS_USER_AGENT: &str = "plumb-atlas/0.1";
+pub const ATLAS_USER_AGENT: &str = "map-data-client/1.0";
 
 /// Maximum concurrent in-flight requests allowed per upstream host.
 pub const MAX_CONCURRENT_PER_HOST: usize = 2;
@@ -268,6 +268,22 @@ impl PoliteHttpClient {
 		.await
 	}
 
+	pub(crate) async fn cached_form(
+		&self,
+		url: &str,
+		body: &str,
+	) -> Result<CachedHttpResponse, HttpError> {
+		let parsed = reqwest::Url::parse(url).map_err(|_| HttpError::InvalidUrl(url.to_owned()))?;
+		let host = parsed
+			.host_str()
+			.ok_or_else(|| HttpError::InvalidUrl(url.to_owned()))?;
+		let key = cache_key("POST", url, body.as_bytes());
+		let (response, meta) = self.cache_paths(host, &key);
+		read_cache_entry(&response, &meta).await?.ok_or_else(|| {
+			HttpError::Cache("OSM history response is missing from the local cache".to_owned())
+		})
+	}
+
 	async fn fetch_cached(
 		&self,
 		method: Method,
@@ -301,7 +317,7 @@ impl PoliteHttpClient {
 		}
 
 		let entry = self
-			.send_with_retries(&host, &method, url, content_type, body)
+			.send_with_retries(&host, &method, url, content_type, body, None)
 			.await?;
 		write_cache_entry(
 			&body_path,
@@ -319,6 +335,40 @@ impl PoliteHttpClient {
 		Ok(entry)
 	}
 
+	// The atlas database is the write cache for imagery; this also reuses earlier raw downloads.
+	pub(crate) async fn get_tile(
+		&self,
+		url: &str,
+		max_bytes: usize,
+		reuse: impl FnOnce(&CachedHttpResponse) -> bool,
+	) -> Result<CachedHttpResponse, HttpError> {
+		let parsed = reqwest::Url::parse(url).map_err(|_| HttpError::InvalidUrl(url.to_owned()))?;
+		let host = parsed
+			.host_str()
+			.ok_or_else(|| HttpError::InvalidUrl(url.to_owned()))?
+			.to_ascii_lowercase();
+		{
+			let key = cache_key("GET", url, &[]);
+			let (body, meta) = self.cache_paths(&host, &key);
+			if tokio::fs::metadata(&body)
+				.await
+				.is_ok_and(|file| file.len() <= max_bytes as u64)
+				&& let Some(cached) = read_cache_entry(&body, &meta).await?
+				&& cached.body.len() <= max_bytes
+				&& reuse(&cached)
+			{
+				return Ok(cached);
+			}
+		}
+		let semaphore = self.host_semaphore(&host);
+		let _permit = semaphore
+			.acquire()
+			.await
+			.map_err(|_| HttpError::Cache("host semaphore closed".to_owned()))?;
+		self.send_with_retries(&host, &Method::GET, url, None, None, Some(max_bytes))
+			.await
+	}
+
 	async fn send_with_retries(
 		&self,
 		host: &str,
@@ -326,6 +376,7 @@ impl PoliteHttpClient {
 		url: &str,
 		content_type: Option<&str>,
 		body: Option<&[u8]>,
+		max_bytes: Option<usize>,
 	) -> Result<CachedHttpResponse, HttpError> {
 		let mut last_error: Option<HttpError> = None;
 		let min_interval = self.host_min_interval(host);
@@ -350,30 +401,27 @@ impl PoliteHttpClient {
 					let headers = extract_headers(&response);
 
 					if status.is_success() {
-						let bytes = response.bytes().await.map_err(|error| {
+						let failure = |message| {
 							HttpError::Transport {
 								url: url.to_owned(),
 								attempts: attempt,
-								message: error.to_string(),
+								message,
 							}
-						})?;
+						};
+						let bytes = read_response_body(response, max_bytes)
+							.await
+							.map_err(failure)?;
 						self.record_host_completion(host, min_interval).await;
 						return Ok(CachedHttpResponse {
 							status: status.as_u16(),
-							body: bytes.to_vec(),
+							body: bytes,
 							headers,
 							fetched_at: Utc::now(),
 							from_cache: false,
 						});
 					}
 
-					let snippet = response
-						.text()
-						.await
-						.unwrap_or_default()
-						.chars()
-						.take(240)
-						.collect::<String>();
+					let snippet = read_error_snippet(response, max_bytes).await;
 					self.record_host_completion(host, min_interval).await;
 
 					let err = HttpError::HttpStatus {
@@ -551,6 +599,47 @@ fn parse_retry_after(response: &reqwest::Response) -> Option<Duration> {
 	let text = header.to_str().ok()?.trim();
 	let secs = text.parse::<u64>().ok()?;
 	Some(Duration::from_secs(secs))
+}
+
+async fn read_response_body(
+	mut response: reqwest::Response,
+	limit: Option<usize>,
+) -> Result<Vec<u8>, String> {
+	let Some(limit) = limit else {
+		return response
+			.bytes()
+			.await
+			.map(|body| body.to_vec())
+			.map_err(|error| error.to_string());
+	};
+	let exceeded = || "tile response exceeds the byte limit".to_owned();
+	if response
+		.content_length()
+		.is_some_and(|size| size > limit as u64)
+	{
+		return Err(exceeded());
+	}
+	let mut bytes = Vec::new();
+	while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+		if chunk.len() > limit - bytes.len() {
+			return Err(exceeded());
+		}
+		bytes.extend_from_slice(&chunk);
+	}
+	Ok(bytes)
+}
+
+async fn read_error_snippet(response: reqwest::Response, max_bytes: Option<usize>) -> String {
+	if max_bytes.is_some() {
+		return String::new();
+	}
+	response
+		.text()
+		.await
+		.unwrap_or_default()
+		.chars()
+		.take(240)
+		.collect()
 }
 
 fn extract_headers(response: &reqwest::Response) -> BTreeMap<String, String> {

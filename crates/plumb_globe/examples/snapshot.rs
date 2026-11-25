@@ -20,10 +20,13 @@ mod native {
 	use std::error::Error;
 	use std::fs;
 	use std::path::Path;
+	use std::process::Command;
 	use std::time::Instant;
 
 	use plumb_globe::Camera;
 	use plumb_globe::Globe;
+	use plumb_globe::PlaceStyle;
+	use plumb_globe::PlaceTileData;
 	use plumb_globe::Position;
 	use plumb_globe::Quality;
 	use plumb_globe::RgbaImage;
@@ -37,11 +40,12 @@ mod native {
 	use crate::support::Gpu;
 	use crate::support::Target;
 
-	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery]";
+	const USAGE: &str = "snapshot <output.png|bench> <latitude> <longitude> <altitude-km> <RFC3339> <width> <height> <low|high> [heading-deg [tilt-deg [vertical-fov-deg]]] [--scene=ascent|orbit|ring|glint|stress] [--imagery] [--atlas=URL] [--sketch]";
 	const FRAMES: u32 = 240;
 
 	pub fn run() -> Result<(), Box<dyn Error>> {
-		let (args, scene, imagery) = arguments();
+		let options = arguments();
+		let args = &options.positional;
 
 		if args.len() == 1 && args[0] == "--help" {
 			println!("{USAGE}");
@@ -128,17 +132,40 @@ mod native {
 		);
 		globe.set_star_catalogue(&stars()?)?;
 		globe.set_quality(quality);
+		let centre = globe
+			.camera()
+			.unproject(glam::DVec2::new(f64::from(width), f64::from(height)) * 0.5)
+			.unwrap_or(viewpoint.position);
+		load_sources(&mut globe, &options, centre)?;
 		render(
 			output,
 			&gpu,
 			&target,
 			&mut globe,
 			(width, height, quality),
-			scene.as_deref(),
+			options.scene.as_deref(),
 			viewpoint,
 			unix_seconds,
-			imagery,
 		)
+	}
+
+	fn load_sources(
+		globe: &mut Globe,
+		options: &Options,
+		centre: Position,
+	) -> Result<(), Box<dyn Error>> {
+		if let Some(atlas) = &options.atlas {
+			load_place(globe, atlas)?;
+			if options.sketch {
+				globe.set_place_style(PlaceStyle::Sketch);
+			}
+			println!("Atlas coverage: {:?}", globe.place_coverage_at(centre));
+		}
+		if options.imagery || options.atlas.is_some() {
+			crate::gibs::load(globe, options.atlas.as_deref())?;
+			println!("Centre imagery: {:?}", globe.imagery_at(centre));
+		}
+		Ok(())
 	}
 
 	#[allow(clippy::too_many_arguments)]
@@ -151,12 +178,7 @@ mod native {
 		scene: Option<&str>,
 		viewpoint: Viewpoint,
 		unix_seconds: f64,
-		imagery: bool,
 	) -> Result<(), Box<dyn Error>> {
-		if imagery {
-			crate::gibs::load(globe)?;
-			println!("Centre imagery: {:?}", globe.imagery_at(viewpoint.position));
-		}
 		println!(
 			"{} ({:?}), {width}x{height}, {quality:?}",
 			gpu.info.name, gpu.info.backend
@@ -175,24 +197,76 @@ mod native {
 		Ok(())
 	}
 
-	fn arguments() -> (Vec<String>, Option<String>, bool) {
-		let mut scene = None;
-		let mut imagery = false;
-		let args = std::env::args()
-			.skip(1)
-			.filter(|arg| {
-				if let Some(name) = arg.strip_prefix("--scene=") {
-					scene = Some(name.to_owned());
-					false
-				} else if arg == "--imagery" {
-					imagery = true;
-					false
-				} else {
-					true
+	#[derive(Default)]
+	struct Options {
+		positional: Vec<String>,
+		scene: Option<String>,
+		atlas: Option<String>,
+		imagery: bool,
+		sketch: bool,
+	}
+
+	fn arguments() -> Options {
+		let mut options = Options::default();
+		for arg in std::env::args().skip(1) {
+			if let Some(name) = arg.strip_prefix("--scene=") {
+				options.scene = Some(name.to_owned());
+			} else if let Some(url) = arg.strip_prefix("--atlas=") {
+				options.atlas = Some(url.to_owned());
+			} else {
+				match arg.as_str() {
+					"--imagery" => options.imagery = true,
+					"--sketch" => options.sketch = true,
+					_ => options.positional.push(arg),
 				}
-			})
-			.collect();
-		(args, scene, imagery)
+			}
+		}
+		options
+	}
+
+	fn load_place(globe: &mut Globe, atlas: &str) -> Result<(), Box<dyn Error>> {
+		globe.enable_places();
+		let mut total = 0;
+		let mut received = 0;
+		for tile in globe.place_requests() {
+			let result = Command::new("curl")
+				.args([
+					"-q",
+					"-sS",
+					"-L",
+					"--max-time",
+					"30",
+					"--max-filesize",
+					"8388608",
+					"--user-agent",
+					"map-data-client/1.0",
+					"--write-out",
+					"%{http_code}",
+					"--",
+					&tile.url(atlas),
+				])
+				.output()?;
+			let Some((body, status)) = result.stdout.split_last_chunk::<3>() else {
+				globe.finish_place_tile(tile, PlaceTileData::Failed);
+				continue;
+			};
+			match status {
+				b"200" if result.status.success() => {
+					received += 1;
+					total += body.len();
+					if tile.is_terrain() {
+						let image = image::load_from_memory(body)?.into_rgba8();
+						globe.finish_place_tile(tile, PlaceTileData::Terrarium(image.as_raw()));
+					} else {
+						globe.finish_place_tile(tile, PlaceTileData::Features(body));
+					}
+				}
+				b"404" => globe.finish_place_tile(tile, PlaceTileData::Unavailable),
+				_ => globe.finish_place_tile(tile, PlaceTileData::Failed),
+			}
+		}
+		println!("Place: downloaded {total} bytes across {received} tiles");
+		Ok(())
 	}
 
 	fn textures(gpu: &Gpu) -> Result<TextureSet, Box<dyn Error>> {

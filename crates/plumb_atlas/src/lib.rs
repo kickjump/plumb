@@ -19,6 +19,9 @@ pub mod elevation;
 pub mod eonet;
 pub mod events;
 #[cfg(feature = "service")]
+pub mod feature_tiles;
+pub mod feature_wire;
+#[cfg(feature = "service")]
 pub mod gdelt;
 pub mod gibs;
 #[cfg(feature = "service")]

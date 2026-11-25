@@ -33,13 +33,14 @@ use crate::elevation::xyz_tiles_for_bbox;
 #[cfg(feature = "service")]
 use crate::ingest::AtlasRuntime;
 #[cfg(feature = "service")]
-use crate::ingest::LAYER_OSM_HISTORY;
 #[cfg(feature = "service")]
 use crate::ingest::SOURCE_COPERNICUS_GLO30;
 #[cfg(feature = "service")]
-use crate::ingest::SOURCE_OSM_OVERPASS;
 #[cfg(feature = "service")]
 use crate::ingest::ensure_builtin_source;
+#[cfg(feature = "service")]
+use crate::ingest::fetch_osm_step;
+use crate::ingest::ingest_osm_history;
 #[cfg(feature = "service")]
 use crate::ingest::ingest_single_terrain_tile;
 #[cfg(feature = "service")]
@@ -49,15 +50,12 @@ use crate::ingest::lookup_runtime;
 #[cfg(feature = "service")]
 use crate::ingest::record_coverage;
 #[cfg(feature = "service")]
-use crate::ingest::run_osm_step;
-#[cfg(feature = "service")]
 use crate::ingest::source_to_record;
 #[cfg(feature = "service")]
 use crate::ingest::upsert_source;
 #[cfg(feature = "service")]
 use crate::osm::DEFAULT_ADIFF_WINDOW_DAYS;
 #[cfg(feature = "service")]
-use crate::osm::OSM_ATTIC_EARLIEST_ISO;
 #[cfg(feature = "service")]
 use crate::osm::plan_history_steps;
 #[cfg(feature = "service")]
@@ -472,8 +470,8 @@ pub async fn enqueue_osm_ingest(
 	})
 }
 
-/// Background job that ingests OpenStreetMap history step-by-step with persisted
-/// checkpoints so a crash or failure mid-way resumes from the unfinished step.
+/// Downloads OpenStreetMap history with resumable checkpoints, then publishes
+/// the complete survey and its features in one transaction.
 #[rpc::job(
 	service = "atlas",
 	queue = "ingest",
@@ -490,73 +488,29 @@ pub async fn ingest_osm_history_job(
 	runtime_key: Option<String>,
 ) -> rpc::Result<u64> {
 	let runtime = resolve_job_runtime(cx, runtime_key.as_deref())?;
-	let source = ensure_builtin_source(cx.db(), SOURCE_OSM_OVERPASS)
-		.await
-		.map_err(rpc::Error::server)?;
 	let steps = plan_history_steps(from, to, window_days);
 	let total = steps.len().max(1);
-	let mut total_written = 0_u64;
-	let mut earliest: Option<DateTime<Utc>> = None;
-
 	for (idx, step) in steps.iter().enumerate() {
 		let name = step.step_name(idx);
-		cx.progress(format!("Running {name} ({}/{total})", idx + 1));
+		cx.progress(format!("Downloading {name} ({}/{total})", idx + 1));
 		cx.progress_fraction(idx as f64 / total as f64);
-
-		let step_clone = step.clone();
-		let source_id = source.id;
-		let source_slug = source.slug.clone();
-		let runtime_clone = runtime.clone();
-		let db = cx.db().clone();
-
-		let (written, _deletions, step_earliest) = cx
-			.step(&name, async move || {
-				run_osm_step(
-					&db,
-					&runtime_clone,
-					source_id,
-					&source_slug,
-					bbox,
-					&step_clone,
-				)
+		cx.step(&name, async || {
+			fetch_osm_step(&runtime, bbox, step)
 				.await
-				.map_err(rpc::Error::retry)
-			})
-			.await?;
-
-		total_written += written;
-
-		if let Some(ts) = step_earliest {
-			earliest = Some(earliest.map_or(ts, |prev| prev.min(ts)));
-		}
+				.map_err(rpc::Error::retry)?;
+			// Keep the original checkpoint type compatible with queued jobs.
+			Ok((0_u64, 0_u64, None::<DateTime<Utc>>))
+		})
+		.await?;
 	}
-
-	cx.step("record_osm_coverage", async || {
-		record_coverage(
-			cx.db(),
-			&source,
-			LAYER_OSM_HISTORY,
-			bbox,
-			Some(from),
-			Some(to),
-			earliest.or_else(|| {
-				DateTime::parse_from_rfc3339(OSM_ATTIC_EARLIEST_ISO)
-					.ok()
-					.map(|dt| dt.with_timezone(&Utc))
-			}),
-			"complete",
-			total_written as i64,
-			Some(format!(
-				"Completed {} OSM history step(s); record-edit validity intervals; nothing before {} in this extract.",
-				steps.len(),
-				from.format("%Y-%m-%d"),
-			)),
-		)
-		.await
-		.map(|_| ())
-		.map_err(rpc::Error::server)
-	})
-	.await?;
+	let total_written = cx
+		.step("publish_osm_history", async || {
+			ingest_osm_history(cx.db(), &runtime, bbox, from, to, window_days)
+				.await
+				.map(|summary| summary.versions_written)
+				.map_err(rpc::Error::retry)
+		})
+		.await?;
 
 	cx.progress("OSM history ingestion complete");
 	cx.progress_fraction(1.0);
