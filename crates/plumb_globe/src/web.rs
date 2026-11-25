@@ -624,7 +624,9 @@ impl ResizeObserver {
 			}
 		});
 		let observer = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref())?;
-		observer.observe(&state.borrow().canvas);
+		let options = web_sys::ResizeObserverOptions::new();
+		options.set_box(web_sys::ResizeObserverBoxOptions::DevicePixelContentBox);
+		observer.observe_with_options(&state.borrow().canvas, &options);
 		Ok(Self {
 			observer,
 			_callback: callback,
