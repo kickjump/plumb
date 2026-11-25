@@ -111,7 +111,7 @@ fn claims() -> [ClaimRowModel; 5] {
 			difficulty: difficulty.into(),
 			place: place.into(),
 			sources,
-			verdict,
+			verdict: Some(verdict),
 		}
 	};
 	[
@@ -224,6 +224,32 @@ fn thrust_to_weight(thrust_newtons: f64) -> f64 {
 }
 
 /// What the live readout makes of the thrust dial.
+fn chart_example() -> Element {
+	use leptoskit_skribble::charts::ChartTheme;
+	use leptoskit_skribble::charts::LineSeries;
+	use leptoskit_skribble::charts::WiredLineChart;
+
+	use super::ink;
+
+	WiredLineChart::builder()
+		.series(LineSeries::Values(vec![8.0, 6.0, 4.0, 1.0, -2.0]))
+		.width(280.0)
+		.height(102.0)
+		.seed(43)
+		.theme(ChartTheme {
+			background: ink::THEME.paper(),
+			foreground: ink::THEME.ink(),
+			grid: ink::tone(color::LINE),
+			rise: ink::THEME.ink(),
+			fall: ink::THEME.ink(),
+			roughness: 0.9,
+			stroke_width: ink::CONTROL,
+			..ChartTheme::SKRIBBLE
+		})
+		.label("Illustrative time margin in seconds")
+		.build()
+}
+
 fn live_readout(dial: &DialState) -> ReadoutModel {
 	let twr = thrust_to_weight(dial.value());
 	// The weight the engines must beat, over the lift they make: the engine's utilisation.
@@ -951,6 +977,7 @@ fn panel(
 /// Every component in every state.
 #[component]
 pub fn Gallery() -> Element {
+	let matrix_focus = remember(|| None);
 	let thrust = remember(|| {
 		DialState::new(dial(&thrust_input()).spec().clone().with_flip(Some(Flip {
 			value: 1.4e6,
@@ -999,7 +1026,7 @@ pub fn Gallery() -> Element {
 							View()
 								.class("flex-row items-center gap-3")
 								.child(PlumbBob(Verdict::Holds, 40, None))
-								.child(text("Plumb UI kit", Step::X2l, Weight::Bold, Tone::Ink)),
+								.child(super::lettering::lettering("Plumb UI kit".into(), 32, color::INK)),
 						)
 						.child(text(
 							"Every component in every state. Every number here is illustrative sample data, not a verified fact about any flight.",
@@ -1016,13 +1043,18 @@ pub fn Gallery() -> Element {
 				))
 				.child(section(
 					"Type, radius, spacing, motion",
-					"The system font only, with no letter spacing. Hierarchy comes from size, weight and the three inks.",
+					"Skribble lettering names and measures things. System type carries sentences and controls.",
 					vec![type_scale(), radii_and_space(), motion_table()],
 				))
 				.child(section(
 					"Plumb bob",
-					"Above 48 px the lean is continuous and the arc shows the swing. At 48 px and below it snaps to four silhouettes. At 24 px it never stands alone: it sits in a chip with the word.",
+					"The same peg, string and weight at every size. The limit tick is one full measure and the dashed plumb bob records uncertainty.",
 					vec![bobs(), specimen("Lean for a margin's utilisation, from the engine's own bands", lean_ladder())],
+				))
+				.child(section(
+					"Chart",
+					"Illustrative time margin in seconds.",
+					vec![chart_example()],
 				))
 				.child(section(
 					"Verdict chip",
@@ -1050,6 +1082,11 @@ pub fn Gallery() -> Element {
 					vec![claim_rows()],
 				))
 				.child(section(
+					"Evidence matrix",
+					"Select a letter to read the explanation. Rows with the same marks set the evidence aside visually.",
+					vec![MatrixSpecimen(matrix_focus)],
+				))
+				.child(section(
 					"Omnibox",
 					"A 56 px floating box over the globe, bordered in rim.",
 					vec![omniboxes(query)],
@@ -1069,7 +1106,6 @@ pub fn Gallery() -> Element {
 #[cfg(test)]
 mod tests {
 	use leptoskit_testing::Finder;
-	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 
 	use super::*;
@@ -1084,7 +1120,9 @@ mod tests {
 			for (width, height) in [(390.0, 844.0), (1440.0, 900.0)] {
 				let tester = WidgetTester::new(Gallery, width, height)
 					.unwrap_or_else(|error| panic!("{mode:?} at {width}: {error}"));
-				tester.get_by_text("Plumb UI kit").expect("the title");
+				tester
+					.find(&Finder::label("Plumb UI kit"))
+					.expect("the title");
 			}
 		}
 		Mode::Paper.apply();
@@ -1096,7 +1134,7 @@ mod tests {
 		// Tall, so nothing is scrolled out of the viewport.
 		let tester = WidgetTester::new(Gallery, 390.0, 20000.0).expect("lays out");
 		for word in ["Holds", "Strained", "Breaks", "Can't tell"] {
-			assert!(!tester.find_all(&Finder::text(word)).is_empty(), "{word}");
+			assert!(!tester.find_all(&Finder::label(word)).is_empty(), "{word}");
 		}
 		for id in ["dial-thrust", "dial-wind", "dial-engines", "dial-hover"] {
 			tester
@@ -1104,4 +1142,56 @@ mod tests {
 				.unwrap_or_else(|e| panic!("{id}: {e}"));
 		}
 	}
+}
+
+#[component]
+fn MatrixSpecimen(focus: RwSignal<Option<usize>>) -> Element {
+	use plumb_shared::case::Evidence;
+	use plumb_shared::case::Fit;
+	use plumb_shared::case::Hypothesis;
+
+	let descriptions = [
+		("ferry", "Ferry signal", "The sound came from the ferry."),
+		(
+			"shore",
+			"Shore signal",
+			"Someone on the quay made the sound.",
+		),
+	];
+	let explanations = descriptions
+		.into_iter()
+		.map(|(id, title, description)| {
+			Hypothesis {
+				id: id.into(),
+				title: title.into(),
+				description: description.into(),
+			}
+		})
+		.collect();
+	let row = |text: &str, ferry: Fit, shore: Fit| {
+		super::evidence_matrix::EvidenceRow {
+			observation: Evidence {
+				text: text.into(),
+				source_ids: Vec::new(),
+				fits: [("ferry".into(), ferry), ("shore".into(), shore)].into(),
+			},
+			sources: "Field notes".into(),
+		}
+	};
+	super::evidence_matrix::EvidenceMatrix(
+		explanations,
+		vec![
+			row(
+				"The ferry sounded its horn on camera.",
+				Fit::Fits,
+				Fit::DoesNotFit,
+			),
+			row(
+				"A flash preceded the sound.",
+				Fit::SaysNothing,
+				Fit::SaysNothing,
+			),
+		],
+		focus,
+	)
 }

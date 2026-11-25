@@ -1,0 +1,107 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "generated": 1795605322000,
+    "title": "USGS Earthquakes",
+    "status": 200,
+    "api": "2.8.4",
+    "count": 5
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "us6000ldqf",
+      "properties": {
+        "mag": 6.9,
+        "magType": "mww",
+        "place": "48 km SE of Madang, Papua New Guinea",
+        "time": 1696667687000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ldqf",
+        "title": "M 6.9 - 48 km SE of Madang, Papua New Guinea",
+        "status": "reviewed",
+        "alert": "yellow",
+        "tsunami": 1
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [146.12, -5.52, 74.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000l7si",
+      "properties": {
+        "mag": 6.6,
+        "magType": "mww",
+        "place": "80 km WSW of Vallenar, Chile",
+        "time": 1698755623732,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000l7si",
+        "title": "M 6.6 - 80 km WSW of Vallenar, Chile",
+        "status": "reviewed",
+        "alert": "green",
+        "tsunami": 1
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-71.56, -28.75, 35.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us_antimeridian_east",
+      "properties": {
+        "mag": 6.1,
+        "magType": "mww",
+        "place": "Fiji region",
+        "time": 1696464000000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us_antimeridian_east",
+        "title": "M 6.1 - Fiji region",
+        "status": "reviewed",
+        "alert": "green",
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [179.6, -18.0, 120.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us_antimeridian_west",
+      "properties": {
+        "mag": 6.3,
+        "magType": "mww",
+        "place": "Tonga region",
+        "time": 1696895999000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us_antimeridian_west",
+        "title": "M 6.3 - Tonga region",
+        "status": "reviewed",
+        "alert": "green",
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-179.5, -18.0, 95.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us_window_after",
+      "properties": {
+        "mag": 6.2,
+        "magType": "mww",
+        "place": "Kermadec Islands region",
+        "time": 1696896000000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us_window_after",
+        "title": "M 6.2 - Kermadec Islands region",
+        "status": "reviewed",
+        "alert": "green",
+        "tsunami": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-179.6, -18.0, 50.0]
+      }
+    }
+  ]
+}

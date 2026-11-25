@@ -17,9 +17,14 @@ required-features = ["service"]
 name = "atlas_service"
 required-features = ["service"]
 
+[[test]]
+name = "atlas_events_and_news"
+required-features = ["service"]
+
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = { version = "1", optional = true }
+geo = { version = "0.33", default-features = false, features = ["earcut"], optional = true }
 hex = { version = "0.4", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 leptoskit_axum = { workspace = true, optional = true }
@@ -43,6 +48,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"]
 default = []
 service = [
 	"dep:flate2",
+	"dep:geo",
 	"dep:hex",
 	"dep:image",
 	"dep:leptoskit_axum",

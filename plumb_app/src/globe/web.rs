@@ -8,15 +8,15 @@ use std::rc::Rc;
 use futures::future::AbortHandle;
 use futures::future::Abortable;
 use leptos::prelude::LocalStorage;
-use leptos::prelude::RwSignal;
 use leptos::prelude::Set;
 use leptos::prelude::StoredValue;
 use leptos::prelude::UpdateValue;
 use leptos::prelude::WithValue;
 use leptos::prelude::on_cleanup;
-use plumb_engine::Verdict;
+use plumb_globe::Camera;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
+use plumb_globe::EQUATORIAL_RADIUS;
 use plumb_globe::Path;
 use plumb_globe::PathPoint;
 use plumb_globe::Ring;
@@ -32,6 +32,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::HtmlCanvasElement;
 use web_sys::HtmlElement;
 use web_sys::PointerEvent;
+use web_sys::WheelEvent;
 
 use super::Anchor;
 use super::Availability;
@@ -40,6 +41,7 @@ use super::GlobeHandle;
 use super::Insets;
 use super::Overlay;
 use super::Position;
+use super::Scene;
 use super::Tap;
 use super::Tone;
 
@@ -56,14 +58,88 @@ const STANDARD: TextureUrls<'_> = TextureUrls {
 };
 
 const STARS: &str = "/assets/generated/globe/stars.bin";
+const INSTANT_WIDTH: u32 = 768;
+const STANDARD_WIDTH: u32 = 4096;
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r##"
+export function layoutSceneLabels() {
+	const frame = document.getElementById("plumb-investigation");
+	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
+	if (!layer) return;
+	const viewport = frame.getBoundingClientRect();
+	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
+		.map(node => node.getBoundingClientRect())
+		.filter(rect => rect.width && rect.height)
+		.map(rect => ({
+			x: rect.left - viewport.left,
+			y: rect.top - viewport.top,
+			w: rect.width,
+			h: rect.height
+		}));
+	const pins = [];
+	for (const node of frame.querySelectorAll('[data-testid="map-pin"]')) {
+		if (node.style.visibility !== "visible") continue;
+		// The globe host keeps this inline transform at the geographic anchor.
+		const anchor = /^translate3d\(([-\d.]+)px,\s*([-\d.]+)px,/.exec(node.style.transform);
+		if (!anchor) continue;
+		pins.push({node, x:+anchor[1], y:+anchor[2], w:node.offsetWidth, h:node.offsetHeight});
+	}
+
+	const gap = 8;
+	const overlaps = (a, b) => a.x < b.x+b.w+gap && a.x+a.w+gap > b.x
+		&& a.y < b.y+b.h+gap && a.y+a.h+gap > b.y;
+	let leaders = "";
+	for (const {node, x, y, w, h} of pins) {
+		const base = {x:x-w/2, y:y-h, w, h};
+		const candidates = [[0,-14], [w/2+14,-14], [-w/2-14,-14], [0,h+14]];
+		for (let row=1; row<=3; row++) {
+			const up = -14-row*(h+gap);
+			candidates.push([0,up], [w+gap,up], [-w-gap,up], [0,h+14+row*(h+gap)]);
+		}
+		const box = candidates.map(([dx,dy])=>({...base,x:base.x+dx,y:base.y+dy})).find(rect =>
+			rect.x >= gap && rect.y >= gap && rect.x+rect.w <= viewport.width-gap
+				&& rect.y+rect.h <= viewport.height-gap && !occupied.some(other=>overlaps(rect,other))
+		);
+		const translate = box ? `${box.x-base.x}px ${box.y-base.y}px` : "";
+		if (node.style.translate !== translate) node.style.translate = translate;
+		node.toggleAttribute("data-pin-crowded", !box);
+		if (!box) continue;
+		occupied.push(box);
+		const endX = Math.max(box.x+7, Math.min(x, box.x+w-7));
+		const endY = box.y < y ? box.y+h-3 : box.y+3;
+		leaders += `M${x} ${y}Q${x} ${(y+endY)/2} ${endX} ${endY}M${x-4} ${y}h8M${x} ${y-4}v8`;
+	}
+	// The renderer can reuse this element on another route. Leave its children to LeptosKit.
+	const drawingKey = `${viewport.width}x${viewport.height}:${leaders}`;
+	if (layer.dataset.leaders !== drawingKey || !layer.style.getPropertyValue("--plumb-leader-ink")) {
+		layer.dataset.leaders = drawingKey;
+		const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport.width}" height="${viewport.height}" fill="none" stroke-linecap="round">
+			<path d="${leaders}" stroke="#1b1622" stroke-width="4.2"/>
+			<path d="${leaders}" stroke="#fffaf0" stroke-width="1.2"/>
+		</svg>`;
+		layer.style.setProperty("--plumb-leader-ink", leaders
+			? `url("data:image/svg+xml,${encodeURIComponent(drawing)}")`
+			: "none");
+	}
+}
+"##)]
+extern "C" {
+	#[wasm_bindgen::prelude::wasm_bindgen(js_name = layoutSceneLabels)]
+	fn layout_scene_labels();
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
 
 struct Session {
 	_host_taps: TapListener,
+	_resize: Option<ResizeListener>,
 	host: Rc<WebGlobe>,
 	reveals: RefCell<BTreeMap<u32, Reveal>>,
+	presented: RefCell<Option<Scene>>,
+	queued: RefCell<Option<Scene>>,
+	frame_size: Cell<[f64; 2]>,
+	texture_width: Cell<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -136,11 +212,16 @@ impl Renderer {
 						id,
 						Path {
 							points: &points,
-							style: stroke(*tone, 3.0),
-							dash: matches!(tone, Tone::Unknown | Tone::Context)
-								.then_some(dash(120_000.0)),
+							style: stroke(*tone, if *tone == Tone::Reported { 1.8 } else { 4.0 }),
+							dash: match tone {
+								Tone::PushedHolds | Tone::PushedStrained | Tone::PushedBreaks => {
+									Some(path_dash(points.as_slice()))
+								}
+								Tone::Unknown | Tone::Context => Some(dash(120_000.0)),
+								_ => None,
+							},
 							reveal: 1.0,
-							head: Some(stroke(*tone, 7.0)),
+							head: (*tone != Tone::Reported).then_some(stroke(*tone, 7.0)),
 							altitude_exaggeration: *altitude_scale,
 						},
 					);
@@ -187,11 +268,7 @@ impl Renderer {
 		let Some(clock) = window.performance() else {
 			return;
 		};
-		let reduced_motion = window
-			.match_media("(prefers-reduced-motion: reduce)")
-			.ok()
-			.flatten()
-			.is_some_and(|query| query.matches());
+		let reduced_motion = prefers_reduced_motion(&window);
 
 		self.with(|session| {
 			let mut reveals = session.reveals.borrow_mut();
@@ -252,6 +329,164 @@ impl Renderer {
 	}
 }
 
+impl Renderer {
+	pub(super) fn present(self, globe: GlobeHandle, scene: Scene) {
+		self.with(|session| {
+			let queued = session.queued.replace(Some(scene));
+			if queued.is_none() {
+				// Apply the scene after the DOM patch. The renderer schedules its own frame.
+				// A callback owned by the rebuilding screen can be cancelled between dial updates.
+				wasm_bindgen_futures::spawn_local(async move {
+					self.with(|session| {
+						if let Some(scene) = session.queued.take() {
+							draw_scene(globe, session, scene);
+						}
+					});
+				});
+			}
+		});
+	}
+}
+
+fn prefers_reduced_motion(window: &web_sys::Window) -> bool {
+	window
+		.match_media("(prefers-reduced-motion: reduce)")
+		.ok()
+		.flatten()
+		.is_some_and(|query| query.matches())
+}
+
+fn scene_viewpoint(
+	scene: &Scene,
+	[width, height]: [f64; 2],
+	padding: Insets,
+	texture_width: u32,
+) -> Viewpoint {
+	let centre = scene
+		.positions
+		.first()
+		.copied()
+		.unwrap_or(Position::new(26.0, -90.0, 0.0));
+	let mut view = Viewpoint::nadir(centre.into());
+	let focal_length = height / (2.0 * (view.field_of_view.to_radians() / 2.0).tan());
+	// Allow one standard texel per CSS pixel at nadir. The instant tier is an
+	// overview and may reach four CSS pixels per texel if the upgrade fails.
+	let pixels_per_texel = if texture_width == INSTANT_WIDTH {
+		4.0
+	} else {
+		1.0
+	};
+	let texel_metres = std::f64::consts::TAU * EQUATORIAL_RADIUS / f64::from(texture_width);
+	let minimum = focal_length * texel_metres / pixels_per_texel;
+	let free_width = width - padding.left - padding.right;
+	let free_height = height - padding.top - padding.bottom;
+	let narrow = width < f64::from(crate::ui::sheet::PANEL_FROM);
+	let radius = 0.5
+		* if narrow {
+			free_width.max(free_height)
+		} else {
+			free_width.min(free_height)
+		};
+	let compose = (EQUATORIAL_RADIUS * focal_length / radius.max(1.0)).hypot(EQUATORIAL_RADIUS)
+		- EQUATORIAL_RADIUS;
+	let positions: Vec<_> = scene.positions.iter().copied().map(Into::into).collect();
+	let mut camera = Camera::new(view, width.max(1.0) as u32, height.max(1.0) as u32);
+	camera.set_insets(globe_insets(padding));
+	let fit = if camera.frame_positions(&positions, 0.0) {
+		view.position = camera.position();
+		view.position.altitude
+	} else {
+		0.0
+	};
+	view.position.altitude = fit.max(compose).max(minimum);
+	view
+}
+
+fn globe_insets(padding: Insets) -> plumb_globe::Insets {
+	plumb_globe::Insets {
+		left: padding.left,
+		top: padding.top,
+		right: padding.right,
+		bottom: padding.bottom,
+	}
+}
+
+fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
+	let mut last = session.presented.borrow_mut();
+	let old = last.as_ref();
+	if old.is_none_or(|old| old.time != scene.time) {
+		globe.set_time(scene.time.unwrap_or_else(|| js_sys::Date::now() / 1000.0));
+	}
+	for (index, overlay) in scene.overlays.iter().enumerate() {
+		if old.and_then(|old| old.overlays.get(index)) != Some(overlay) {
+			globe.set_overlay(index as u32, overlay);
+		}
+	}
+	if let Some(old) = old {
+		for index in scene.overlays.len()..old.overlays.len() {
+			globe.remove_overlay(index as u32);
+		}
+		for index in scene.pins.len()..old.pins.len() {
+			globe.remove_anchor(index as u32);
+		}
+	}
+	for (index, pin) in scene.pins.iter().enumerate() {
+		globe.set_anchor(
+			index as u32,
+			&format!("plumb-map-pin-{index}"),
+			*pin,
+			Anchor {
+				above: true,
+				offset: [0.0, 0.0],
+			},
+		);
+	}
+
+	let window = web_sys::window();
+	let size = window.as_ref().map_or([0.0; 2], |window| {
+		[
+			window
+				.inner_width()
+				.ok()
+				.and_then(|size| size.as_f64())
+				.unwrap_or_default(),
+			window
+				.inner_height()
+				.ok()
+				.and_then(|size| size.as_f64())
+				.unwrap_or_default(),
+		]
+	});
+	let resized = session.frame_size.replace(size) != size;
+	let reframe = resized
+		|| old.is_none_or(|old| {
+			old.key != scene.key
+				|| old.detent != scene.detent
+				|| old.wide_panel != scene.wide_panel
+				|| (scene.world && old.positions != scene.positions)
+		});
+	if reframe {
+		let seconds = if window.as_ref().is_some_and(prefers_reduced_motion) {
+			0.0
+		} else {
+			0.5
+		};
+		let mut padding =
+			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
+		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
+		if scene.world && narrow {
+			padding.top = 84.0;
+		}
+		session.host.set_insets(globe_insets(padding));
+		session.host.fly_to(
+			scene_viewpoint(&scene, size, padding, session.texture_width.get()),
+			seconds,
+		);
+	}
+
+	*last = Some(scene);
+}
+
 impl From<Position> for plumb_globe::Position {
 	fn from(position: Position) -> Self {
 		Self::new(position.latitude, position.longitude, position.altitude)
@@ -260,19 +495,32 @@ impl From<Position> for plumb_globe::Position {
 
 fn stroke(tone: Tone, width: f32) -> StrokeStyle {
 	let core = match tone {
-		Tone::Holds => [0x86, 0xbd, 0xd9, 0xff],
-		Tone::Strained => [0xe3, 0xb3, 0x5c, 0xff],
-		Tone::Breaks => [0xf2, 0x8f, 0x69, 0xff],
+		Tone::Holds | Tone::PushedHolds => [0x7f, 0xa8, 0xd1, 0xff],
+		Tone::Strained | Tone::PushedStrained => [0xf2, 0xc9, 0x4c, 0xff],
+		Tone::Breaks | Tone::PushedBreaks => [0xf0, 0x85, 0x66, 0xff],
 		Tone::Unknown => [0xd2, 0xce, 0xc3, 0xff],
-		Tone::Reported => [0xf4, 0xf1, 0xe8, 0xff],
+		Tone::Reported => [0xff, 0xfa, 0xf0, 0xff],
 		Tone::Context => [0xc9, 0xcd, 0xd0, 0xff],
 	};
 	StrokeStyle {
 		core,
-		casing: [0x06, 0x08, 0x0a, 0xff],
+		casing: [0x1b, 0x16, 0x22, 0xe6],
 		width,
 		casing_width: 1.75,
 	}
+}
+
+fn path_dash(points: &[PathPoint]) -> Dash {
+	let length: f64 = points
+		.windows(2)
+		.map(|pair| {
+			pair[0]
+				.position
+				.to_ecef()
+				.distance(pair[1].position.to_ecef())
+		})
+		.sum();
+	dash((length / 14.0).max(1.0))
 }
 
 fn dash(length: f64) -> Dash {
@@ -282,23 +530,22 @@ fn dash(length: f64) -> Dash {
 	}
 }
 
-pub(super) fn mount(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+pub(super) fn mount(globe: GlobeHandle) {
 	let (abort, registration) = AbortHandle::new_pair();
 	on_cleanup(move || {
 		abort.abort();
 		globe.renderer.0.try_update_value(|value| value.take());
 		globe.availability.try_set(Availability::Loading);
 		globe.tap.try_set(None);
-		verdict.try_set(None);
 	});
 
 	// spawn_local polls on a microtask after the shared tree has hydrated or mounted.
 	wasm_bindgen_futures::spawn_local(async move {
-		let _ = Abortable::new(start(globe, verdict), registration).await;
+		let _ = Abortable::new(start(globe), registration).await;
 	});
 }
 
-async fn start(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+async fn start(globe: GlobeHandle) {
 	let renderer = globe.renderer;
 	let (canvas, host) = match attach(renderer).await {
 		Ok(viewport) => viewport,
@@ -319,14 +566,29 @@ async fn start(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
 	renderer.0.update_value(|session| {
 		*session = Some(Session {
 			_host_taps: taps,
+			_resize: ResizeListener::new(renderer, globe),
 			host: Rc::clone(&host),
 			reveals: RefCell::default(),
+			presented: RefCell::default(),
+			queued: RefCell::default(),
+			frame_size: Cell::default(),
+			texture_width: Cell::new(INSTANT_WIDTH),
 		})
 	});
-	verdict.set(super::sample::show_starship(globe));
 	globe.availability.set(Availability::Ready);
 
 	let (textures, stars) = futures::join!(host.load_textures(STANDARD), host.load_stars(STARS));
+
+	if textures.is_ok() {
+		renderer.with(|session| {
+			session.texture_width.set(STANDARD_WIDTH);
+			let scene = session.presented.borrow().clone();
+			if let Some(scene) = scene {
+				session.frame_size.set([0.0; 2]);
+				draw_scene(globe, session, scene);
+			}
+		});
+	}
 
 	for error in [textures, stars].into_iter().filter_map(Result::err) {
 		web_sys::console::warn_1(&error);
@@ -351,9 +613,12 @@ async fn attach(renderer: Renderer) -> Result<(HtmlCanvasElement, WebGlobe), Ava
 	let host = WebGlobe::attach(
 		canvas.clone(),
 		INSTANT,
-		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 8_800_000.0)),
+		Viewpoint::nadir(plumb_globe::Position::new(26.0, -90.0, 24_000_000.0)),
 		js_sys::Date::now() / 1000.0,
-		move |_| renderer.advance_reveals(clock.now()),
+		move |_| {
+			renderer.advance_reveals(clock.now());
+			layout_scene_labels();
+		},
 	)
 	.await
 	.map_err(|error| {
@@ -377,6 +642,7 @@ type PointerListener = Closure<dyn FnMut(PointerEvent)>;
 struct TapListener {
 	canvas: HtmlCanvasElement,
 	listener: PointerListener,
+	wheel: Closure<dyn FnMut(WheelEvent)>,
 }
 
 impl TapListener {
@@ -391,6 +657,15 @@ impl TapListener {
 		let target = canvas.clone();
 		let host = Rc::downgrade(host);
 		let listener: PointerListener = Closure::new(move |event: PointerEvent| {
+			// The globe host has no minimum-altitude setting. Keep pans and prevent
+			// a second touch from starting an unbounded pinch on the base imagery.
+			if event.type_() == "pointerdown"
+				&& !event.is_primary()
+				&& event.pointer_type() == "touch"
+			{
+				event.stop_immediate_propagation();
+				return;
+			}
 			let pixel = [f64::from(event.client_x()), f64::from(event.client_y())];
 
 			if event.type_() == "pointerdown" {
@@ -424,14 +699,34 @@ impl TapListener {
 				globe.tap.set(Some(Tap { pixel, overlay }));
 			}
 		});
-		let subscription = Self { canvas, listener };
+		let wheel = Closure::new(|event: WheelEvent| {
+			if event.delta_y() < 0.0 {
+				event.prevent_default();
+				event.stop_immediate_propagation();
+			}
+		});
+		let subscription = Self {
+			canvas,
+			listener,
+			wheel,
+		};
 
 		for event in Self::EVENTS {
-			subscription.canvas.add_event_listener_with_callback(
-				event,
-				subscription.listener.as_ref().unchecked_ref(),
-			)?;
+			subscription
+				.canvas
+				.add_event_listener_with_callback_and_bool(
+					event,
+					subscription.listener.as_ref().unchecked_ref(),
+					true,
+				)?;
 		}
+		subscription
+			.canvas
+			.add_event_listener_with_callback_and_bool(
+				"wheel",
+				subscription.wheel.as_ref().unchecked_ref(),
+				true,
+			)?;
 
 		Ok(subscription)
 	}
@@ -440,9 +735,47 @@ impl TapListener {
 impl Drop for TapListener {
 	fn drop(&mut self) {
 		for event in Self::EVENTS {
-			let _ = self
-				.canvas
-				.remove_event_listener_with_callback(event, self.listener.as_ref().unchecked_ref());
+			let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+				event,
+				self.listener.as_ref().unchecked_ref(),
+				true,
+			);
 		}
+		let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+			"wheel",
+			self.wheel.as_ref().unchecked_ref(),
+			true,
+		);
+	}
+}
+
+struct ResizeListener {
+	window: web_sys::Window,
+	callback: Closure<dyn FnMut()>,
+}
+
+impl ResizeListener {
+	fn new(renderer: Renderer, globe: GlobeHandle) -> Option<Self> {
+		let window = web_sys::window()?;
+		let callback: Closure<dyn FnMut()> = Closure::new(move || {
+			renderer.with(|session| {
+				let scene = session.presented.borrow().clone();
+				if let Some(scene) = scene {
+					renderer.present(globe, scene);
+				}
+			});
+		});
+		window
+			.add_event_listener_with_callback("resize", callback.as_ref().unchecked_ref())
+			.ok()?;
+		Some(Self { window, callback })
+	}
+}
+
+impl Drop for ResizeListener {
+	fn drop(&mut self) {
+		let _ = self
+			.window
+			.remove_event_listener_with_callback("resize", self.callback.as_ref().unchecked_ref());
 	}
 }

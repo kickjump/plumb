@@ -1,6 +1,51 @@
 # Plumb design direction
 
-Open [`prototype/index.html`](prototype/index.html) in any browser. It is one file with no network requests. The bar at the top jumps between the 40 screens and states, switches between 390×844 and 1440×900, and toggles night, reduced motion and the sun. `[` and `]` step through the screens. Every number in it is **illustrative sample data**. The hard case, the logistics claim, the precedent cases and the walkthrough use **Larkmoor**, a fictional festival in a fictional valley; its people, places, sources and court records do not exist.
+Two prototypes, both single files with no network requests and no photographs inside them, open in any browser:
+
+- [`prototype/index.html`](prototype/index.html) is the **structure and the flows**: all 40 screens and states, in an earlier flat "paper and ink" look. The bar at the top jumps between them, switches between 390×844 and 1440×900, and toggles night, reduced motion and the sun. `[` and `]` step through the screens.
+- [`prototype/hand-drawn.html`](prototype/hand-drawn.html) is **the look**: the key screens (first run, home, case, try to break it, after a push, chart, place, key, other explanations, the system-font fallback, dark paper) drawn by hand. The bar at the top jumps between them; add `&dark` to the address for dark paper. Its globe backdrops are renders of Plumb's photoreal globe that are **not stored in git**: see [The prototype's globe backdrops](#the-prototypes-globe-backdrops). Without them it draws a plain stand-in Earth, so every screen still works.
+
+**Structure and flows come from `index.html`. The look comes from `hand-drawn.html`. Where they differ, the hand-drawn file wins**, and this document describes the hand-drawn look. A screen that exists only in `index.html` is built with that screen's structure and this document's visual system.
+
+Every number in both is **illustrative sample data**. `index.html` uses **Larkmoor**, a fictional festival in a fictional valley; `hand-drawn.html` uses the **Kestrel 4 launch from Saltmarsh Point**, a fictional rocket launch. Their people, places, sources and records do not exist.
+
+## Where the prototype is wrong
+
+`prototype/hand-drawn.html` is the look, but it is a prototype, and it is wrong in six places. **These rules override the prototype, and any passage of this document that describes it differently, wherever they differ.** Copy the rules, not the mistakes. Each item says whether the prototype has been corrected.
+
+1. **One bob.** The large plumb bob on the claim screen is the same bob that hangs from the rod on the case screen, drawn bigger: a peg, a string, a weight. No hatched swing wedge, and no second arc that reads as a stray string. The weight always hangs in line with its own string. Its lean is a measure, not a pose: zero when none of the limit is used, at the limit tick when all of it is used, and past the tick (up to a fixed maximum) when the claim breaks, in proportion to how far past it is. "Can't tell" is the same bob drawn in a dashed line, hanging plumb. One short sentence under it says in words what the lean is showing, on every screen size. *Not corrected in the prototype: it still draws the swing wedge and the arc beyond the tick, and a breaking claim hangs at one fixed lean instead of in proportion to how far past the limit it is.*
+2. **Verdicts come from the engine.** Where each verdict starts and ends on a dial is whatever the physics engine computes for that claim, including its own uncertainty. The design never draws zone boundaries of its own. The sample numbers in the prototype break this: they call a result 1 second late "Breaks" while stating that the calculation is only good to plus or minus 3 seconds. A result inside the stated uncertainty is never "Breaks" and never "Holds". *Not corrected in the prototype: its zones are hard-coded sample numbers.*
+3. **A preset lands where it says.** A preset that promises the break point puts the dial exactly on the computed threshold and shows that number. The prototype's "First break 790 kN" beside a stated threshold of 795 kN is the mistake to avoid. *Corrected in the prototype: "First break" now lands on 795 kN.*
+4. **Verdict colours mean verdicts.** The three verdict inks are used for verdicts and nothing else. The sun symbol on the place screen is drawn in plain ink. *Corrected in the prototype: both sun symbols (the sunrise mark on the time strip and the sun above the minute on show) are plain ink.*
+5. **A marker swipe is a marker pass.** The colour behind a verdict word has uneven, tapered ends and slightly streaked ink, as one pass of a wide marker; never two flat offset rectangles. *Not corrected in the prototype: its swipes are still offset rectangles.*
+6. **No hole above a fold.** A sheet never leaves blank paper above a "more below" cue when the next block would fit; and a chart's gridlines sit exactly on its labelled ticks. *Half corrected in the prototype: the chart's gridlines now sit on the labelled ticks (100 and 140 km; 140, 160 and 180 s); a sheet can still leave a gap above its cue.*
+
+## The prototype's globe backdrops
+
+Photographs and renders never go into git, and `hand-drawn.html` contains no image at all. It draws three globe backdrops, and each one is a file it loads from `prototype/backdrops/` (a git-ignored folder you create) when that file exists:
+
+| File | Size | Used by |
+| --- | --- | --- |
+| `disc.jpg` | 1200×900 | the whole-Earth view behind home, case, place, key and the rest; every mark is placed in this picture's own pixels |
+| `limb.jpg` | 1200×900 | the dawn limb behind the claim screens |
+| `night.jpg` | 360×240 | the night tile in the key |
+
+**Using them.** Open `prototype/hand-drawn.html#home&photos`. The `&photos` flag is what makes the page look for the three files: a browser logs every missing file as a failed load, and a page cannot look for a file quietly, so by default the page makes no request at all. A file that is missing, or is not the size above, is replaced by a stand-in drawn in code. The stand-in is deliberately plain: a flat-shaded sphere with a graticule and an atmosphere rim for the disc and night views, and a horizon band with a low sun for the limb, each captioned "drawn in code: no photograph". Every mark, label, card and control sits in the same place on it, so a screen can be reviewed without the photographs.
+
+**Where the approved ones are.** The renders the look was approved with came from an earlier build of Plumb's renderer, and **the current renderer cannot reproduce them**: it draws the oceans darker, and its sun and night lights differ (the numbers are below). So the three approved files are attached to a comment on https://github.com/ifiokjr/plumb/pull/27. Download them into `design/prototype/backdrops/` as `disc.jpg`, `limb.jpg` and `night.jpg`.
+
+**Making near equivalents with the project's renderer.** From the repository root, after `cargo xtask assets`, on a machine with a native GPU adapter:
+
+```sh
+mkdir -p design/prototype/backdrops && cd design/prototype/backdrops
+snap() { cargo run --release -p plumb_globe --example snapshot -- "$@"; }
+snap disc.png  20.5 -84 18850 2025-06-12T17:30:00Z 1200 900 high
+snap limb.png  28   -81 60    2025-06-12T09:55:00Z 1200 900 high 58.5 82
+snap night.png 36   -82 120   2025-06-12T03:00:00Z 360  240 high 0 0
+for n in disc limb night; do magick $n.png -quality 90 $n.jpg && rm $n.png; done
+```
+
+The arguments are latitude, longitude, altitude in km, UTC time, width, height, quality, then heading and tilt in degrees. The `disc` command was fitted to the approved picture: the disc has the same outline to the pixel and the coastlines agree to about 2 px, so every mark stays on its place. The commands were run and compared with the approved files (3 px blur, normalised RMS difference, 0 is identical): disc 0.039, limb 0.050, night 0.14. The disc differs mainly in its oceans, which the current renderer draws darker (rendered by the build just before the imagery calibration in #15, the same command comes to 0.009, as close as the fit gets). The limb's sun is a small white dot where the approved one is a large orange ellipse, and the night lights are a different patch of Earth. So `limb.jpg` and `night.jpg` made this way are the same kind of picture, not the same picture, and only the attached files look exactly like the approved captures.
 
 ## The idea
 
@@ -8,7 +53,7 @@ Plumb is a surveyor's instrument for stories. A plumb bob is how builders have c
 
 ### Principles
 
-1. **The world is the page.** A photoreal globe is always there, and every claim has a place on it. Close in, it becomes the place itself, in 3D. Panels float over it and never replace it.
+1. **The world is the page.** A photoreal globe is always there, and every claim has a place on it. Close in, it becomes the place itself. Paper slips lie over it and never replace it.
 2. **Every case has a moment.** A place without a time is half a fact. The moment and the age of everything drawn are always on screen, and a gap in the record is drawn as a gap.
 3. **Hand over the dials, not the verdict.** Every finding comes with the assumptions it rests on, as controls you can push. A verdict only means something if you could have moved it.
 4. **Measure distance, not belief.** Plumb reports how far reality had to be pushed, never a percentage chance of truth.
@@ -18,15 +63,15 @@ Plumb is a surveyor's instrument for stories. A plumb bob is how builders have c
 
 A **case** is a place, a moment and a few claims. Everything new hangs on those three. **Time** is the moment, made into a control. The **living map** is the place, seen up close at that moment, with every layer sourced. **Wider questions** become claims of one of three shapes, so they get the same verdicts and dials. The **analyst** (Plumb's or your own agent) drafts a case, and a person turns a draft into a finding by opening its sources. A **walkthrough** is a case played back stop by stop, and an exported video carries the case's honesty with it. A **hard subject** is the same product with more care in the words. There is still one omnibox, one globe, one sheet and four verdicts.
 
-## Three directions considered
+## The look: the marked photograph
 
-**A. Surveyor's atlas over a photoreal Earth (chosen).** Paper-and-ink instrument panels over a globe as realistic as we can make it: black space, a sunlit Earth at its real sun position, city lights on the night side, a thin atmosphere, real imagery up close. Ink type, and one survey-tape orange reserved for "breaks". It reads as a field notebook laid over a satellite photograph: calm, careful, physical, the tone a sceptical reader trusts. **The photoreal globe is a requirement of the product, not of this direction.**
+A real photograph of the Earth sits behind everything, and Plumb marks it up like an investigator marking a print: taped paper slips, ink stems pinned to exact spots, a marker swipe on each verdict word. **The hand is loose; the numbers are exact.** Colour belongs to verdicts alone, so a sceptic can always tell what Plumb claims from what it only shows.
 
-**B. Mission control.** Dark telemetry panels over a dark globe. Rejected: it is the dark UI everyone ships, it frames every case as spectacle, "Breaks" becomes an alarm, dark panels melt into dark imagery, and it leans on glows native can't draw.
+- **The Earth is never drawn.** It stays a photograph (the GPU globe, real imagery up close). Only what Plumb adds is ink.
+- **Everything Plumb adds is ink on paper**: slips, tags, rulers, stems and plumb bobs, by one steady hand, so the investigation visibly sits on top of the evidence.
+- **Credible before charming.** Cases include events in which people died. The hand is a surveyor's, not a doodler's: no stars, no squiggles, no motion lines, no jokes in the margins.
 
-**C. Evidence board.** Dossiers, cork, red string. Rejected: it is the visual language of conspiracy content. It would tell the audience Plumb most wants to reach that it is playing their game, and everyone else that it is mocking them.
-
-Night is a second palette of A, not a direction. Paper is the default.
+Rejected along the way: **mission control** (dark telemetry over a dark globe: the look everyone ships, and it turns "Breaks" into an alarm); an **evidence board** (cork and red string is the visual language of conspiracy content); and **a drawn globe** (a cartoon Earth would make the evidence itself look made up).
 
 ## Information architecture
 
@@ -35,7 +80,7 @@ Globe (always) ── moment stamp (on any case) ──► Time: hours · years 
 ├── Omnibox ── ask, paste, or a wide question ──► Working (sorts it into claims) ──► Case
 │                                     ├── Claims ──► Claim: Physics · Evidence · Precedent
 │                                     ├── Other explanations (matrix) · Unknowns
-│                                     ├── Place (close-range 3D) ──► Layers ──► Sources and licences
+│                                     ├── Place (photo · plan) ──► Layers ──► Sources and licences
 │                                     ├── Analyst log (drafts) · Walkthrough ──► Edit · Export video
 │                                     └── Content note (hard cases, before anything else)
 ├── Sheet: Continue · Try asking · Near you · Clips
@@ -44,114 +89,214 @@ Globe (always) ── moment stamp (on any case) ──► Time: hours · years 
 └── Avatar ──► Profile · Sign in · Settings (Appearance · Motion · Analyst: Plumb's, your agent, or none)
 ```
 
-**Phone.** No tab bar: a search field at the top, a sheet at the bottom, a locate button. Field mode is the globe zoomed to you; the place view is the globe zoomed to a case. Back always goes up one level of the tree, never through history. Detents: `peek` (196 px), `half` (54%), `tall` (64%, claims) and `full`, changed by tapping the handle.
+**Phone.** No tab bar: a search field at the top, a paper slip at the bottom, a locate button. Field mode is the globe zoomed to you; the place is the globe zoomed to a case. Back always goes up one level of the tree, never through history. Detents: `peek` (196 px), `half` (54%), `tall` (64%, claims) and `full`, changed by tapping the grab mark.
 
-**Desktop and web at 760 px and wider.** The sheet becomes a 440 px panel docked left, inset 16, with the omnibox inside its top; the matrix widens it to 620. The globe frames its focus in the uncovered area. Map controls float bottom-right. `Enter` submits, arrows nudge a focused dial or tape, `Esc` goes back.
+**Desktop and web at 760 px and wider.** The sheet becomes a slip about 450 px wide docked left, inset 24, with the omnibox inside its top; the matrix widens it to 620. The globe frames its focus in the uncovered area, where the moment stamp, the key and the tags sit. Map controls float bottom-right. `Enter` submits, arrows nudge a focused dial or tape, `Esc` goes back.
 
-**Extension** (a 360 px popup) and **share sheet**: the page, the claims found on it, a collection picker, **Clip**. No case work happens there. **HarmonyOS**: the same tree, text-first.
+**Extension** (a 360 px popup) and **share sheet**: the page, the claims found on it, a collection picker, **Clip**. No case work happens there. **HarmonyOS** draws no vectors: the same tree, text-first (see the end).
 
 ## Visual system
 
-All values are copy-ready. Contrast is WCAG 2.x against the surface the token sits on. Define tokens as Tailwind theme colours (`bg-paper`, `text-holds`).
+All values are copy-ready. Contrast is WCAG 2.x against the surface the token sits on. Define the colours as Tailwind theme colours (`bg-paper`, `text-holds-text`) and the pens and lettering as constants beside the drawing code.
 
-### Colour: paper (light, default)
+### Pens
 
-| Token | Hex | Role | Contrast | Class |
-|---|---|---|---|---|
-| `paper` | `#ECE8DE` | Ground where there is no globe (HarmonyOS, extension, loading) | — | `bg-paper` |
-| `surface` | `#FBFAF6` | Sheets, panels, cards, omnibox, moment stamp | — | `bg-surface` |
-| `surface-2` | `#F2EEE5` | Insets, skeletons, pressed rows, source badges | — | `bg-surface-2` |
-| `line` | `#CFC8B8` | Dividers and resting borders (decorative) | 1.6 on surface | `border-line` |
-| `edge` | `#8A8374` | Control outlines, tags | 3.6 on surface | `border-edge` |
-| `rim` | `#8A8374` | Border of a surface floating over the globe | 3.6 on surface, 3.2 on snow | `border-rim` |
-| `ink` | `#1B1A17` | Primary text, primary button, dial thumb | 16.7 on surface | `text-ink` |
-| `ink-2` | `#57534A` | Secondary text, bob line, reported tick | 7.3 on surface | `text-ink-2` |
-| `ink-3` | `#6B665C` | Tertiary text, metadata, true mark, rows set aside | 5.5 on surface, 4.9 on surface-2 | `text-ink-3` |
-| `holds` / `-wash` | `#1D5A77` / `#DDE9EF` | Verdict Holds, "fits" | 7.2 on surface, 6.1 on wash | `text-holds` |
-| `strained` / `-wash` | `#7D5200` / `#F4E5C6` | Verdict Strained | 6.5, 5.5 | `text-strained` |
-| `breaks` / `-wash` | `#AE3410` / `#F7DED4` | Verdict Breaks, "doesn't fit" | 6.1, 5.0 | `text-breaks` |
-| `unknown` / `-wash` | `#5A574F` / `#E7E4DD` | Verdict Can't tell | 6.9, 5.7 | `text-unknown` |
-| `zone-possible` | `#E2DCCD` | Dial: possible zone | thumb 12.7 | `bg-zone-possible` |
-| `zone-beyond` | `#F1CDBF` | Dial: beyond possible or documented | thumb 11.8 | `bg-zone-beyond` |
-| `on-ink` | `#FBFAF6` | Text on ink buttons | 16.7 | `text-on-ink` |
-| `on-globe` | `#F4F1E8` | Status bar, home bar and walkthrough progress over the globe | 18.6 on space | `text-on-globe` |
+Three weights and no others.
 
-### Colour: night
+| Token | px | Draws |
+|---|---|---|
+| `pen-sheet` | 2.6 | The edge of a slip or sheet, a heading's underline rod |
+| `pen-control` | 1.8 | Buttons, inputs, rings, the dial ruler, the bob's outline, icons |
+| `pen-note` | 1.2 | Tags, ticks, stems, the plumb line, hatching, dividers, crosses |
+
+**Construction rules.**
+
+- **Roughness** 0.7 to 1 for everything Plumb draws (bobs 0.7, dial 0.9, controls and charts 1.0), not the library default 1.1. Measurements stay exact because points are placed exactly and only the stroke wobbles.
+- **Drift, not jitter.** A long line drifts about 1 px every 40 to 60 px, as one slow sine along its length (`amp` 1.3 × roughness, a sample every 46 px), then a Catmull-Rom curve through the samples. A 600 px rule bows like a real stroke and never buzzes.
+- **One pass.** Edges, inputs, buttons and tags take a single stroke. The library's second pass reads as double weight at these sizes; the only second line is a sheet's lifted corner (below). Circles keep a faint second pass at `pen-note`, 40 to 45% opacity.
+- **Taper.** Rods, peg bars, underlines, the check tick and computed paths use the tapered pen (swelling from about 0.45× to 1.1× its width), drawn as a filled outline.
+- **Dashes** are cut from one drifting baseline as short straight lines (7 on, 5 off for edges; 3 on, 3.5 off for the plumb line), never a dashed stroke on a jittered path.
+- **Seeded.** Every mark has a stable seed from its id and size, so the same screen draws the same way every time and a redraw never shimmers.
+- **Fills sit off their outline.** A flat fill is registered 0.5 to 1 px off (`reg` about [0.8, 0.6]); on an ink button, [1.8, 1.4]. Its long edges drift too.
+
+### Colour
+
+Ink on paper, except **verdict ink**, which goes only on swipes, rings, the bob and computed paths.
+
+**Light paper (default)**
+
+| Token | Hex | Role | Contrast |
+|---|---|---|---|
+| `paper` | `#FFFAF0` | Every slip, sheet, tag, button and input fill | — |
+| `ink` | `#34283F` | Sentences, outlines, lettering, the primary button | 13.3 on paper |
+| `muted` | `#5D5063` | Notes, metadata, scale labels, hatching, the grab mark | 7.2 on paper |
+| `rule` | `#CFC4B4` | Quiet separators inside a tag (decorative) | 1.7 |
+| `sel` | `#EADCC0` | The chosen preset or tab: a pencil tint, never a heavier outline | ink 10.2 on it |
+| `tape` | `#EFE4CC` | Tape holding a site plan to the photograph, at 92% | ink 10.9 on it |
+| `holds` | `#7FA8D1` | Holds swipe, ring, bob, path | — |
+| `strained` | `#F2C94C` | Strained swipe, ring, bob, path | — |
+| `breaks` | `#F08566` | Breaks swipe, ring, bob, path | — |
+| `swipe-ink` | `#2A2033` | Lettering on a swipe | 6.2 / 9.8 / 6.1 on holds / strained / breaks |
+| `holds-text` | `#2F5F8F` | The word Holds in a sentence | 6.4 on paper |
+| `strained-text` | `#7A5A00` | The word Strained in a sentence | 6.1 |
+| `breaks-text` | `#A63A1E` | The word Breaks in a sentence | 6.2 |
+| `casing` | `#1B1622` | The dark edge under every mark on the globe | 17.0 for `mark` |
+| `mark` | `#FFFAF0` | Paper ink on the globe: reported paths, stems, crosses, labels | 17.0 on casing |
+| `space` | `#EFE8F0` | Words set straight on black space | 17.5 on black |
+
+**Dark paper** (Profile → Appearance; one tap, offered after sunset in field mode; paper stays the default and does not follow the system setting): only these change.
 
 | Token | Hex | Contrast | | Token | Hex | Contrast |
 |---|---|---|---|---|---|---|
-| `paper` | `#101213` | — | | `holds` / `-wash` | `#86BDD9` / `#1F3440` | 8.4, 6.3 |
-| `surface` | `#1A1C1E` | — | | `strained` / `-wash` | `#E3B35C` / `#3A2E17` | 8.9, 6.9 |
-| `surface-2` | `#24272A` | — | | `breaks` / `-wash` | `#F28F69` / `#40241A` | 7.3, 6.0 |
-| `line` / `edge` | `#3A3E41` / `#7C8186` | 1.6, 4.4 | | `unknown` / `-wash` | `#ADA99F` / `#2E2F30` | 7.3, 5.7 |
-| `ink` / `ink-2` / `ink-3` | `#EEEAE0` / `#B5B0A5` / `#9C978C` | 14.2, 7.9, 5.9 | | `zone-possible` / `-beyond` | `#34383B` / `#4A2A1F` | thumb 9.9, 10.7 |
-| `rim` | `#6E7479` | 3.6 on surface, 4.4 on space | | | | |
+| `paper` | `#2B2630` | — | | `holds` | `#8DB5DC` | swipe-ink 7.9 |
+| `ink` | `#F1E8D8` | 12.1 | | `strained` | `#F2CD5C` | 11.0 |
+| `muted` | `#BCB0BF` | 7.1 | | `breaks` | `#F2916F` | 7.3 |
+| `rule` | `#4D4552` | 1.6 | | `holds-text` | `#A9C8E8` | 8.5 |
+| `sel` | `#4A4053` | ink 8.0 | | `strained-text` | `#F2D27A` | 10.0 |
+| `tape` | `#5A5044` | ink 6.5 | | `breaks-text` | `#F6A58C` | 7.5 |
+| `swipe-ink` | `#211A27` | 7.3 to 11.0 | | `casing`, `mark`, `space` | unchanged | |
 
-**Rules.** Verdict colours are for verdicts and fits or doesn't fit; nothing else is orange. A verdict always shows a word and a bob shape, so colour never carries meaning alone. The dial zones are 1.1:1 apart, so they also differ in shape (possible 20 px, beyond 10 px). **No new colours were needed for time, the place, the analyst or walkthroughs**: coverage is shape, drafts are a tag, and the export frame reuses the overlay tokens. Rows set aside (a precedent case filtered out, evidence that doesn't separate explanations) change to `ink-3` and say why; they never fade by opacity, which took them below 4.5:1.
+**Rules.**
 
-### Default theme: paper
+- **Colour is for the four verdicts.** Evidence, axes, labels, tags, the moment and the analyst stay ink or paper. Nothing else is blue, yellow or coral. **Can't tell has no colour**: paper, with a dashed ink edge.
+- **A verdict always has a word and a bob shape**, so colour never carries meaning alone.
+- **Your push is never laid flat.** Anything the reader moved (a pushed verdict, bob, path, the dial pointer while pushed) is **hatched or dashed** in the verdict ink, and its lettering gets a `paper` halo (a stroke 3.4 px wider than the nib, 90%). Solid verdict ink means Plumb computed it.
+- **Set aside, never faded.** A row that doesn't count (a filtered-out case, evidence that tells nothing apart) turns `muted` and says why. Opacity never sets text aside; it is only for a pen's faint second pass, the lifted corner, dividers and grid lines.
+- The verdict inks are marker inks, the same set on paper and on the globe; on dark paper they are lifted slightly so a swipe still reads as ink, not glow.
 
-I put both palettes over the globe at both sizes and chose **paper**. A night panel on a dark globe is the mission-control look and dissolves into it (1.2:1 against space); a paper panel is 20:1. Ink on paper over a photograph is the identity, and long claims, dials and the matrix read better dark on light, outdoors in daylight. The cost is glare after dark: night is one tap (Profile → Appearance), and field mode offers it after sunset. We don't follow the system setting by default.
+### Type: two voices, no font files
 
-### The globe layer
+| Voice | Sizes | Used for |
+|---|---|---|
+| **Hand lettering**, baked into paths | 24 to 28 headings (22 on phone), verdict words, readouts 24 to 32, globe and plan labels 14 to 16, numbers in claim circles | Things Plumb names or measures |
+| **System font** (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif`) | 15 sentence, 14 label (500), 13 note | Every sentence, label and control |
 
-**The Earth** is drawn by the GPU globe and is not a token: black space, a sunlit sphere at the real sun position, a soft terminator, city lights, ocean glint, relief, a thin limb, real imagery up close. The prototype draws a procedural stand-in outside `#app`, where shading is allowed.
+Nothing is smaller than 13. No third voice. Weight 600 for a claim title and a bold term; tabular figures on the web.
 
-**The place** is the same view, zoomed to a case: a terrain mesh with imagery draped on it, buildings extruded from map footprints (height from tags, else by type), trees, roads, permanent fences and gates, and the case's own features. **Shadows are computed for the chosen minute** from the sun's position at that place, and after sunset the scene dims. The prototype's stand-in is a perspective canvas renderer with hillshade, gable roofs and projected shadows; the real build uses the globe's 3D tiles.
+**Lettering construction.** Glyph outlines of SkribbleNotoSketch (SIL OFL) are baked into SVG path data at build time (`glyphs.json`: `{ upm, asc, desc, g: { char: [[advance, d], alt1, alt2] } }`). Each letter picks one of its three drawings from a seed, so a repeated letter never looks stamped. Set it **condensed to 0.92, slanted 0.065 (about 4°), tracked −10 units**, then stroke the outline in its own colour with a **nib** of `size × 0.058` (24 and up), `× 0.056` (18 to 23) or `× 0.05` (below 18), so a 14 px label still reads as ink. Wrap by measured advances; never leave one word alone on the last line. Every lettered word is `role="img"` with an `aria-label` of its text (or `aria-hidden` when a label sits beside it). **Fallback**: a script outside the baked set renders in the system font at 600, `0.84 × size`, with the same colour and halo; the *System font* screen in the prototype proves the hierarchy holds without the hand.
 
-**Overlay colours** are theme-independent. Everything the globe layer draws is *lit on dark*: a bright core in a near-black casing, as cartographers case roads.
+**In an exported video** the smallest text is 1/45 of the frame's short side (12 px at 540, 24 px at 1080), so it survives a phone screen and recompression.
 
-| Token | Hex | Role | On casing / night ocean |
-|---|---|---|---|
-| `holds-lit` | `#86BDD9` | Holds | 9.8 / 9.7 |
-| `strained-lit` | `#E3B35C` | Strained | 10.4 / 10.2 |
-| `breaks-lit` | `#F28F69` | Breaks | 8.5 / 8.4 |
-| `unknown-lit` | `#D2CEC3` | Can't tell, gaps, closures, "check this": always dashed | 12.8 / 12.5 |
-| `reported-lit` | `#F4F1E8` | Reported paths, known boundaries, case features, "you", things added | 17.8 / 17.4 |
-| `context-lit` | `#C9CDD0` | Context paths and things gone, dashed | 12.5 / 12.3 |
-| `casing` | `#06080A` | Casing, outer ring of a pin | 17.1 on snow, 8.4 on desert |
-| `slate` | `#101315` | Label fill, pin centre, moment stamp in night | 15.5 for `#EEEAE0` |
+### Surfaces and elevation
 
-Worst case: over dusk asphalt (`#5F646C`) a cased line is 3.4:1, at the non-text floor. Pins carry a number, so colour never works alone. The *globe overlays on any imagery* screen draws everything over eight grounds with live ratios.
+No shadows, no blur, no radii. Elevation is paper on the photograph.
 
-### Type
+- **Slip** (sheet, panel, card): a `paper` fill registered [0.8, 0.6] off, one drifting pass of `pen-sheet` (roughness 1.6, bowing 1.5, a sample every 60 px), and a **lifted corner**: a second `pen-note` line at 50% along the bottom and right edges, 2.5 px out. That corner is the only elevation.
+- **Card inside a slip**: one pass of `pen-note`, no fill. **Your push** is the same card with a dashed edge, its label set into the top edge like a form legend, and **Save push** on the same edge.
+- **Tag** (on the globe): `paper`, one pass of `pen-note`, lettered text, and its source as a quiet system-font name after a `rule` bar ("launch notice", "operator release", "webcast"), never a number.
+- **Input / omnibox**: `paper`, one `pen-control` pass with drift, plus the lifted corner. 52 px tall.
+- **Button**: 44 px minimum, one `pen-control` pass. Primary is an `ink` fill with `paper` text; secondary `paper`; chosen `sel` with `aria-pressed`. A preset shows its name and its value on two lines.
+- **Round button** (steppers): a drawn 32 px circle with a hand `−` or `+`, in a 44 px pressable.
+- **Checkbox** replaces the switch: a 26 px drawn square, checked with a tapered tick that overshoots its top-right corner.
+- **Tabs**: system-font labels; the current one is `ink` with a tapered underline, the rest `muted`.
+- **Divider**: a tapered `pen-note` line at 55%, starting a few px in and stopping short.
+- **Emphasis** in a sentence is a tapered hand underline under a short phrase (a number and its unit), never bold colour. The only drawn circle round a value is the readout number.
+- **Heading rod**: a section heading in lettering sits on a tapered `pen-sheet` rod or underline.
+- **Grab mark**: two short `pen-control` strokes in `muted`, in an 88 × 44 pressable that cycles detents.
+- **"More" band**: a slip with more below is cut between two blocks, never through a line, and a solid `paper` band 34 px tall names what is next ("Claims 4 and 5 below", "Where the difficulty is, below") with a chevron. A heading is never stranded above the band; it goes below with its section.
 
-The system font only, no letter-spacing. Hierarchy from size, weight and three inks; tabular figures in readouts on the web.
+### Spacing and size
 
-| Step | Size / line | Weight | Use |
-|---|---|---|---|
-| `xs` | 12 / 16 | 400–600 | Metadata, legends, tags, vintage line |
-| `sm` | 14 / 20 | 400–700 | Body, rows, readout sentences |
-| `base` | 16 / 24 | 600 | Claim titles, inputs, buttons, walkthrough captions |
-| `lg` | 18 / 24 | 700 | Dial values, section titles |
-| `xl` | 20 / 28 | 700 | Case title |
-| `2xl` | 24 / 32 | 700 | Readout metric, first-run headline |
-| `4xl` | 36 / 40 | 700 | Instrument readouts |
-
-Never below 12 px in the app. **In an exported video the smallest text is 1/45 of the frame's short side** (12 px at 540, 24 px at 1080), so it survives a phone screen and recompression.
-
-### Spacing, size, radius
-
-- **Spacing** on a 4 px grid: 4, 8, 12, 16, 24, 32, 48. Sheet gutter 16. Floating surfaces sit 8 px (phone) or 16 px (wide) from the edge.
-- **Touch targets** 44 × 44 minimum. Pills are 36 px inside a 44 px pressable. Tape and dial segments are narrow but contiguous inside a 44 px track, and steppers and presets give a full-size path to every value.
-- **Radius**, one per box: 3 (track segments), 6 (source badges), 8 (tags), 12 (buttons, insets), 16 (cards, omnibox, stamp), 24 (sheet), full (pills, chips, marks).
-- **New sizes**: tag 24 px tall; source badge 20 × 20 (`surface-2`, 1 px `line`, `xs`/700); claim mark on a tape 20 px circle; coverage segments 20 / 10 / 2 px.
-- **Elevation** without shadows: a floating surface is `surface` with a 1 px `rim` border. Stacking is tree order.
+- **Spacing** on a 4 px grid: 4, 8, 12, 16, 24, 32, 48. Slip padding 16. Floating slips sit 8 px (phone) or 24 px (wide) from the edge. Ink wobbles a few px past its box, so keep 7 px clear of any drawn edge.
+- **Touch targets** 44 × 44 minimum. Dial segments are narrow but contiguous inside the ruler's full height; steppers and presets give a full-size path to every value.
+- **Sizes**: claim circle on the globe 25 px; evidence square 23 px; claim number ring in a row 30 px; verdict swipe padding `0.08 × size` vertical, `0.38 × size` horizontal; bob 120 px tall (96 on phone) in the readout, 26 to 40 px in rows and the omnibox.
 
 ### Motion
 
 | Token | ms | Easing | Use |
 |---|---|---|---|
-| `press` | 120 | ease-out | Pressed state |
-| `quick` | 200 | ease-out | Dial thumb, chip swap, toast, tape thumb |
-| `sheet` | 320 | cubic-bezier(.2,.8,.2,1) | Sheet detent change |
-| `settle` | 600 | ease-out | Bob settling into a new lean (Rive) |
-| `swing` | 1600 / 3200 | ease-in-out, loop | Breaks / Can't tell swing (Rive) |
+| `press` | 120 | ease-out | Pressed state (swap to the `sel` fill) |
+| `quick` | 200 | ease-out | Dial pointer, chip swap, toast, tape thumb |
+| `sheet` | 320 | cubic-bezier(.2,.8,.2,1) | Detent change |
+| `settle` | 600 | ease-out | Bob settling into a new lean |
 | `flight` | 1400 | ease-in-out cubic | Globe flying to a claim |
-| `stop` | 7000–12000 | — | How long a walkthrough holds a stop: 7 s, plus 1 s per 25 caption words (the prototype holds 7 s) |
+| `stop` | 7000–12000 | — | A walkthrough stop: 7 s, plus 1 s per 25 caption words |
 | `move` | 2400 | ease-in-out | Camera move between walkthrough stops |
 
-**Reduced motion** (system setting or Profile → Motion): no swing (the arc shows the range), the globe and the place cut instead of flying, sheets snap, walkthrough stops cut, and a walkthrough never starts playing by itself. Every animated state has a static drawing. The prototype always cuts between stops; the camera move is for the real build.
+Ink is never animated as "drawing on", and nothing has motion lines. A bob that moves is redrawn at each angle (geometry per frame, or one Rive file, `bob.riv`, inputs `angle`, `verdict`, `pushed`). **Reduced motion** (system setting or Profile → Motion), and every native platform where transitions are ignored: the bob cuts to its lean, the globe and the place cut instead of flying, sheets snap, and a walkthrough never starts playing by itself. Every animated state has a static drawing.
+
+### The plumb bob
+
+The brand mark and the verdict indicator: **peg, string and cone**, plus the **plumb line** and its **cross** where a true bob would land. The lean is **the margin against the claim's own test**, never a probability.
+
+**Readout bob**, 120 px from peg to cross (96 on phone), roughness 0.7, all lengths × `H/101`. Peg P: a tapered `ink` bar 40 units wide (1.4 → 3.2 → 1.4 px). String L = 54, one pass of `pen-note`. The bob in bob-local units: knob (−4,0) (4,0) (4,6.5) (−4,6.5) in `ink`; cone (−12,6) (12,6) (13.5,13) (0,42) (−13.5,13), filled with the verdict ink, outlined in `pen-control`, with its right half hatched in `ink` at 45% (gap 3.4) for form. A local point maps to `(Px + (L+y)·sinθ + x·cosθ, Py + (L+y)·cosθ − x·sinθ)`. **Geometry is computed per angle, never a rotate transform**: the library provides no rotation.
+
+- **The scale**: a dashed `muted` plumb line from the peg to a cross 7 units below the tip, labelled "plumb"; an arc of radius L + 24, **solid** from plumb to the deadline tick at 30° and **dashed** for 22° beyond it; a `pen-control` tick at 30°, labelled with the test ("T+180 s").
+- **The swing**: the wedge from plumb to the current angle, hatched in the verdict ink (gap 3.6, `pen-note`).
+- **Holds** hangs plumb (0°): the test is met with room to spare (here, 3 s or more). **Strained** leans within the solid arc, from 8° up to the 30° tick, in proportion to how little room is left. **Breaks** swings past the tick into the dashed arc (46°). **Can't tell** hangs at 0° with a dashed string and a hollow dashed cone, and draws no scale.
+- **Pushed**: the cone is `paper` hatched in the verdict ink (gap 2.6), never filled.
+
+**Small bobs** (rows, key, omnibox): one fixed lean per verdict (Holds 0°, Strained 18°, Breaks 46°, Can't tell 0° dashed and hollow). **At 32 px and below the bob never stands alone**: it sits beside the word.
+
+### Verdict stamp and claim row
+
+**Stamp**: the verdict word in lettering on a **marker swipe**: two or three overlapping wide strokes (butt caps) of the verdict ink that streak and bleed 2 px past the word, plus a thinner closing stroke along the bottom where the nib lifted. Lettering in `swipe-ink`. Can't tell is a `paper` box with a dashed `pen-note` edge and `ink` lettering. A push hatches the swipe (gap 3, angle −50°) inside a dashed edge, with `ink` lettering on a `paper` halo. Never a button.
+
+**Claim row**: at least 64 px. A 30 px drawn ring with the claim number in its verdict ink · title (15/600) · where the difficulty lies (14, `muted`) · the stamp, the shape tag and source count (13) · a small pictogram of the subject. **Case head**: lettered title, a fictional/illustrative note, and the **rod**: a tapered line with each claim's small bob hanging from it and its stamp below.
+
+### Dial
+
+**One ruler** per assumption. Its own fill is the verdict at every value: solid verdict-ink zones cut **at the exact thresholds** (here 795 and 815 kN), never rounded to the dial's stops, inside a `pen-control` box 22 px tall, with `pen-note` ticks (tall every 50). Under it a **dimension bracket** spans what has been measured; the never-measured ends are **hatched** in `muted`. One **tall tick** marks *reported*. **The pointer is a small bob** hanging onto the value, filled in the verdict ink at the reported value and hatched while pushed. Above: the name, how far from reported ("60 kN below reported"), and the value in lettering between `−` and `+` steppers. Below: one key sentence ("**Breaks**: late. **Strained**: on time by under 3 s. **Holds**: 3 s or more to spare. Hatched: never measured.") and three **presets**: *Reported*, *Lowest measured* (or *Highest*), and *First break* (*First hold* on a claim that breaks as reported). **The sentence always names the threshold, never your value**: "To break it, reality had to be pushed below **795 kN**: 55 kN (6%) under reported, lower than this engine has ever been measured." Tap a segment, a stepper or a preset; drag is a web enhancement; arrow keys step the `slider`. Phones show one dial at a time, picked with pills (• marks a moved one).
+
+**Choice dial**, for assumptions that aren't numbers (which station, is Ridge Road open): a row of option buttons. The reported option says "· reported"; an option outside what's documented says "· beyond" and is hatched like the never-measured ends.
+
+### Readout
+
+Above the dials, fixed while they scroll, in one reading order on both sizes: the readout bob in a cell on the left; on the right the stamp, the number in lettering inside a drawn ellipse with what it means ("172 s · to 100 km · 8 s to spare"), what the lean says ("Hangs plumb: 3 s or more to spare"), and **under 4 assumptions ⌄**, which opens the list. Then a divider and one sentence. **After a push**, Plumb's own finding stays on top as one line ("As reported · Holds · 172 s · Plumb's finding") and the push sits below in its dashed card with a hatched stamp, a hatched bob and **Save push**. States as before: *at reported*, *pushed, not flipped* ("the uncertainty is real"), *flipped inside what's possible* (**Save push**, **Reset**), *flipped only past the edge*. A claim that breaks as reported mirrors every string: *Try to save it*, *First hold*. A precedent readout adds an **Estimate** tag and shows a range, never a single number.
+
+### Charts
+
+Drawn by Plumb on the slip's paper. **Broken axes** (a double slash where a scale doesn't start at zero), faint grid lines, system-font tick labels. Plumb's series is a tapered, cased verdict-ink line; your push is the same ink dashed; the claim's test is a dashed `ink` level with its label. Crossings get a cross and the margin as a dimension line ("8 s"). **Where it flips**: signed bars laid flat, each in the verdict it gives, and the band the sum cannot resolve as a `sel` tint above zero.
+
+### On the globe
+
+Drawn by the globe view over the photograph, not in the slip. **Every mark is cased**: a `casing` stroke 2.6 to 3.2 px wider at 90% under the core, so it reads on sea, ice, desert and night.
+
+- **Claim**: a cross at the exact spot (`mark`, `pen-note`), a cased stem, and a 25 px **numbered circle** filled with the verdict ink (Can't tell: `paper` with a dashed edge), number in lettering. Crowded circles move apart; **the cross never moves**. Only claims carry numbers.
+- **Evidence**: a 23 px lettered `paper` square on a stem (A, B, C). Evidence is not a verdict, so it never takes colour.
+- **Paths**: **reported** is a thin `mark` line (`pen-control`); **computed** is thick tapered verdict ink (about 4 px); **your push** is the same verdict ink cut into dashes (9 on, 6 off), never shown as a finding. An ✕ in verdict ink marks where a computed path ends in failure.
+- **Rings**: solid `mark` for a known boundary, dashed verdict ink for a computed area, dashed `mark` for "nothing on record yet" or "check this".
+- **Tags** are paper slips naming their source, on a cased stem that meets **the nearest edge** of the slip, never the screen edge. Lettering straight on the photograph is `mark` with a `casing` halo; words on black space are `space`.
+- **The moment stamp** is a slip at the top of the globe area: the moment ("06:40 · Thu 12 Jun 2025") and the vintage line ("Imagery 13:40 same day · Map Apr 2025"). **The key** is a slip in the corner: "thin: reported · thick: computed · dashed: your push".
+- **Globe padding**: each screen passes the insets of its slips so the globe frames its focus in the visible area.
+
+### Close range
+
+**Photo · Plan · Layers.** *Photo* is the photoreal place at the moment (terrain, imagery, buildings, shadows computed for that minute). *Plan* is **the site plan taped over the photograph**: a `paper` sheet held by two strips of `tape`, a hand grid, a north arrow, a scale bar, buildings as plan polygons, the fence and its gaps, and **shadows hatched along their direction for the minute shown**, clipped to the plan (the library does not clip). Labels on the plan are lettered with a `paper` halo, in clear ground, never on a line. A **time strip** under it: half-hour ticks, a half sun at sunrise, the photos taken and the road closure as bars, the moment as a ring, and *Case moment*, *Sunrise*, *+1 hour*. **The flight** (or any climb, fall or trajectory) is a side view over the photographed horizon, with cased time ticks along the path, the test as a dashed level, and the height exaggeration stated ("height stretched 3 times").
+
+## Building it with LeptosKit Skribble
+
+**What the library gives.** A confident felt-tip marker on warm paper: wobbling outlines, overshooting corners, rectangles that never quite close, hachure, cross-hatch, zigzag, dashed and dot fills, or flat solid. Seeded wobble. Marks: `WiredBox` and `WiredCard` (panels), `WiredCircle`, `WiredBadge`, `WiredButton` (44 px), `WiredInput`, `Checkbox`, `Radio`, `Switch`, `WiredProgress`, `WiredHighlight` (underline, circle, marker, strikethrough, box), `WiredDivider`, and `Sketch` (rectangle, rounded rectangle, ellipse, circle, line, linear path, polygon, arc, curve; lines and curves take arrowheads) with four pens: INK (tapered), BRUSH, FINELINER, UNIFORM. Each `Sketch` has one stroke and one fill colour, so stack Sketches for more colours; or build a drawing from SVG path data, where every path has its own colour and width. Dark mode follows the host with no redraw. It ships charts (candlestick, one-series line, bar) and a flat Web Mercator map; Plumb uses neither (no globe, no tiles, no axes, no second series).
+
+**Override the defaults.** Plumb's palette replaces Skribble's (`#34283F` ink and `#FFFAF0` paper match; its marker yellow and accent orange are not used). Roughness 0.7 to 1, not 1.1. Outline 1.2 / 1.8 / 2.6, not 1.6. Every box, card, button and chart paints its own fill, so always give it `paper`.
+
+**Build from its primitives** (none of these exist in the library):
+
+- Pens: tapered, drifting, dashed-from-one-baseline and **cased** strokes, as path data.
+- Marker swipe, hatched swipe, lettering halo.
+- Glyph baking with the system-font fallback (below).
+- The plumb bob (geometry per angle; no rotation) and the one-ruler dial with bracket, hatched ends and bob pointer.
+- Chart axes with breaks, tick labels, a dashed second series, verdict bars (map values to pixels with the geometry helpers and overlay Sketch lines).
+- Plan polygons, Sutherland–Hodgman clipping to the plan, sun shadows.
+- Pictograms (rocket, ship, satellite, eye, camera, sun, person, arrows, share) from Polygon, Curve and LinearPath: the library has no icons.
+- The checkbox tick, the grab mark, the round steppers.
+- Tabs, rows, the bottom sheet with detents, the "more" band, modal, toast and table: `WiredBox` or `WiredCard` with a pressable.
+- Pressed, focus and error states: swap the fill to `sel`, or add a second heavier outline for focus. The library has none.
+- The dark-paper palette.
+- Globe marks, tags and stems: drawn by the globe view in the same pen code, over the GPU globe.
+
+**The cost of hatching, and how it is rationed.** Cost is driven by fill style: a card is about 1 KB solid, 14 KB hachure, 26 KB cross-hatch, 244 KB dots; a 5000-vertex polygon takes 74 ms. The library has no budget, so Plumb sets one:
+
+- Slips, cards, buttons, tags, swipes and circles are **solid**. Never hatch a container.
+- Hatching only where it **means** something: your push (swipe, bob, pointer), the bob's swing wedge and the shading on its cone, the never-measured ends of a dial, shadows on the plan, and the "where it flips" band. Never cross-hatch, never dots.
+- Hatched areas stay small (under about 120 × 40 px each), with gaps of 2.4 to 3.6 px, `pen-note`, single pass. At most **four hatched areas per screen**; shadows on the plan count as one and are cut to the plan.
+- Regenerate only what changed: a dial push redraws the ruler, pointer and readout, not the slip. Cache drawings by seed and size.
+
+**Native text is the system font.** The Rust crates load no font; native LeptosKit uses the system font only, and on the web `@font-face` is unsupported. So every sentence, label and control is the system font, and the ink carries the hand-drawn feel. Nothing ships a font file.
+
+**Hand lettering is baked at build time.** Skribble cannot outline text. A build step reads SkribbleNotoSketch (SIL OFL; Latin, Greek and Cyrillic) and writes each needed glyph's outline and its two alternates to `glyphs.json`; at runtime a lettered word is path data placed as a hand-built drawing, condensed, slanted and nibbed as above. It renders the same on web, native and in exported video. It is not selectable, so **every lettered word carries an accessible label** of its text, and a word outside the baked set falls back to the system font.
+
+**Other limits.** No path morph or draw-on; motion does nothing on native, and Windows, Linux, terminal and HarmonyOS ignore transitions. Absolute position and opacity work; z-index and blend modes do not, so layering is tree order. Drawings are not clipped to their frame. Bad path data panics, and a chart with a non-positive size panics. HarmonyOS draws no vectors.
 
 ## Three claim shapes
 
@@ -159,129 +304,106 @@ A wide question ("How did the attackers get so much access to the festival?") is
 
 | Shape | What it answers | Readout | Dials | On the map |
 |---|---|---|---|---|
-| **Physics** | Could this happen in this world? Flight, fall and energy, and **logistics**: route and time, flow and throughput, sight and sound | A computed metric and how far it had to be pushed | Assumptions: speed, start point, a road open or closed | The computed result: the route at its dials, a flow, a sight line |
+| **Physics** | Could this happen in this world? Flight, fall and energy, and **logistics**: route and time, flow and throughput, sight and sound | A computed metric and how far it had to be pushed | Assumptions: thrust, speed, start point, a road open or closed | The computed result: the path at its dials, a route, a flow, a sight line |
 | **Evidence** | Which explanation fits what was seen? | The matrix | None. "Suggest another explanation" | Where each piece of evidence came from |
 | **Precedent** | How unusual is this, compared with documented cases? | A **range** from cited cases, and where the claim falls in it | Which cases count (filters) | Quiet: the place, nothing computed |
 
-- **Logistics is Physics.** A route claim is a trajectory on roads; a flow is a rate through gates; a sight line is geometry over terrain. They use the same bob, dials, flip point and "Holds here" preset, and draw their result on the place. A fourth shape would teach the same thing twice.
+- **Logistics is Physics.** A route claim is a trajectory on roads; a flow is a rate through gates; a sight line is geometry over terrain. They use the same bob, dial, flip point and *First break* preset, and draw their result on the place. A fourth shape would teach the same thing twice.
 - **Precedent never Breaks.** Comparable cases can show that something has happened, never that it can't. Its verdicts are Holds (inside the middle half), Strained (outside it) and Can't tell (fewer than three cases).
 - **A bare question with no claim** ("How long is the drive from Wendmere?") gets an answer with its assumptions and dials, and **no bob**: there is nothing to hold or break.
 - **A judgement** ("who is to blame") is not a claim. Plumb lists the checkable facts it rests on and leaves the judgement to the person.
 
 ## Components
 
-### Plumb bob
-
-The brand mark and the status indicator: a **hanger**, a **line**, a **bob**, and a **true mark** where a true bob would land. The reading is how far the tip misses the mark.
-
-**Large (above 48 px), viewBox 0 0 100 100.** Pivot P = (50, 8). Hanger (36, 8)→(64, 8), stroke 4, `ink`. Line L = 46, stroke 2.5, `ink-2`. In bob-local coordinates the knob is (−3,0) (3,0) (3,4) (−3,4) in `ink-2`, the body (−10,4) (10,4) (10,10) (0,34) (−10,10) in the verdict colour. True mark (36, 95)→(64, 95) with a notch (50, 91)→(50, 98), `ink-3`. A local point maps to `(Px + (L+y)·sinθ + x·cosθ, Py + (L+y)·cosθ − x·sinθ)`. **Geometry is computed per angle, never a rotate transform**, so it draws the same where transforms are ignored. The uncertainty arc is radius 80 about P, θ±s, stroke 5, verdict colour at 30%.
-
-**Angles.** Each claim has a score s and threshold H (s ≥ H holds, 0 ≤ s < H strained, s < 0 breaks). Holds 0–7°, Strained 10–28°, Breaks 38° ±12° swing, Can't tell 0° ±22° slow swing with a hollow body.
-
-**Small (48 px and below), viewBox 0 0 24 24.** Four fixed silhouettes: Holds 0°, Strained 20°, Breaks 42°, Can't tell 0° hollow with a ±30° arc. Pivot x = 12 − 8.1·sinθ so a lean stays in its box. **At 32 px and below the bob never stands alone**: it sits in a chip with the word, because Strained versus Breaks at a glance relies on colour and angle. At 16 px use the word only. Native: one Rive file, `bob.riv`, inputs `angle`, `swing`, `verdict`.
-
-### Verdict chip and claim row
-**Chip**: 28 px, `rounded-full`, wash ground, verdict text 13/600, a 24 px bob, the word. Never a button. **Claim row**: at least 64 px; a numbered ring (28 px, verdict border) · title (`base`/600) · where the difficulty lies (`sm`, `ink-2`) · **shape tag** and source count (`xs`) · chip and chevron. States: rest, pressed (`surface-2`), checking (a swinging hollow bob, "checking").
-
-### Dial
-Push one assumption and watch the claim respond. Top to bottom: name (`sm`/600) and value (`lg`/700); status line ("As reported", "+20 km/h from reported", or in `breaks` "Beyond the measured range"); **track**: a `−` stepper, 24 pressable segments shaped by zone (possible 20 px, beyond 10 px), a `+` stepper, a 2 px `ink-2` reported tick and a 26 px `ink` thumb; **presets**: *Reported*, *Limit*, and *Breaks here* / *Holds here* (the nearest value that flips the claim, solved by Plumb). Tap only; drag is a web enhancement; arrow keys step the `slider`. Phones show one dial at a time, picked with pills (• marks a moved one).
-
-**Choice dial**, for assumptions that aren't numbers (which station, is Ridge Road open): a row of option pills. The reported option says "· reported"; an option outside what's documented says "· beyond" and takes the `zone-beyond` fill, so the readout's "past the edge" rule works unchanged.
-
-### Readout
-Above the dials, fixed while they scroll: a 64 px bob, a chip, the metric (`2xl`) and one sentence. States: *at reported* ("It only holds if the car averaged 120 km/h, 40 km/h faster than the inquiry's estimate"); *pushed, not flipped* ("Still strained… the uncertainty is real"); *flipped inside possible* ("You broke it inside what's possible", with **Save this break** and **Reset**); *flipped only past the edge*. A claim that breaks as reported mirrors every string: *Try to save it*, *Holds here*. A precedent readout adds an **Estimate** tag and shows a range ("3–40 weeks · documented range · 8 cases"), never a single number.
+Each is drawn with the pens, surfaces and colours above.
 
 ### Precedent strip
-A horizontal scale (0 to the longest case) with each documented case as a numbered 20 px circle at its value, the **middle half as a band**, the median as a tick, and the claim's reported value as a mark labelled "reported". Below it, the filters as pills ("Groups of 2 to 6", "Same country only", "Since 2015"), then the cases: duration, country, year, group size and the court or inquiry record that dated it. A filtered-out case stays listed in `ink-3`, "not counted with these filters". Then **What would narrow it** and **Under these assumptions**, which always includes "Never Breaks". **It shows how long, never how**: no case carries a method, a supplier, a quantity or a step, and Plumb refuses precedent questions that ask for one.
+A horizontal ruler (0 to the longest case) with each documented case as a numbered 20 px drawn circle at its value, the **middle half as a bracket**, the median as a tick, and the claim's reported value as a tall tick labelled "reported". Below it, the filters as buttons ("Groups of 2 to 6", "Same country only", "Since 2015"), then the cases: duration, country, year, group size and the court or inquiry record that dated it. A filtered-out case stays listed in `muted`, "not counted with these filters". Then **What would narrow it** and **Under these assumptions**, which always includes "Never Breaks". **It shows how long, never how**: no case carries a method, a supplier, a quantity or a step, and Plumb refuses precedent questions that ask for one.
 
 ### Sheet, panel and omnibox
-**Sheet**: `surface`, 1 px border, radius 24, inset 8; a handle (40 × 4 in an 88 × 44 pressable that cycles detents), a head that doesn't scroll, a divider, a scrolling body. The panel is the same without the handle. **Omnibox**: 56 px, radius 16. Input: a 28 px bob, "Ask the world anything, or paste a link", the avatar (a go arrow once you type). In a case: back, the original question in `ink-2`, share. Working: close, then the query. Offline: "Offline. Clips still save."
+**Sheet**: a slip with the grab mark, a head that doesn't scroll, a divider, a scrolling body and the "more" band. The panel is the same without the grab mark. **Omnibox**: 52 px input. At home: a small bob, "Ask anything or paste a link", the profile pictogram (a go arrow once you type). In a case: back, the case and claim ("Kestrel 4 · claim 2 of 5") with a context line in `muted`, previous and next claim or share. Working: close, then the query. Offline: "Offline. Clips still save."
 
 ### Moment stamp
-A floating `surface` box, radius 16, 1 px `rim`: a clock icon, the moment (`sm`/700, "16:40 · Sat 14 Jun 2025") and a **vintage line** (`xs`, `ink-2`: "Imagery 11:02 same day · Map Mar 2024"). That one line is how data age stays visible without clutter: the two sources that dominate the picture, by date. Tap opens Time. On phones it sits under the omnibox in the same column and hides at the full detent; on desktop it floats at the top-left of the globe area. *Gap*: a hollow bob replaces the clock and the line reads "Nothing on record here before mid-2019". *Loading*: "Finding the moment…" with the clock.
+A slip on the globe: the moment (14/500, "06:40 · Thu 12 Jun 2025") and a **vintage line** (13, `muted`: "Imagery 13:40 same day · Map Apr 2025"): the two sources that dominate the picture, by date. Tap opens Time. On phones it sits under the omnibox and hides at the full detent; on desktop it floats at the top-left of the globe area. *Gap*: a dashed bob leads and the line reads "Nothing on record here before mid-2019". *Loading*: "Finding the moment…".
 
 ### Time tape
-One control at two scales, chosen with pills (**Hours of the event** · **Years of the place**). A 44 px track of pressable segments, 10 minutes or half a year each, whose **height is the coverage**: 20 px *pictured* (imagery or footage exists), 10 px *described* (only words: a timeline, a report), and a 2 px line for *nothing on record*. A gap is drawn, never smoothed over. Numbered 20 px **marks** sit on the tape at each claim's moment (C for the case day). Then a stepper pair (±10 min, ± half a year), presets (*Case moment*, *First police*, *Site cleared*; *Case day*, *Earliest data*, *Before any data*), and a legend. Moving it moves the shadows, the positions shown on the place and the stamp. Arrow keys step it.
+One control at two scales, chosen with tabs (**Hours of the event** · **Years of the place**). A 44 px ruler of pressable segments, 10 minutes or half a year each, whose **height is the coverage**: a 20 px drawn bar *pictured* (imagery or footage exists), a 10 px drawn bar *described* (only words: a timeline, a report), and a single `pen-note` line for *nothing on record*. A gap is drawn, never smoothed over. Numbered circles sit on the tape at each claim's moment (C for the case day). Then round steppers (±10 min, ± half a year), presets (*Case moment*, *Sunrise*, *+1 hour*; *Case day*, *Earliest data*, *Before any data*), and a key line. Moving it moves the shadows, the positions shown on the place and the stamp. Arrow keys step it.
 
 ### Compare two dates
-Two dates on one place, split by a **divider** across the globe: A on the left, B on the right, each side labelled with its date. Tap anywhere to move the divider (drag on the web). In the sheet: a row of date pills for each side (only dates with data are offered), **Left only · Split · Right only**, then a list of **what changed** between them, each with how it is known and how precisely ("Gone: old barn · map survey 2023, some time after Jul 2021"). On the place, added things are outlined solid `reported-lit`, gone things dashed `context-lit`. *A side in a gap* shows the unknown outline and "nothing on record" instead of borrowing the nearest year.
+Two dates on one place, split by a cased **divider** across the globe: A on the left, B on the right, each side tagged with its date. Tap anywhere to move the divider (drag on the web). In the sheet: date buttons for each side (only dates with data are offered), **Left only · Split · Right only**, then **what changed**, each with how it is known and how precisely ("Gone: old barn · map survey 2023, some time after Jul 2021"). On the place, added things are solid `mark`, gone things dashed `mark`. *A side in a gap* shows the dashed "nothing on record" ring instead of borrowing the nearest year.
 
 ### Layers, case features and sources
-**Layers** has two groups. *The place*: imagery, terrain, buildings, roads, permanent fences and gates, shadows, labels. *This case*: the features the case adds (a temporary site, a route, positions from a timeline). Every row is a switch, the source with its date, a source badge and its licence in one line. **A case feature can't exist without a source and a precision** ("fence to about 5 m"); it is drawn in `reported-lit` with a `[n]` source label, and its precision shows as a dashed ring when it matters. **Sources and licences** lists everything on screen now: what it is, its date, its licence, and whether that licence allows video export. The map's credit line ("© OpenStreetMap contributors · Sources") is always on, can't be switched off, and opens this list.
+**Layers** has two groups, each under a lettered heading. *The place*: imagery, terrain, buildings, roads, permanent fences and gates, shadows, labels. *This case*: the features the case adds. Every row is a checkbox, the name, and the source with its date in `muted`. **A case feature can't exist without a source and a precision** ("fence to about 5 m"); it is drawn in `mark` with its source named on its tag, and its precision as a dashed ring when it matters. **Sources and licences** lists everything on screen now: what it is, its date, its licence, and whether that licence allows video export. The credit line ("© map contributors · Sources") is always on, can't be switched off, and opens this list.
 
 ### Analyst log
-What the analyst did, in the order a person needs it: **Check this first** (where a human should look, each with what to open), **Draft claims**, **Couldn't find** (sources that would matter and aren't public), **Ran** (each check and its inputs) and **Read** (each source, and how much of it). A driver switch (Plumb's analyst · your agent) shows who is working; while running the head says "drafting the case · step 3 of 4" with **Stop**. **Draft state**: every claim it writes carries a tag, "Draft · 0 of 3 sources opened", with an **Open** button per source. When all are opened the tag becomes "Checked by you". A draft can't be shared as a finding, saved as a break or exported. *Error*: "The analyst stopped: the inquiry PDF wouldn't open. Nothing after step 2 was drafted." **Try again**, **Read it yourself**.
+What the analyst did, in the order a person needs it: **Check this first** (where a human should look, each with what to open), **Draft claims**, **Couldn't find** (sources that would matter and aren't public), **Ran** (each check and its inputs) and **Read** (each source, and how much of it). A driver choice (Plumb's analyst · your agent) shows who is working; while running the head says "drafting the case · step 3 of 4" with **Stop**. **Draft state**: every claim it writes carries a dashed tag, "Draft · 0 of 3 sources opened", with an **Open** button per source. When all are opened the tag becomes "Checked by you". A draft can't be shared as a finding, saved as a push or exported. *Error*: "The analyst stopped: the inquiry PDF wouldn't open. Nothing after step 2 was drafted." **Try again**, **Read it yourself**.
 
 ### Your agent (setting)
-Profile → Analyst: **Plumb's analyst**, **My own agent**, **Nobody, I'll read**. For your own agent: (1) the MCP server address with **Copy**; (2) **Create a token**, shown once ("Plumb keeps only a fingerprint of it"); (3) what it may do, as switches: read cases and clips, ask new questions, run checks and move dials, write drafts. A locked row says what it may never do: **publish, share or save a break**. Then *Connected* (its name, last call, calls today, **See its calls**, **Disconnect**) or *Waiting for your agent's first call…*, with the refused-token fix. A footnote says your agent's provider sees what your agent reads.
+Profile → Analyst: **Plumb's analyst**, **My own agent**, **Nobody, I'll read**. For your own agent: (1) the MCP server address with **Copy**; (2) **Create a token**, shown once ("Plumb keeps only a fingerprint of it"); (3) what it may do, as checkboxes: read cases and clips, ask new questions, run checks and move dials, write drafts. A locked row says what it may never do: **publish, share or save a push**. Then *Connected* (its name, last call, calls today, **See its calls**, **Disconnect**) or *Waiting for your agent's first call…*, with the refused-token fix. A footnote says your agent's provider sees what your agent reads.
 
 ### Walkthrough player
-A case played as **stops**. Each stop is a camera, a moment, the claim's dials, a caption (`base`), "Under these assumptions" and its sources. **Phone**: full-bleed place, a progress row of pressable segments (44 px tall, 4 px bars in `on-globe`) at the top with close and "Larkmoor · fictional · 1:00", and a caption card at the bottom: "1 of 6", the stop title, a **Simulation, not footage** tag, the caption, assumptions, sources, then previous · play/pause · next and **Open the case**. **Desktop**: the stop list in the panel and the caption card over the globe. *Hard case*: the content note is on the first stop. *Loading*: the place draws from the stamp outward with "Loading stop 1 of 6". *A stop whose data is gone*: "This stop's imagery is no longer available. The claim and its dials still are."
+A case played as **stops**. Each stop is a camera, a moment, the claim's dials, a caption (15), "Under these assumptions" and its sources. **Phone**: full-bleed place, a progress row of pressable segments (44 px tall, 4 px `mark` bars, cased) at the top with close and "Larkmoor · fictional · 1:00", and a caption slip at the bottom: "1 of 6", the stop title in lettering, a **Simulation, not footage** tag, the caption, assumptions, sources, then previous · play/pause · next and **Open the case**. **Desktop**: the stop list in the panel and the caption slip over the globe. *Hard case*: the content note is on the first stop. *Loading*: "Loading stop 1 of 6". *A stop whose data is gone*: "This stop's imagery is no longer available. The claim and its dials still are."
 
 **Editing**: the stops as cards, each with its caption, a locked line of what is always shown (assumptions, moved dials, sources), move earlier and later, and **Edit words**. The analyst can draft the stops from the case's claims in the order they happened; a person edits the words, and the facts come from the claims. **Add a stop from a claim** ends the list.
 
 ### Export video
-Shape (9:16 · 16:9 · 1:1), imagery (only licences that allow video are offered; a source that forbids it says why), voice (captions only · read aloud), a **preview of one frame** for any stop, and **In every frame**, a locked list: *Simulation, not footage* · the moment, and the imagery and map dates · the verdict and its assumptions · **every moved dial and whether it left what's documented** · sources and the map credit · a link back to the live case. These are burned in and **can't be turned off**: a video travels without the app around it. *Progress*: a bar, the stop being drawn, **Cancel**. *Done*: the file and **Share**. *Error*: "Export stopped at stop 2. Nothing was saved. The commercial aerial imagery's licence doesn't allow video." with **Use the satellite pass**.
+Shape (9:16 · 16:9 · 1:1), imagery (only licences that allow video are offered; a source that forbids it says why), voice (captions only · read aloud), a **preview of one frame** for any stop, and **In every frame**, a locked list: *Simulation, not footage* · the moment, and the imagery and map dates · the verdict and its assumptions · **every moved dial and whether it left what's documented** · sources and the map credit · a link back to the live case. These are burned in and **can't be turned off**: a video travels without the app around it. The lettering is baked, so it renders identically in the video. *Progress*: a drawn bar, the stop being drawn, **Cancel**. *Done*: the file and **Share**. *Error*: "Export stopped at stop 2. Nothing was saved. The commercial aerial imagery's licence doesn't allow video." with **Use the satellite pass**.
 
 ### Matrix, clip card, field instruments
-**Matrix**: rows are evidence, columns hypotheses A to D (four 44 px glyph columns fit a phone). Cells are glyph and colour: dot `holds` fits, cross `breaks` doesn't, dash `ink-3` says nothing. Rows where every hypothesis gets the same mark say "doesn't tell them apart" in `ink-3`. A hypothesis is never "ruled out"; at most it has "1 against it". **Clip card**: kind, source, how it arrived, age, the quote, "N checkable claims". **Field instruments**: an instruction, one tap surface or viewfinder, at most two steppers, a readout with ± uncertainty, **Record** / **Use as an answer** (Flash to bang, Height by tilt).
-
-### Globe overlays
-Drawn by the globe view, not the DOM, in the *lit on dark* language.
-- **Cased line**: a `casing` stroke 3.5 px wider, then the core; dashed lines get dashed casings. **Pin**: a 34 px disc, `casing` ring, 3 px verdict ring, `slate` centre, the claim number; 48 px hit area; overlapping pins pushed 40 px apart with a cased leader to their true place. **Label**: `slate`, 1 px `rim`, radius 6, 12/600; skipped if it would collide with one already drawn.
-- **Trajectory and route**: reported 2 px `reported-lit`; computed 3.5–4 px in the verdict colour; context dashed `context-lit`. A route shows its start ("From Wendmere station · 17.5 km"), where it is at the claim's deadline ("At 15 min"), and the arrival pin with its minute.
-- **Rings**: solid `reported-lit` for a known boundary, dashed verdict colour for a computed area, dashed `unknown-lit` for "check this".
-- **On the place**: the temporary site in `reported-lit` with gate pins A to D; **a gap in a boundary** dashed `unknown-lit` ("No fence on the plan here [3]"); **a closure** dashed `unknown-lit` across the road ("Ridge Road · closed 13–15 Jun [4]"); positions from a timeline as dots that appear at their minute; **a year with no data** as a dashed `unknown-lit` frame over bare terrain. Every case-added label ends with its source number.
-- **Globe padding**: each screen passes the insets of its floating surfaces (omnibox, stamp, sheet, caption) so the globe frames its focus in the visible area.
+**Matrix** (*Other explanations*): rows are evidence, columns explanations A to F as lettered paper squares (each 44 px wide, so four fit a phone), and an **against** count. Cells are hand-drawn glyphs in `ink`: ✓ fits, ✕ doesn't fit, – says nothing; the matrix stays ink, because evidence is not a verdict. A column every row agrees on is **boxed** by hand: "boxed: fits all four, so it decides nothing". An explanation is never "ruled out"; at most it has "1 against it". **Clip card**: kind, source, how it arrived, age, the quote, "N checkable claims". **Field instruments**: an instruction, one tap surface or viewfinder, at most two steppers, a readout with ± uncertainty, **Record** / **Use as an answer** (Flash to bang, Height by tilt).
 
 ## Screen blueprints
 
 Default detent in brackets. "Globe" is what the globe shows.
 
-**First run** (half). Globe: the Earth at dawn, a cased plumb line hanging into it. Sheet: "Don't take it on trust." / "Hang any story on the real world, at the moment it happened, and push on it. Plumb shows where it holds, where it strains and where nobody knows yet. It never tells you what to believe." **Ask something**, **Open a sample case**, "No account needed to check things." Shown once; no carousel, no permission prompts.
+**First run** (half). Globe: the Earth with the sun where it stood, a cased plumb line hanging into it with a tag, "in this photo, the sun is overhead here", and the wordmark *Plumb* (*plumb, adj. exactly vertical*). Lettered headline: "Hang any story on the world and see which way it leans." / "Plumb tests each claim against physics, geography and the record." A slip: "Four words, always under stated assumptions", the four small bobs with their stamps (*hangs plumb · leans · swings wide · no reading*), **Open a sample case**, **Ask your own**. Shown once; no carousel, no permission prompts.
 
-**Home** (half). Continue (last case with its row of bobs), Try asking, Near you. *Empty*: three sample cases. *Offline*: "Offline. You can browse saved cases and clips."
+**Home** (half). Globe: the sample questions pinned by pictogram, the last case tagged. Continue (last case with its rod of bobs), Try asking (each with a pictogram that marks its place), Near you. *Empty*: three sample cases. *Offline*: "Offline. You can browse saved cases and clips."
 
-**Asking: working** (half). The globe flies to the place; four steps tick off (reading the question, the place and the moment, splitting it into claims, checking each); claims stream in with a **shape tag** and a hollow bob that settles when checked; **Stop**, then **Open the case**. A part that is a judgement is listed last, in `ink-2`, as not a claim. *Error*: what happened, what wasn't done, what you can do ("Plumb couldn't read that page… **Paste the text instead**"). *Nothing checkable*: "This is opinion or prediction. Save it as a clip?"
+**Asking: working** (half). The globe flies to the place; four steps tick off (reading the question, the place and the moment, splitting it into claims, checking each); claims stream in with a **shape tag** and a dashed bob that settles when checked; **Stop**, then **Open the case**. A part that is a judgement is listed last, in `muted`, as not a claim. *Error*: what happened, what wasn't done, what you can do ("Plumb couldn't read that page… **Paste the text instead**"). *Nothing checkable*: "This is opinion or prediction. Save it as a clip?"
 
-**Case** (half). Globe: the path or place with numbered pins; the moment stamp. Head: title, summary, the row of bobs, counts, tabs (Claims · Other explanations · Unknowns). *Loading*: skeletons with swinging bobs. *Error*: "This case couldn't load. Your clips and dial settings are safe." **Try again**.
+**Case** (half). Globe: the path with numbered circles, computed and reported tags, the moment stamp and the key. Head: lettered title, "Fictional sample · every number illustrative", the rod of bobs and stamps, tabs (Claims · Other explanations · Unknowns). *Loading*: drawn rows with dashed bobs. *Error*: "This case couldn't load. Your clips and dial settings are safe." **Try again**.
 
-**Claim: try to break it / try to save it** (tall). Head: readout. Body: dial picker, dial, "Where the difficulty is", "Under these assumptions", sources, "N people found breaks here". *Can't tell*: no dials, a hollow bob, what would settle it.
+**Claim: try to break it / try to save it** (tall). Phone: a side-view strip of the photograph above the sheet, with the computed path and the test. Desktop: the side view fills the globe area. Head: the readout. Body: the dial, "Where the difficulty is", "Under these assumptions", sources, "N people found breaks here". **After a push**: the dashed push card and the dashed path beside Plumb's. *Can't tell*: no dial, a dashed bob, what would settle it.
 
-**Claim: route and time** (half; Larkmoor, fictional). Globe: the place from above the valley, the route from the chosen station drawn at the current dials, the closure, "At 15 min" and the arrival pin. Head: **Physics · route** tag, the claim, the readout ("17 min · call to arrival · Breaks"). Body: *Try to save it* with Speed, Dispatch, Start (choice) and Ridge Road (choice). Moving any dial redraws the route. *Loading*: the reported route dashed while the road graph loads. *No road data*: "There's no road map here to route on. Plumb can only give a straight-line time." with the straight line dashed `unknown-lit`.
+**Chart** (tall). The readout compact, then *Altitude near the deadline* (Plumb's climb and yours against the test level) and *Where it flips* (seconds to spare at each value). 
+
+**Claim: route and time** (half; Larkmoor, fictional). Globe: the place from above the valley, the route from the chosen station at the current dials, the closure, "At 15 min" and the arrival circle. Head: **Physics · route** tag, the claim, the readout ("17 min · call to arrival · Breaks"). Body: *Try to save it* with Speed, Dispatch, Start (choice) and Ridge Road (choice). Moving any dial redraws the route. *Loading*: the reported route dashed while the road graph loads. *No road data*: "There's no road map here to route on. Plumb can only give a straight-line time." with the straight line dashed `mark`.
 
 **Claim: estimate from precedent** (tall). Globe quiet: the place, nothing computed. Head: **Precedent** tag, the claim, readout with **Estimate**. Body: strip, filters, cases, what would narrow it, assumptions. *Too few cases*: Can't tell, "Fewer than three are left." *Empty*: "No documented comparable cases. Plumb won't estimate from none."
 
-**Time: hours** and **Time: years** (half). The tape at that scale, the moment, what's pictured and described, and what each claim mark is. Years: when the year has no data, a card with a hollow bob, "Nothing on record here before mid-2019", and the place draws bare terrain in a dashed frame. **Compare two dates** (half): the divider, the date pills, the list of changes, and a note that a change is dated to the survey that found it, not to when it happened. *Loading*: each side's date shows "loading imagery…" until its tiles arrive.
+**Time: hours** and **Time: years** (half). The tape at that scale, the moment, what's pictured and described, and what each claim mark is. Years: when the year has no data, a slip with a dashed bob, "Nothing on record here before mid-2019", and the place shows bare terrain in a dashed frame. **Compare two dates** (half): the divider, the date buttons, the list of changes, and a note that a change is dated to the survey that found it, not to when it happened. *Loading*: each side shows "loading imagery…" until its tiles arrive.
 
-**Place** (half). The close-range 3D place at the moment, shadows on. Body: Layers. **Sources and licences** (full): the list above. *Error*: a layer that fails to load stays listed, "Didn't load. The map is drawn without it.", and its switch turns off.
+**Place** (half). Tabs *Photo · Plan · Layers*; on desktop the plan is taped over the globe beside the panel. The time strip under the plan, then Layers for this case and for the place. **Sources and licences** (full): the list above. *Error*: a layer that fails to load stays listed, "Didn't load. The map is drawn without it.", and its checkbox clears.
+
+**Key: reading the marks** (half; Help). Claims, Evidence, Paths, Rings, each with a sample drawn over the photograph, then "Colour is kept for the four words": the four bobs and stamps. "Every line has a dark edge, so the same marks read on sea, sand, ice and night."
 
 **Analyst** (full, panel on desktop). The log above. The place shows the draft's features, with the "check this" rings where the log points. **Your agent** (full): the setting above, in its *waiting*, *connected* and *refused token* states.
 
 **Content note** (half, hard cases only). Before anything else: what happened in one plain sentence, what Plumb doesn't show, **Open the case**, **Not now**.
 
-**Hard case: claims** (half). The content note line stays at the top of the head; then the five claims, each with its shape tag and chip, and "Each verdict means under these assumptions".
+**Hard case: claims** (half). The content note line stays at the top of the head; then the five claims, each with its shape tag and stamp, and "Each verdict means under these assumptions".
 
 **Walkthrough** (raw; no sheet on phone), **Edit walkthrough** (full), **Export video** (full): as specified. On phone the export preview leads the body; on desktop it sits over the globe at full size.
 
-**Unknowns**, **Other explanations**, **Clips inbox**, **Clip detail**, **Field** (around me, instrument, nearby question), **Profile**, **Sign in**, **Extension popup**: unchanged. Each has an empty state that says what to do next, and errors say what happened, what wasn't done, and what you can do.
+**Unknowns**, **Clips inbox**, **Clip detail**, **Field** (around me, instrument, nearby question), **Profile**, **Sign in**, **Extension popup**: structure as in `index.html`, drawn in this system. Each has an empty state that says what to do next, and errors say what happened, what wasn't done, and what you can do.
 
-**HarmonyOS text-first case.** No globe and no vector drawing: a server-rendered still of the place with overlays drawn in, wash boxes for verdicts, stepper rows for dials, the tape as segment boxes, the matrix in ● ✕ –. If a feature can't be expressed here, it is too dependent on the picture.
+**HarmonyOS text-first case.** No globe and no vector drawing: a server-rendered still of the place with the marks drawn in, verdict words on flat colour boxes, stepper rows for dials, the tape as segment boxes, the matrix in ✓ ✕ –, and lettering replaced by the system font. If a feature can't be expressed here, it is too dependent on the picture.
 
 ## Positioning
 
-**One line.** *Plumb hangs any story on the real world, at the moment it happened, so you can push on it and see what holds.*
+**One line.** *Plumb hangs any story on the real world, at the moment it happened, so you can push on it and see which way it leans.*
 
 **Taglines.**
 1. Don't take it on trust. Push on it.
 2. Every story happened somewhere. Go and look.
 3. Hang it on the world. See if it hangs true.
 
-**First-run words.** "Don't take it on trust." Then the paragraph in the first-run blueprint. It flatters the person's scepticism instead of correcting it, and promises a method, not an answer.
+**First-run words.** "Hang any story on the world and see which way it leans." It flatters the person's scepticism instead of correcting it, and promises a method, not an answer.
 
 **"The conspiracy theorist's toolkit."** It is a good line in the right room and a bad one everywhere else.
 - **Where it works**: in the owner's own voice, outside the product: a launch post, a talk, an interview. Said as a reclaiming ("for people who've been called conspiracy theorists for asking"), it tells the people most often dismissed that this tool takes their questions seriously, and it is memorable because it is a little dangerous.
-- **Where it backfires**: anywhere Plumb speaks. In the app, the store listing, onboarding, a verdict or a press kit it reads as either mockery or endorsement, and both lose half the audience. It also drags the product towards direction C, invites app-review trouble, and turns every Holds on an official account into a betrayal of the label. Plumb's own copy keeps the rule: **it never says "conspiracy" or "conspiracy theory"**.
+- **Where it backfires**: anywhere Plumb speaks. In the app, the store listing, onboarding, a verdict or a press kit it reads as either mockery or endorsement, and both lose half the audience. It also drags the product towards the evidence board, invites app-review trouble, and turns every Holds on an official account into a betrayal of the label. Plumb's own copy keeps the rule: **it never says "conspiracy" or "conspiracy theory"**.
 
 ## Hard subjects
 
@@ -290,43 +412,45 @@ Some cases involve deaths, attacks or disasters. The product doesn't change; the
 - **No graphic media.** No images or footage of the harm itself, ever, including from sources. The place is shown as a place.
 - **People are counted, not named or placed.** No names, faces, homes or positions of private individuals, victims or witnesses. Officials appear only as roles ("the first police car"). Plumb's own voice doesn't name attackers.
 - **Plain, respectful words.** "Were killed", not euphemism or drama. No "tragedy", no "chilling", no exclamation.
-- **The same four verdicts.** A hard case is checked exactly like any other; softer verdicts would be a different kind of disrespect.
+- **The same hand, held steadier.** A hard case uses the same ink and the same four verdicts; no pictograms of people, weapons or vehicles involved in the harm.
 - **Precedent shows how long, never how.** See the precedent strip.
 - **Drafts can't be exported**, and the analyst can't publish, so nothing about a death leaves Plumb unread by a person.
 
-The prototype's Larkmoor screens (content note, claims, route, precedent, walkthrough) are the reference.
+The Larkmoor screens in `index.html` (content note, claims, route, precedent, walkthrough) are the structural reference.
 
 ## Copy voice
 
 Plumb talks like a good surveyor: plain, specific and unbothered. It describes the measurement, never the person.
 
-**Plumb says**: holds · strained · breaks · can't tell · under these assumptions · as reported · beyond what's been documented · inside what's possible · the uncertainty is real · what would settle it · try to break it · try to save it · nothing on record · pictured / described · draft · checked by you · estimate · documented cases · simulation, not footage · unusual, not unprecedented.
+**Plumb says**: holds · strained · breaks · can't tell · under these assumptions · as reported · Plumb's finding · your push · hangs plumb · leans · swings wide · no reading · beyond what's been measured · inside what's possible · the uncertainty is real · what would settle it · try to break it · try to save it · first break · nothing on record · pictured / described · draft · checked by you · estimate · documented cases · simulation, not footage · unusual, not unprecedented.
 
 **Plumb never says**: debunked · fake · hoax · false · lie · misinformation · conspiracy / conspiracy theory · fact-check · true · proven · obviously · experts agree · ruled out · wrong · you're right · likely · probably (as a verdict) · footage (of a simulation) · AI found.
 
-Sentences start with the claim, not with Plumb. Numbers have units and a comparison a person can feel. Illustrative data is labelled every time. The analyst's text is labelled as a draft until a person opens its sources, and is never introduced as "the AI says".
+Sentences start with the claim, not with Plumb. Numbers have units and a comparison a person can feel. A dial sentence names the threshold, never the reader's value. Illustrative data is labelled every time. The analyst's text is labelled as a draft until a person opens its sources, and is never introduced as "the AI says".
 
 ## What I rejected, and where I disagree
 
 1. **Percentage likelihoods.** A probability needs priors we'd be inventing. Distance-to-break is honest and checkable.
-2. **Try to break it needs a mirror**: *Try to save it* for claims that break as reported, plus *Breaks here* / *Holds here* presets that solve the flip point in one tap.
-3. **The bob below 32 px** never stands alone; it sits in a chip with the word.
-4. **A drag-only slider, field mode as a tab, carousels, streaks, leaderboards**: rejected as before. Counts per claim, never per person.
-5. **Logistics as a fourth claim shape.** The brief reads route, sight, sound and throughput as a new kind of question. They are physics on the ground, and treating them that way gives them dials, flip points and map drawing for free. Three shapes, not four.
+2. **Try to break it needs a mirror**: *Try to save it* for claims that break as reported, plus *First break* / *First hold* presets that solve the flip point in one tap.
+3. **The bob below 32 px** never stands alone; it sits beside the word.
+4. **A drag-only slider, field mode as a tab, carousels, streaks, leaderboards**: rejected. Counts per claim, never per person.
+5. **Logistics as a fourth claim shape.** Route, sight, sound and throughput are physics on the ground, and treating them that way gives them dials, flip points and map drawing for free. Three shapes, not four.
 6. **Precedent with the full verdict scale.** Comparable cases can't show impossibility, so precedent never Breaks, and it shows a range, never a point. It is labelled *Estimate* everywhere it appears.
 7. **A bob for every answer.** A bare question has nothing to hold or break; giving it a bob would invent a verdict.
-8. **The analyst writing findings.** It writes drafts. A person turns a draft into a finding by opening the sources. Agents connected over MCP get the same rule, and can never publish, share or save a break.
+8. **The analyst writing findings.** It writes drafts. A person turns a draft into a finding by opening the sources. Agents connected over MCP get the same rule, and can never publish, share or save a push.
 9. **The toolkit label in the product.** It belongs in the owner's voice, not Plumb's.
 10. **Walkthroughs as finished films.** A walkthrough is a door back into the live case: every stop opens the case at its dials, and every export links back. The honesty layer can't be switched off.
 11. **A time slider.** A plain slider hides the most important thing about time, which is where nobody knows. The tape's coverage heights make gaps the first thing you see.
-12. **Cut if time is short**: compare two dates (years scale alone carries most of it), the voice-over, Shadow clock and Walk & time, night on desktop. Keep the dials, the tape, the matrix and the unknowns.
+12. **A hand-drawn Earth, a hand font file, colour on evidence, motion lines on the bob, hatching as decoration**: each made Plumb look less like a measurement.
+13. **Cut if time is short**: compare two dates (years scale alone carries most of it), the voice-over, the chart screen, dark paper on desktop. Keep the dial, the tape, the matrix and the unknowns.
 
 ## Native constraints checklist
 
-- No gradients, shadows, blurs, masks or clip paths in the app tree. Elevation is a border. The globe and the place are a separate GPU view behind the app tree and may shade; the prototype's canvas stand-in for both sits outside `#app`.
-- One radius per box. No per-edge borders: dividers are 1 px boxes.
-- System font, no letter-spacing, no truncation control. Every string wraps.
-- Flexbox and absolute insets only; no fixed, sticky or z-index: tree order layers globe, then stamp and sheet, then toasts.
-- Transforms only for the decorative swing. Bob geometry is computed per angle.
-- Every control works by tap: segments, tape, steppers, presets, pills, the detent handle, the compare divider (tap to place) and walkthrough progress. Drag is a web, globe or scroll-view enhancement only.
-- The prototype obeys these rules inside `#app`. The review bar at the top is prototype chrome and does not.
+- No gradients, shadows, blurs, masks, blend modes or z-index in the app tree. Elevation is the lifted corner. Layering is tree order: globe, then its marks, then slips, then toasts. The globe and the place are a separate GPU view and may shade.
+- No radii and no CSS borders: every edge is drawn path data, so it looks the same on every platform. Dividers are drawn lines.
+- No rotate transforms: the bob, pictograms and arrowheads are computed per angle.
+- System font for text, no letter-spacing, no truncation control; every string wraps. Lettering is baked path data with a label.
+- Drawings are not clipped by their frame: clip shadows and plans in code, and keep 7 px clear of a drawn edge.
+- Hatching follows the ration above; containers are solid.
+- Every control works by tap: segments, tape, steppers, presets, tabs, the grab mark, the compare divider (tap to place) and walkthrough progress. Drag is a web, globe or scroll-view enhancement only.
+- The prototypes' review bars are prototype chrome and follow none of this. In `hand-drawn.html` the "more" band's short fade and the fallback's text halo are web-only conveniences; native uses the solid band and a drawn halo.

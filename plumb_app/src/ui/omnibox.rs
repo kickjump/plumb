@@ -1,4 +1,4 @@
-//! The omnibox: one floating 56 px box that is the way in and the way back.
+//! The omnibox: one floating 52 px box that is the way in and the way back.
 //!
 //! It has four states. **Input** asks: a bob as the logo, a text field, and the avatar, which a
 //! go arrow replaces once there is text. **In a case** shows what you asked (not the case's
@@ -16,7 +16,7 @@ use plumb_engine::Verdict;
 use super::bob::PlumbBob;
 use super::icon::Glyph;
 use super::icon::Icon;
-use super::theme::Radius;
+use super::ink;
 use super::theme::Step;
 use super::theme::Tone;
 use super::theme::Weight;
@@ -40,6 +40,10 @@ pub enum OmniboxMode {
 		/// Offline: the field is disabled and says so.
 		offline: bool,
 	},
+	/// Searches existing cases, even when the catalogue is offline.
+	Filter { value: String, offline: bool },
+	/// A back button and a title.
+	BackOnly { title: String },
 	/// Inside a case. Shows the original question or link, in secondary ink.
 	InCase {
 		/// What was asked.
@@ -148,20 +152,25 @@ pub fn Omnibox(
 
 	let frame = View()
 		.class(classes(&[
-			"flex-row items-center min-h-14 px-1 gap-1 border",
-			Radius::X2l.class(),
+			"relative flex-row items-center min-h-[52px] px-1 gap-1",
 			color::SURFACE.bg,
-			if floating {
-				color::RIM.border
-			} else {
-				color::LINE.border
-			},
 		]))
-		.test_id("omnibox");
+		.test_id("omnibox")
+		.child(ink::frame(
+			390.0,
+			52.0,
+			ink::CONTROL,
+			if floating { 154 } else { 155 },
+			None,
+		));
 
+	let filter = matches!(&mode, OmniboxMode::Filter { .. });
 	match mode {
-		OmniboxMode::Input { value, offline } => {
-			let placeholder = if offline {
+		OmniboxMode::Input { value, offline } | OmniboxMode::Filter { value, offline } => {
+			let disabled = offline && !filter;
+			let placeholder = if filter {
+				"Find a case"
+			} else if offline {
 				PLACEHOLDER_OFFLINE
 			} else if narrow {
 				PLACEHOLDER_NARROW
@@ -169,13 +178,19 @@ pub fn Omnibox(
 				PLACEHOLDER_WIDE
 			};
 			let typed = !value.trim().is_empty();
+			let empty = value.is_empty();
+			let draw_placeholder = cfg!(all(target_arch = "wasm32", feature = "macos"));
 			let change = Arc::clone(&on_action);
 			let submit = Arc::clone(&on_action);
 			let field = TextInput()
 				.value(value)
-				.placeholder(placeholder)
-				.aria_label(PLACEHOLDER_WIDE)
-				.enabled(!offline)
+				.placeholder(if draw_placeholder { "" } else { placeholder })
+				.aria_label(if filter {
+					"Find a case"
+				} else {
+					PLACEHOLDER_WIDE
+				})
+				.enabled(!disabled)
 				.class(classes(&[
 					"flex-1 h-11 px-1 bg-transparent",
 					Step::Base.class(),
@@ -187,6 +202,23 @@ pub fn Omnibox(
 					submit(OmniboxAction::Submit);
 					EventOutcome::Handled
 				});
+			let field = if draw_placeholder {
+				View()
+					.class("relative flex-1 h-11")
+					.child(
+						Text(placeholder)
+							.class(classes(&[
+								"absolute left-1 top-3",
+								Step::Base.class(),
+								Tone::Ink2.class(),
+								if empty { "" } else { "hidden" },
+							]))
+							.aria_hidden(true),
+					)
+					.child(field)
+			} else {
+				field
+			};
 			frame
 				.role(leptoskit::native::Role::Search)
 				.child(
@@ -196,10 +228,10 @@ pub fn Omnibox(
 						.child(PlumbBob(Verdict::Holds, 28, None)),
 				)
 				.child(field)
-				.child(if typed && !offline {
+				.child(if typed && !disabled {
 					button(
 						Glyph::Go,
-						"Check it",
+						if filter { "Find a case" } else { "Check it" },
 						"omnibox-go",
 						send(OmniboxAction::Submit),
 					)
@@ -222,6 +254,16 @@ pub fn Omnibox(
 					"omnibox-share",
 					send(OmniboxAction::Share),
 				))
+		}
+		OmniboxMode::BackOnly { title: text } => {
+			frame
+				.child(button(
+					Glyph::Back,
+					"Back",
+					"omnibox-back",
+					send(OmniboxAction::Back),
+				))
+				.child(title(&text, true, "omnibox-title"))
 		}
 		OmniboxMode::Elsewhere { title: text } => {
 			frame
@@ -289,10 +331,11 @@ mod tests {
 	fn the_input_state_shows_the_logo_the_field_and_the_avatar() {
 		let (tester, _) = mounted(input("", false), 390.0);
 		let omnibox = tester.find(&Finder::test_id("omnibox")).expect("omnibox");
-		assert!(omnibox.frame.height >= 56.0, "{:?}", omnibox.frame);
+		assert!(omnibox.frame.height >= 52.0, "{:?}", omnibox.frame);
 		let field = tester
 			.find(&Finder::test_id("omnibox-field"))
 			.expect("field");
+		assert!(field.frame.height >= 44.0, "{:?}", field.frame);
 		assert_eq!(
 			field.props.placeholder.as_deref(),
 			Some(PLACEHOLDER_NARROW),

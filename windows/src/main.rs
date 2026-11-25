@@ -16,6 +16,9 @@ mod application {
 	use std::cell::Cell;
 	use std::cell::RefCell;
 	use std::rc::Rc;
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicU32;
+	use std::sync::atomic::Ordering;
 	use std::time::Duration;
 	use std::time::Instant;
 
@@ -24,6 +27,12 @@ mod application {
 	use leptoskit::windows::WindowsBackend;
 	use leptoskit::windows::WindowsWindow;
 	use leptoskit::yoga::NodeId;
+	use leptoskit_bridge_ffi::app::PluginHost;
+	use windows::Win32::Foundation::LPARAM;
+	use windows::Win32::Foundation::WPARAM;
+	use windows::Win32::System::Threading::GetCurrentThreadId;
+	use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+	use windows::Win32::UI::WindowsAndMessaging::WM_NULL;
 
 	use super::runtime;
 
@@ -34,6 +43,7 @@ mod application {
 	const INITIAL_HEIGHT: i32 = 600;
 	/// How often a development session checks for a rebuilt guest.
 	const DEVELOPMENT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+	static PLUGIN_THREAD: AtomicU32 = AtomicU32::new(0);
 
 	pub(super) fn run() -> runtime::AppResult<()> {
 		let window = Rc::new(WindowsWindow::new("plumb", INITIAL_WIDTH, INITIAL_HEIGHT)?);
@@ -41,12 +51,16 @@ mod application {
 		backend.set_dpi(window.dpi());
 		let wasm = runtime::guest("windows")?;
 		let mut app = WasmHost::new(backend, &wasm)?;
+		let mut plugins = PluginHost::new(wake_from_plugin);
 
 		if let Err(error) = app.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");
 		}
 
 		super::generated::configure(&mut app);
+		// SAFETY: The platform API reads the ID of this already-running UI thread.
+		PLUGIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+		install_engine(&mut plugins, &mut app)?;
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 
@@ -63,7 +77,9 @@ mod application {
 		install_viewport(&host, &window, &mounted, &failure);
 		let guests = leptoskit::codepush::dev::follow_environment(&wasm);
 		window.show();
-		run_frames(&host, &window, &mounted, guests.as_ref())?;
+		let result = run_frames(&host, &mut plugins, &window, &mounted, guests.as_ref());
+		PLUGIN_THREAD.store(0, Ordering::Relaxed);
+		result?;
 
 		if let Some(error) = failure.take() {
 			return Err(error);
@@ -72,13 +88,37 @@ mod application {
 		Ok(())
 	}
 
+	fn install_engine(
+		plugins: &mut PluginHost,
+		host: &mut WasmHost<WindowsBackend>,
+	) -> runtime::AppResult<()> {
+		// The pinned SDK generator does not register plugins for Win32.
+		plugins.install_async(host, Arc::new(plumb_engine_native::host::Engine::default()))?;
+		Ok(())
+	}
+
+	#[allow(
+		unsafe_code,
+		reason = "Win32 posts a message with no pointers or borrowed memory"
+	)]
+	fn wake_from_plugin() {
+		let thread = PLUGIN_THREAD.load(Ordering::Relaxed);
+		if thread != 0 {
+			// SAFETY: This only posts a wake to the application's message queue.
+			let _ = unsafe { PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)) };
+		}
+	}
+
 	fn reload(
 		host: &mut WasmHost<WindowsBackend>,
+		plugins: &mut PluginHost,
 		window: &WindowsWindow,
 		wasm: &[u8],
 	) -> runtime::AppResult<()> {
 		host.replace_guest(wasm)?;
+		plugins.reset();
 		super::generated::configure(host);
+		install_engine(plugins, host)?;
 		let (width, height) = window.client_size()?;
 		host.start(width, height)?;
 		host.pump_timers()?;
@@ -91,6 +131,7 @@ mod application {
 	/// Development guests share this loop, without keeping a frame timer alive.
 	fn run_frames(
 		host: &Host,
+		plugins: &mut PluginHost,
 		window: &WindowsWindow,
 		mounted: &Mounted,
 		guests: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
@@ -107,8 +148,12 @@ mod application {
 				break;
 			}
 
-			if let Err(error) = host.borrow_mut().pump_timers() {
-				eprintln!("application timer: {error}");
+			let updates = {
+				let mut host = host.borrow_mut();
+				host.pump_timers().and_then(|_| plugins.pump(&mut host))
+			};
+			if let Err(error) = updates {
+				eprintln!("application update: {error}");
 				close_failed(window);
 
 				return Err(error.into());
@@ -122,7 +167,7 @@ mod application {
 			}
 
 			if let Some(wasm) = guests.and_then(|guests| guests.try_iter().last()) {
-				let result = reload(&mut host.borrow_mut(), window, &wasm);
+				let result = reload(&mut host.borrow_mut(), plugins, window, &wasm);
 				let result = result.and_then(|()| remount(window, &host.borrow(), mounted));
 
 				if let Err(error) = result {

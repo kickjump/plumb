@@ -6,7 +6,7 @@ Every finding reads "consistent or inconsistent under these assumptions", never 
 
 ## Status
 
-The [LeptosKit](https://github.com/leptoskit/leptoskit) workspace has a shared placeholder home, an SSR server, SQLite migrations, email-code sign-in and Chromium and Firefox extension builds. Product screens come later.
+Browse cases on the globe, open a claim, and move its dials to see the engine’s verdict and geometry change. Web renders the globe with WebGPU. Native apps use the same investigation screens over a dark backdrop.
 
 ## Layout
 
@@ -44,7 +44,7 @@ cargo check --locked --target wasm32-unknown-unknown -p plumb_engine -p plumb_gl
 
 ### Globe imagery
 
-Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The home card stays visible on a dark background when the browser cannot load the initial textures or use WebGPU.
+Run `cargo xtask assets` from the workspace root before building or starting the web app with imagery. It generates the instant and standard texture sets and a bright-star catalogue in the ignored `assets/generated/globe/` directory. LeptosKit copies the shared assets to the web output and serves them under `/assets/generated/globe/`. Restart the web build or dev process after generating them. Builds and tests also work without these files. The investigation screens stay usable over a dark backdrop when the browser cannot load the initial textures or use WebGPU.
 
 ### Data and RPC
 
@@ -63,7 +63,7 @@ Identical files leave the row untouched. An owned slug stops the import. The
 same documents are embedded for offline clients. Refresh the schema snapshot
 with `UPDATE_CASE_SCHEMA=1 cargo test -p plumb_shared --test case case_schema_matches_snapshot`.
 
-All product operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
+Server operations use LeptosKit JSON RPC at `POST /rpc/<operation>`.
 The generated Rust request types live under `plumb_backend::rpc`. Client
 builds can use that crate without its `server` feature. Other languages can
 use the LeptosKit RPC spec. Lists default to 20 rows, allow up to 50 and
@@ -73,8 +73,12 @@ return a continuation offset when another page is available.
 | ------- | ---------- | ------ |
 | Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
 | Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
-| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and a flip from Holds or Strained to Breaks, or from Breaks to Holds |
+| Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and the server verifies that the submitted inputs break or rescue the claim |
 | Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
+
+Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
+
+The interface uses LeptosKit Skribble for paper surfaces, controls, and the chart specimen in `/kit`. Plumb composes the same ink primitives for its bob, stamps, ruler, and globe labels. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried. Choose light or dark paper on the home screen.
 
 Nearby searches accept radii from 1 metre to 200 km. SQLite uses an R*Tree to
 narrow the search, then measures and sorts by WGS 84 geodesic distance. The
@@ -86,6 +90,109 @@ The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
 or 600 signed-in calls per caller. Tighter limits on `ask_question` and
 `answer_question` would help curb public spam. A lower cap on case-list calls
 would limit expensive batches of physics evaluations if needed.
+
+### CLI and MCP server
+
+`crates/plumb_cli` builds the `plumb` binary, exposing one shared set of
+operations from the terminal and over MCP (Model Context Protocol, stdio).
+The root package builds the web server as `plumb-server`. The workspace
+test suite checks that each binary has a unique name.
+Pass `--json` to print the matching MCP tool's structured output. Commands
+exit 0 on success, including physics verdicts of Breaks, and 1 on failure.
+With `--json`, command failures print an `error` object with a message and
+a field when available. An invalid case also has `valid: false`. Usage errors
+are reported on stderr and exit 2.
+
+Build the binary:
+
+```bash
+cargo build --release -p plumb_cli
+```
+
+Commands:
+
+```bash
+# Discover instruments and inspect their SI inputs, ranges, and limits
+plumb instruments list
+plumb instruments describe sound.arrival
+
+# Demonstrate the instruments using their example inputs
+plumb check evaluate sound.arrival --example
+plumb check break-point sound.arrival --example --key delay
+plumb check robustness sound.arrival --example --samples 100 --seed 1
+
+# Work with case documents (pass `-` to read from stdin)
+plumb cases validate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases evaluate plumb_shared/tests/fixtures/harbour-sound.json
+plumb cases bundled
+plumb cases schema
+plumb cases new --slug draft-case --title "Draft case" --instrument sound.arrival -o draft.json
+
+# Optional: query a Plumb server (offline unless `--server` or `PLUMB_SERVER_URL` is set)
+PLUMB_SERVER_URL=https://plumb.example plumb server list-cases
+PLUMB_SERVER_URL=https://plumb.example plumb server get-case harbour-sound
+
+# Run the MCP server over stdio (completely offline unless a server URL is configured)
+plumb mcp
+```
+
+For a reported claim, supply every SI input listed by `instruments describe`.
+Give break-point searches an explicit `--plausible LOW,CENTRAL,HIGH` range and
+use `--range KEY=LOW,CENTRAL,HIGH` for each input sampled in robustness. The
+range's central value supplies a baseline when no fixed value is given. A vehicle
+preset shows values you can copy into a check. Case commands read regular files
+or stdin up to 256 KiB. Pick a new path for `cases new --output`.
+
+To query a server, configure `--server` or `PLUMB_SERVER_URL`. For authenticated
+reads, set `PLUMB_SERVER_TOKEN` to a short-lived LeptosKit session access token
+from that deployment. The email sign-in API sends a code through
+`POST /auth/email/send`. Complete sign-in through `POST /auth/email/verify`
+with `transport: "bearer"` and your second factor if required. Use the
+completed response's `tokens.access_token`. Plumb sends this token over HTTPS
+or to a literal loopback IP address. Requests stop after 10 seconds and
+responses are capped at 4 MiB.
+
+#### Adding `plumb` to an MCP client
+
+Build `plumb` once (or install it onto `PATH`), then register `plumb mcp` as a
+stdio MCP server. Your agent uses its own browsing tools to read sources and
+calls Plumb for calibrated physics checks, case validation, resources
+(`plumb://instruments`, `plumb://schema/case`, `plumb://cases`), and the
+`investigate` prompt.
+
+Claude Code:
+
+```bash
+claude mcp add --transport stdio plumb -- /path/to/plumb mcp
+```
+
+Codex:
+
+```bash
+codex mcp add plumb -- /path/to/plumb mcp
+```
+
+Generic MCP client JSON (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "plumb": {
+      "command": "/path/to/plumb",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Pass case JSON inline to the MCP tools, up to 256 KiB. The MCP server runs up
+to two engine calls at a time, with a 15-second limit per call. Use
+`example: true` for an instrument demonstration.
+
+Set `PLUMB_SERVER_URL` in the MCP server's `env` block to expose
+`server_list_public_cases` and `server_get_case`. When you also set
+`PLUMB_SERVER_TOKEN`, `server_get_case` can return private cases your account
+can read. Case text returned by a tool can reach your model provider.
 
 ### Local sign-in
 
@@ -108,20 +215,50 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 
 ### Atlas service
 
-`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and immutable tile endpoints:
+`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and HTTP tile endpoints.
 
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
-- **Raw response cache:** External HTTP responses are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`.
+- **Dated world events:** `events_nearby` and `event_counts_by_day` report coverage for each catalogue and the requested scope. USGS supplies earthquake origin times and epicentres. NASA EONET supplies dated observations and representative hazard points. Wikipedia supplies UTC listing dates and, where unambiguous, linked-article points as place hints. Adapted Wikipedia listing text carries daily-page attribution and a [CC BY-SA 4.0 licence](https://creativecommons.org/licenses/by-sa/4.0/).
+- **Indexed news:** `stored_news_for_query` and `news_summary` report links returned by GDELT DOC 2.0, distinct indexed domains, and heuristic headline clusters. Days use GDELT's first-seen timestamp. Publication totals, publication times and source independence are unknown. Summaries expose coverage gaps, say when the fuzzy match limit was reached, and identify the last included UTC day when breakdowns are capped.
+- **Collection:** Collect a window deliberately with the atlas CLI before querying its events or indexed news. The public event and news operations read stored data. Atlas requests use `map-data-client/1.0`, and each source publishes rows with its coverage in one transaction. USGS and EONET coverage stops at the elapsed part of the window available in the fetched response. Use `--force true` to refresh a collection or `--offline true` to replay recorded responses without network access.
+- **Raw response cache:** External HTTP responses (OpenStreetMap, Copernicus, event feeds, and news discovery) are cached outside the repository under `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/atlas/`. An OpenStreetMap collection publishes its feature updates and completed survey in one transaction.
 
 ```bash
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
+cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
+cargo xtask atlas collect-events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas event-timeline --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
+cargo xtask atlas collect-news --query Starship --from 2026-11-12 --to 2026-11-16
+cargo xtask atlas news-summary --query Starship --from 2026-11-12 --to 2026-11-16
 cargo xtask atlas coverage
 cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --out /tmp/starbase-2019.geojson
 ```
+
+The October example uses the explicit UTC end timestamp from the recorded request. A date-only end includes the entire UTC day through `23:59:59.999Z`.
+
+Feature tiles are built on first access or prewarmed with `build-features`.
+`GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to
+a content-addressed `features-v1` tile in the atlas store. The immutable URL
+is safe to retain and the resolver returns HTTP 404 for an address without a
+completed collection. The little-endian `PLF\x01` payload has survey
+rectangles and date spans, followed by classified shapes with half-open UTC
+intervals, centimetre heights, delta-encoded coordinates at 0.1 µdegree
+resolution, and precomputed roof triangle indices for polygons with holes.
+Drawing intervals are limited to completed surveys. OSM heights without a
+tag are estimated from levels or building type and carry an estimate flag.
+The resolver coalesces concurrent builds and records an HTTP 422 result for a
+survey revision that exceeds the tile budget. The client validates counts, roof
+indices, and expanded geometry as it reads each payload.
+
+Terrain and GIBS URLs revalidate with an ETag after five minutes. GIBS requests
+accept the layer's published date range through today. The pull-through cache
+refreshes recent imagery and bounds the size of individual responses, concurrent
+requests, and total stored imagery.
 
 ### Native hosts
 
@@ -138,6 +275,10 @@ On macOS, select the Xcode SDK explicitly when building from a shell that does n
 ```bash
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo xtask lk -- build --platform macos
 ```
+
+The native hosts compile the physics engine into the `engine` runtime plugin. The app's Wasm sends evaluations, ruler samples and break searches over LeptosKit's async bridge, including for bundled cases offline. Bundled cases open while their findings compute. A failed check stays uncomputed and other findings can still arrive. Superseded requests are cancelled and their replies cannot update the screen. The host reserves one slot for evaluations, one for ruler samples and two for searches. A search already inside the engine retains its slot until the call finishes.
+
+The plugin ships with the native host. A guest bundle using it needs a host with that plugin installed. Web claims continue to use the browser worker.
 
 | Platform  | Scaffold                   | Verification on this Mac                                           |
 | --------- | -------------------------- | ------------------------------------------------------------------ |

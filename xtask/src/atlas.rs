@@ -18,6 +18,9 @@ use plumb_atlas::MIGRATIONS;
 use plumb_atlas::elevation::DEFAULT_TERRAIN_ZOOM;
 use plumb_atlas::elevation::sample_terrarium_png_at_lat_lon;
 use plumb_atlas::elevation::xyz_for_lat_lon;
+use plumb_atlas::elevation::xyz_tiles_for_bbox;
+use plumb_atlas::feature_tiles::feature_tile;
+use plumb_atlas::feature_wire::FEATURE_ZOOM;
 use plumb_atlas::ingest::AtlasRuntime;
 use plumb_atlas::ingest::fetch_or_get_gibs_tile;
 use plumb_atlas::ingest::ingest_osm_history;
@@ -45,12 +48,19 @@ usage: cargo xtask atlas <command> [options]
 commands:
     ingest-osm      --bbox W,S,E,N --from DATE --to DATE [--window-days N] [--db PATH]
     ingest-terrain  --bbox W,S,E,N [--zoom Z] [--db PATH]
+    build-features  --bbox W,S,E,N [--db PATH]
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]
     coverage        [--bbox W,S,E,N] [--layer LAYER] [--db PATH]
     sources         [--bbox W,S,E,N] [--db PATH]
     export          --bbox W,S,E,N --as-of DATE [--kinds K1,K2] [--source SLUG] [--out PATH] [--db PATH]
     stats           --bbox W,S,E,N --as-of DATE [--db PATH]
     sample-terrain  --lat LAT --lon LON [--zoom Z] [--db PATH]
+    collect-events  --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--min-mag M] [--sources S1,S2] [--force true | --offline true] [--db PATH]
+    events          --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--kinds K1,K2] [--source SLUG] [--min-mag M] [--order distance|magnitude|time] [--limit N] [--offset N] [--db PATH]
+    event-timeline  --from DATE --to DATE [--lat LAT --lon LON --radius-km KM] [--kinds K1,K2] [--source SLUG] [--min-mag M] [--db PATH]
+    collect-news    --query TEXT --from DATE --to DATE [--force true | --offline true] [--db PATH]
+    news            --query TEXT --from DATE --to DATE [--limit N] [--offset N] [--db PATH]
+    news-summary    --query TEXT --from DATE --to DATE [--top N] [--db PATH]
 
 Default database: .leptoskit/services/atlas/atlas.sqlite3
 DATE accepts RFC 3339 (2023-10-07T00:00:00Z), YYYY-MM-DD, or `now`.
@@ -95,14 +105,38 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 	match subcommand {
 		"ingest-osm" => cmd_ingest_osm(&db, &flags).await,
 		"ingest-terrain" => cmd_ingest_terrain(&db, &flags).await,
+		"build-features" => cmd_build_features(&db, &flags).await,
 		"fetch-gibs" => cmd_fetch_gibs(&db, &flags).await,
 		"coverage" => cmd_coverage(&db, &flags).await,
 		"sources" => cmd_sources(&db, &flags).await,
 		"export" => cmd_export(&db, &flags).await,
 		"stats" => cmd_stats(&db, &db_path, &flags).await,
 		"sample-terrain" => cmd_sample_terrain(&db, &flags).await,
-		other => Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}")),
+		other => {
+			if crate::atlas_context::dispatch(other, &db, &db_path, &flags).await? {
+				Ok(())
+			} else {
+				Err(format!("unknown atlas command `{other}`\n{ATLAS_USAGE}"))
+			}
+		}
 	}
+}
+
+async fn cmd_build_features(db: &Db, flags: &BTreeMap<String, String>) -> Result<(), String> {
+	let bbox = BBox::parse_csv(require_flag(flags, "bbox")?)?;
+	let mut covered = 0;
+	let mut missing = 0;
+	let mut bytes = 0;
+	for tile in xyz_tiles_for_bbox(bbox, FEATURE_ZOOM) {
+		if let Some(tile) = feature_tile(db, tile).await? {
+			covered += 1;
+			bytes += tile.byte_len;
+		} else {
+			missing += 1;
+		}
+	}
+	println!("Feature tiles: {covered} covered, {missing} unsurveyed, {bytes} bytes");
+	Ok(())
 }
 
 async fn cmd_ingest_osm(db: &Db, flags: &BTreeMap<String, String>) -> Result<(), String> {

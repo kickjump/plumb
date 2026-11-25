@@ -14,6 +14,8 @@ use super::bob::PlumbBob;
 use super::controls::Skeleton;
 use super::icon::Glyph;
 use super::icon::Icon;
+use super::ink;
+use super::lettering;
 use super::theme::Step;
 use super::theme::Tone;
 use super::theme::Weight;
@@ -35,8 +37,8 @@ pub struct ClaimRowModel {
 	pub place: String,
 	/// How many sources report it.
 	pub sources: u32,
-	/// The verdict at the reported values.
-	pub verdict: Verdict,
+	/// The verdict at the reported values, when the check has run.
+	pub verdict: Option<Verdict>,
 }
 
 impl ClaimRowModel {
@@ -48,7 +50,8 @@ impl ClaimRowModel {
 			"Claim {}: {}. {}. {}",
 			self.number,
 			self.title,
-			style(self.verdict).word,
+			self.verdict
+				.map_or("Not yet computed", |verdict| style(verdict).word),
 			self.difficulty
 		)
 	}
@@ -69,15 +72,16 @@ impl ClaimRowModel {
 fn ring(number: u32, verdict: Verdict) -> Element {
 	let look = style(verdict);
 	View()
-		.class(classes(&[
-			"items-center justify-center w-7 h-7 mt-0.5 border-2 rounded-[14px]",
-			look.colour.border,
-		]))
+		.class("relative items-center justify-center w-[30px] h-[30px]")
 		.aria_hidden(true)
-		.child(Text(number.to_string()).class(classes(&[
-			"text-[13px] leading-4 font-bold",
-			look.colour.text,
-		])))
+		.child(ink::ellipse(
+			30.0,
+			30.0,
+			ink::tone(look.colour),
+			None,
+			i64::from(number),
+		))
+		.child(lettering::lettering(number.to_string(), 17, look.colour))
 }
 
 /// A checked claim as a row. Pressing it opens the claim. Put a [`Divider`](super::controls::Divider)
@@ -91,7 +95,10 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		]))
 		.test_id(format!("claim-{}", model.number))
 		.on_press(on_press)
-		.child(ring(model.number, model.verdict))
+		.child(ring(
+			model.number,
+			model.verdict.unwrap_or(Verdict::CantTell),
+		))
 		.child(
 			View()
 				.class("flex-1 gap-1")
@@ -111,7 +118,13 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		.child(
 			View()
 				.class("items-end gap-1.5")
-				.child(VerdictChip(model.verdict))
+				.child(model.verdict.map_or_else(
+					|| {
+						Text("Not yet computed")
+							.class(classes(&[Step::Xs.class(), Tone::Ink2.class()]))
+					},
+					VerdictChip,
+				))
 				.child(Icon(Glyph::Chevron, 20, Tone::Ink3)),
 		)
 }
@@ -181,7 +194,7 @@ mod tests {
 			difficulty: "Real uncertainty: crosswind at the tower decides it".into(),
 			place: "Starbase, Texas".into(),
 			sources: 4,
-			verdict,
+			verdict: Some(verdict),
 		}
 	}
 
@@ -189,7 +202,7 @@ mod tests {
 	fn the_row_shows_the_number_title_difficulty_footnote_and_verdict() {
 		let tester = WidgetTester::new(|| ClaimRow(model(Verdict::Strained), || {}), 390.0, 300.0)
 			.expect("the row lays out");
-		tester.get_by_text("2").expect("the ring's number");
+		tester.find(&Finder::label("2")).expect("the ring's number");
 		tester
 			.get_by_text("The booster came back and was caught by the tower arms")
 			.expect("title");
@@ -199,7 +212,9 @@ mod tests {
 		tester
 			.get_by_text("Starbase, Texas · 4 sources")
 			.expect("footnote");
-		tester.get_by_text("Strained").expect("the verdict chip");
+		tester
+			.find(&Finder::label("Strained"))
+			.expect("the verdict chip");
 		let row = tester.find(&Finder::test_id("claim-2")).expect("row");
 		assert!(row.frame.height >= 64.0, "{:?}", row.frame);
 	}
@@ -249,7 +264,7 @@ mod tests {
 			let tester = WidgetTester::new(move || ClaimRow(model(verdict), || {}), 390.0, 300.0)
 				.expect("the row lays out");
 			tester
-				.get_by_text(verdict.label())
+				.find(&Finder::label(verdict.label()))
 				.unwrap_or_else(|error| panic!("{verdict:?}: {error}"));
 		}
 	}

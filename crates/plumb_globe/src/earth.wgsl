@@ -4,6 +4,7 @@ struct Frame {
     forward: vec4f,  // Camera axes already scaled for field of view.
     right: vec4f,    // W is the polar-to-equatorial radius ratio.
     up: vec4f,       // W is the view-path sample budget.
+    imagery: vec4f,  // Coarse, fine and night matrix levels, then an enabled flag.
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -13,6 +14,8 @@ struct Frame {
 @group(0) @binding(4) var surface_map: texture_2d<f32>;
 @group(0) @binding(5) var column_sampler: sampler;
 @group(0) @binding(6) var optical_columns: texture_2d<f32>;
+@group(0) @binding(7) var tile_atlas: texture_2d<f32>;
+@group(0) @binding(8) var tile_pages: texture_2d<f32>;
 
 const PI = 3.14159265359;
 const RADIUS_M = 6378137.0;
@@ -162,12 +165,12 @@ fn glitter(normal: vec3f, view: vec3f, light: vec3f, nv: f32, nl: f32, wind: f32
     let vh = clamp(dot(view, half_vector), 0.0, 1.0);
     let c2 = max(0.01, nh * nh);
     let slope2 = (1.0 - c2) / c2;
-    let variance = 0.003 + 0.00512 * wind;
+    let variance = 0.003 + 0.00365 * wind;
     if slope2 > 6.5 * variance { return 0.0; }
-    let narrow = 0.45 * variance;
+    let narrow = 0.28 * variance;
     let rough = exp(-slope2 / variance) / variance * smith_visibility(nv, variance) * smith_visibility(nl, variance);
     let narrow_lobe = exp(-slope2 / narrow) / narrow * smith_visibility(nv, narrow) * smith_visibility(nl, narrow);
-    let distribution = mix(rough, narrow_lobe, 0.16) / (c2 * c2);
+    let distribution = mix(rough, narrow_lobe, 0.35) / (c2 * c2);
     // Unpolarized dielectric Fresnel for air–water (n = 1.333).
     let transmitted = sqrt(1.0 - (1.0 - vh * vh) / (1.333 * 1.333));
     let rs = (vh - 1.333 * transmitted) / (vh + 1.333 * transmitted);
@@ -194,7 +197,53 @@ fn ocean_wind(point: vec3f) -> f32 {
     return 8.0 + proximity * (1.6 * streaks * gusts + 0.6 * gusts);
 }
 
-fn reflectance(point: vec3f, eye: vec3f, sun: vec3f) -> vec3f {
+fn tile_sample(uv: vec2f, level: i32, night: bool) -> vec4f {
+    let page_rows = array<i32, 9>(0, 1, 3, 6, 11, 21, 41, 81, 161);
+    let coordinate = vec2f(fract(uv.x), min(uv.y, 0.9999999)) * vec2f(1.25, 0.625)
+        * f32(1u << u32(level));
+    let address = vec2i(coordinate);
+    let page = textureLoad(tile_pages, address + vec2i(0, page_rows[level] + select(0, 321, night)), 0);
+    if page.r == 0.0 { return vec4f(0.0); }
+
+    let slot = round(page.rg * 255.0) - vec2f(1.0, 0.0);
+    let local = fract(coordinate);
+    let texel = clamp(local * 512.0, vec2f(0.5), vec2f(511.5));
+    var sample = textureSampleLevel(tile_atlas, column_sampler, (slot * 512.0 + texel) / 4096.0, 0.0);
+    if page.b > 0.0 {
+        let edges = u32(round(page.b * 255.0));
+        let span = f32(1u << u32(level));
+        let width = min(1.0, 1.25 * span - f32(address.x));
+        let dx = min(select(1.0, local.x, (edges & 1u) != 0u), select(1.0, width - local.x, (edges & 2u) != 0u));
+        let dy = min(select(1.0, local.y, (edges & 4u) != 0u), select(1.0, 1.0 - local.y, (edges & 8u) != 0u));
+        sample.a *= smoothstep(0.0, 0.025, min(dx, dy));
+    }
+    sample.a *= page.a;
+    return sample;
+}
+
+fn tile_over(front: vec4f, back: vec4f) -> vec4f {
+    let weight = (1.0 - front.a) * back.a;
+    let coverage = front.a + weight;
+    return vec4f((front.rgb * front.a + back.rgb * weight) / max(coverage, 1e-5), coverage);
+}
+
+fn daily_sample(uv: vec2f) -> vec4f {
+    let fine = i32(frame.imagery.y);
+    let coarse = i32(frame.imagery.x);
+    var sample = tile_sample(uv, fine, false);
+    if sample.a < 1.0 && coarse != fine {
+        sample = tile_over(sample, tile_sample(uv, coarse, false));
+    }
+    if sample.a < 1.0 && coarse != 2 && fine != 2 {
+        sample = tile_over(sample, tile_sample(uv, 2, false));
+    }
+    if sample.a < 1.0 {
+        sample = tile_over(sample, tile_sample(uv, 0, false));
+    }
+    return sample;
+}
+
+fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec3f {
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let normal = normalize(point / scale);
     let w = length(normal.xy);
@@ -202,36 +251,53 @@ fn reflectance(point: vec3f, eye: vec3f, sun: vec3f) -> vec3f {
     let uv = vec2f(0.5 + longitude / (2.0 * PI), 0.5 - atan2(normal.z, w) / PI);
     let albedo = textureSampleLevel(day_map, earth_sampler, uv, 0.0).rgb;
     let day = albedo * (0.82 + 0.45 * exp(-3.4 * dot(albedo, vec3f(0.2126, 0.7152, 0.0722))));
-    let night = textureSampleLevel(night_map, earth_sampler, uv, 0.0).r;
+    let sun_cosine = dot(normal, frame.sun.xyz);
+    var night = textureSampleLevel(night_map, earth_sampler, uv, 0.0).r;
+    var observed = vec4f(0.0);
+    if frame.imagery.w > 0.0 {
+        if sun_cosine > 0.0 {
+            observed = daily_sample(uv);
+        } else if frame.imagery.z > 0.0 {
+            let lights = tile_sample(uv, i32(frame.imagery.z), true);
+            // The composite is an sRGB grayscale image. Use display intensity
+            // here because the city-emission curve below squares the input.
+            night = mix(night, display_srgb(lights.rgb).r, lights.a);
+        }
+    }
     let material = textureSampleLevel(surface_map, earth_sampler, uv, 0.0).rgb;
     let water = smoothstep(0.15, 0.85, material.b);
     let east = select(vec3f(0.0, 1.0, 0.0), vec3f(-normal.y, normal.x, 0.0) / max(w, 1e-8), w > 1e-8);
     let north = cross(normal, east);
     let slope = (255.0 * material.rg - 128.0) * (0.52 / 127.0) * (1.0 - water);
     let terrain = normalize(normal + east * slope.x + north * slope.y);
-    let sun_cosine = dot(normal, frame.sun.xyz);
     let view_cosine = max(0.001, dot(normal, eye));
     // The day texture also carries suspended sediment and shallow-water color.
     let escape = 1.0 - interface_fresnel(view_cosine);
     let entering = 1.0 - interface_fresnel(max(sun_cosine, 0.35));
-    let ocean = (albedo * vec3f(0.78, 0.80, 0.68) + vec3f(0.0015, 0.0125, 0.034)) * escape * entering;
-    let surface = mix(day, ocean, water);
+    let ocean = (albedo * vec3f(0.71, 0.64, 0.70) + vec3f(0.0009, 0.0077, 0.027)) * escape * entering;
+    let cloud = observed.a * smoothstep(0.065, 0.135, min(observed.r, min(observed.g, observed.b)));
+    let observed_color = max(vec3f(0.0), observed.rgb - vec3f(0.009)) * vec3f(0.95, 1.03, 1.05);
+    let surface = mix(mix(day, ocean, water), observed_color, observed.a);
     var direct = vec3f(0.0);
+    var highlight = vec3f(0.0);
 
     if sun_cosine > -0.00465 {
         let light = max(0.0, dot(terrain, frame.sun.xyz));
-        var specular = 0.0;
+        let beam = sunlight(dot(point, sun), 1.0, 0.0) * transmission;
+        direct = beam * surface * light;
         if water > 0.0 && sun_cosine > 0.0 {
-            specular = water * glitter(normal, eye, frame.sun.xyz, view_cosine, sun_cosine, ocean_wind(point));
+            let specular = water * (1.0 - cloud) * glitter(normal, eye, frame.sun.xyz, view_cosine, sun_cosine, ocean_wind(point));
+            // Adapt the camera white balance for the sunlit reflection.
+            let neutral = dot(beam, vec3f(0.2126, 0.7152, 0.0722));
+            highlight = specular * mix(beam, vec3f(neutral), 0.92);
         }
-        direct = sunlight(dot(point, sun), 1.0, 0.0) * (surface * light + vec3f(specular));
     }
 
     let sky = mix(vec3f(0.40, 0.56, 0.91), vec3f(0.9, 0.45, 0.23), 1.0 - smoothstep(0.0, 0.14, sun_cosine));
     let diffuse = sky * (0.075 * smoothstep(-0.16, 0.42, sun_cosine)) * surface;
-    let reflected_sky = water * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
+    let reflected_sky = water * (1.0 - cloud) * indirect_sun(sun_cosine, 0.0) * (1.0 - escape);
     let city = night * night * 0.43 * vec3f(1.0, 0.55, 0.27) * (1.0 - smoothstep(-0.16, -0.035, sun_cosine));
-    return direct + diffuse + reflected_sky + city;
+    return direct + highlight + (diffuse + reflected_sky + city) * transmission;
 }
 
 fn display_srgb(value: vec3f) -> vec3f {
@@ -240,9 +306,11 @@ fn display_srgb(value: vec3f) -> vec3f {
 
 fn filmic(color: vec3f) -> vec3f {
     // Apply a filmic shoulder to luminance to keep atmospheric hue stable.
-    let luma = dot(color, vec3f(0.2126, 0.7152, 0.0722)) * 1.14;
-    let response = (1.0 + 0.40 * luma) / (1.0 + luma * (1.0 + 0.40 * luma));
-    let mapped = color * 1.14 * response;
+    let input_luma = dot(color, vec3f(0.2126, 0.7152, 0.0722));
+    let exposure = mix(0.85, 1.37, smoothstep(0.022, 0.365, input_luma));
+    let luma = input_luma * exposure;
+    let response = (1.0 + 0.35 * luma) / (1.0 + luma * (1.0 + 0.35 * luma));
+    let mapped = color * exposure * response;
     let grey = min(luma * response, 1.0);
     let peak = max(mapped.r, max(mapped.g, mapped.b));
     let chroma = clamp((1.0 - grey) / max(peak - grey, 1e-5), 0.0, 1.0);
@@ -343,14 +411,15 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
 
     let observer_sun = dot(frame.eye.xyz, sun) * inverseSqrt(frame.eye.w + 1.0);
     let night_exposure = 1.0 + 0.38 * (1.0 - smoothstep(-0.45, 0.10, observer_sun));
-    let forward_exposure = mix(0.78, 2.8, smoothstep(0.78, 1.0, angle));
+    let ground_haze = mix(0.73, 0.52, smoothstep(0.02, 0.38, ground));
+    let forward_exposure = mix(select(0.78, ground_haze, hit), 2.8, smoothstep(0.78, 1.0, angle));
     // The effective RGB sensor bands overlap in the blue-green region.
     let scattered = path.radiance;
     let green = mix(scattered.g, max(scattered.g, scattered.b), 0.26);
     var color = forward_exposure * vec3f(scattered.r, green, scattered.b);
     if hit {
         let coverage = smoothstep(-0.5, 0.5, ground / ground_pixel);
-        color += reflectance(tangent_offset + far * ray, -physical_ray, sun) * transmit(path.columns) * coverage;
+        color += reflectance(tangent_offset + far * ray, -physical_ray, sun, transmit(path.columns)) * coverage;
     } else {
         let height = max(0.0, (sqrt(side2) - 1.0) * RADIUS_M);
         if height > 63000.0 {

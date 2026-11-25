@@ -3,7 +3,7 @@
 //! # How colour works
 //!
 //! Every colour is a [`Token`]: a pair of hex values, one for paper and one for night, and the
-//! Tailwind classes that paint with them (`bg-[#FBFAF6] dark:bg-[#1A1C1E]`). A component never
+//! Tailwind classes that paint with them (`bg-[#FFFAF0] dark:bg-[#2B2630]`). A component never
 //! writes a hex value. It asks the token for the property it needs (`color::SURFACE.bg`).
 //!
 //! LeptosKit compiles those classes the same way everywhere. On the web the `dark:` variant
@@ -81,50 +81,51 @@ pub mod color {
 
 	tokens! {
 		/// Ground where there is no globe. Not the globe's backdrop.
-		PAPER: "#ECE8DE", "#101213";
+		PAPER: "#FFFAF0", "#2B2630";
 		/// Sheets, panels, cards and the omnibox.
-		SURFACE: "#FBFAF6", "#1A1C1E";
+		SURFACE: "#FFFAF0", "#2B2630";
 		/// Insets, skeletons and pressed rows.
-		SURFACE_2: "#F2EEE5", "#24272A";
+		SURFACE_2: "#EADCC0", "#4A4053";
 		/// Dividers and resting borders. Decorative: 1.6 on surface.
-		LINE: "#CFC8B8", "#3A3E41";
+		LINE: "#CFC4B4", "#4D4552";
 		/// Control outlines: buttons, steppers, checkboxes. 3.6 on surface.
-		EDGE: "#8A8374", "#7C8186";
+		EDGE: "#5D5063", "#BCB0BF";
 		/// The border of a surface floating over the globe.
-		RIM: "#8A8374", "#6E7479";
+		RIM: "#34283F", "#F1E8D8";
 		/// Primary text, the primary button fill, the dial thumb.
-		INK: "#1B1A17", "#EEEAE0";
+		INK: "#34283F", "#F1E8D8";
 		/// Secondary text, the bob line, the reported tick.
-		INK_2: "#57534A", "#B5B0A5";
+		INK_2: "#5D5063", "#BCB0BF";
 		/// Tertiary text, metadata, the true mark.
-		INK_3: "#6B665C", "#9C978C";
+		INK_3: "#5D5063", "#BCB0BF";
 		/// Verdict Holds, and "fits".
-		HOLDS: "#1D5A77", "#86BDD9";
+		HOLDS: "#2F5F8F", "#A9C8E8";
 		/// The Holds chip ground.
-		HOLDS_WASH: "#DDE9EF", "#1F3440";
+		HOLDS_WASH: "#7FA8D1", "#8DB5DC";
 		/// Verdict Strained.
-		STRAINED: "#7D5200", "#E3B35C";
+		STRAINED: "#7A5A00", "#F2D27A";
 		/// The Strained chip ground.
-		STRAINED_WASH: "#F4E5C6", "#3A2E17";
+		STRAINED_WASH: "#F2C94C", "#F2CD5C";
 		/// Verdict Breaks, and "doesn't fit".
-		BREAKS: "#AE3410", "#F28F69";
+		BREAKS: "#A63A1E", "#F6A58C";
 		/// The Breaks chip ground.
-		BREAKS_WASH: "#F7DED4", "#40241A";
+		BREAKS_WASH: "#F08566", "#F2916F";
 		/// Verdict Can't tell.
-		UNKNOWN: "#5A574F", "#ADA99F";
+		UNKNOWN: "#5D5063", "#BCB0BF";
 		/// The Can't tell chip ground.
-		UNKNOWN_WASH: "#E7E4DD", "#2E2F30";
+		UNKNOWN_WASH: "#FFFAF0", "#2B2630";
 		/// The dial's possible zone.
-		ZONE_POSSIBLE: "#E2DCCD", "#34383B";
+		ZONE_POSSIBLE: "#EADCC0", "#4A4053";
 		/// The dial's beyond-possible zone.
-		ZONE_BEYOND: "#F1CDBF", "#4A2A1F";
+		ZONE_BEYOND: "#CFC4B4", "#4D4552";
+		SWIPE_INK: "#2A2033", "#211A27";
 		/// Text on an ink button. The design table lists paper only; night is the prototype's.
-		ON_INK: "#FBFAF6", "#1A1C1E";
+		ON_INK: "#FFFAF0", "#2B2630";
 		/// The OS status bar and home bar drawn over the globe, in both themes.
-		ON_GLOBE: "#F4F1E8", "#F4F1E8";
+		ON_GLOBE: "#FFFAF0", "#FFFAF0";
 		/// A label or close-up fill on the globe layer, in both themes. The gallery also uses it
 		/// as the near-black ground that stands in for the globe behind floating surfaces.
-		SLATE: "#101315", "#101315";
+		SLATE: "#1B1622", "#1B1622";
 	}
 }
 
@@ -199,7 +200,7 @@ pub fn init() {
 
 /// The type scale. A step is a size and a line height; weight and colour are separate.
 ///
-/// Never set text below 12 px.
+/// Never set text below 13 px.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
 	/// 12 / 16. Metadata, legends, labels.
@@ -223,7 +224,7 @@ impl Step {
 	#[must_use]
 	pub const fn size(self) -> f32 {
 		match self {
-			Self::Xs => 12.0,
+			Self::Xs => 13.0,
 			Self::Sm => 14.0,
 			Self::Base => 16.0,
 			Self::Lg => 18.0,
@@ -250,7 +251,7 @@ impl Step {
 	#[must_use]
 	pub const fn class(self) -> &'static str {
 		match self {
-			Self::Xs => "text-xs/4",
+			Self::Xs => "text-[13px] leading-4",
 			Self::Sm => "text-sm/5",
 			Self::Base => "text-base/6",
 			Self::Lg => "text-lg/6",
@@ -506,12 +507,12 @@ mod tests {
 	#[test]
 	fn the_design_values_are_exact() {
 		let _owner = crate::ui::testing::owner();
-		assert_eq!(color::SURFACE.hex(Mode::Paper), "#FBFAF6");
-		assert_eq!(color::SURFACE.hex(Mode::Night), "#1A1C1E");
-		assert_eq!(color::BREAKS.paper, "#AE3410");
-		assert_eq!(color::BREAKS.night, "#F28F69");
-		assert_eq!(color::ZONE_BEYOND.night, "#4A2A1F");
-		assert_eq!(color::RIM.night, "#6E7479");
+		assert_eq!(color::SURFACE.hex(Mode::Paper), "#FFFAF0");
+		assert_eq!(color::SURFACE.hex(Mode::Night), "#2B2630");
+		assert_eq!(color::BREAKS.paper, "#A63A1E");
+		assert_eq!(color::BREAKS.night, "#F6A58C");
+		assert_eq!(color::ZONE_BEYOND.night, "#4D4552");
+		assert_eq!(color::RIM.night, "#F1E8D8");
 	}
 
 	#[test]
@@ -519,16 +520,16 @@ mod tests {
 		let _owner = crate::ui::testing::owner();
 		assert_eq!(
 			color::SURFACE.bg,
-			"bg-[#FBFAF6] dark:bg-[#1A1C1E]",
+			"bg-[#FFFAF0] dark:bg-[#2B2630]",
 			"the class joins paper and night"
 		);
 		assert_eq!(
 			resolved_background(color::SURFACE.bg, false),
-			Color::hex("#FBFAF6").expect("valid")
+			Color::hex("#FFFAF0").expect("valid")
 		);
 		assert_eq!(
 			resolved_background(color::SURFACE.bg, true),
-			Color::hex("#1A1C1E").expect("valid")
+			Color::hex("#2B2630").expect("valid")
 		);
 	}
 
@@ -547,7 +548,7 @@ mod tests {
 	fn type_steps_compile_and_match_the_scale() {
 		let _owner = crate::ui::testing::owner();
 		let steps = [
-			(Step::Xs, 12.0, 16.0),
+			(Step::Xs, 13.0, 16.0),
 			(Step::Sm, 14.0, 20.0),
 			(Step::Base, 16.0, 24.0),
 			(Step::Lg, 18.0, 24.0),

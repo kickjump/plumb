@@ -33,13 +33,14 @@ use crate::elevation::xyz_tiles_for_bbox;
 #[cfg(feature = "service")]
 use crate::ingest::AtlasRuntime;
 #[cfg(feature = "service")]
-use crate::ingest::LAYER_OSM_HISTORY;
 #[cfg(feature = "service")]
 use crate::ingest::SOURCE_COPERNICUS_GLO30;
 #[cfg(feature = "service")]
-use crate::ingest::SOURCE_OSM_OVERPASS;
 #[cfg(feature = "service")]
 use crate::ingest::ensure_builtin_source;
+#[cfg(feature = "service")]
+use crate::ingest::fetch_osm_step;
+use crate::ingest::ingest_osm_history;
 #[cfg(feature = "service")]
 use crate::ingest::ingest_single_terrain_tile;
 #[cfg(feature = "service")]
@@ -49,15 +50,12 @@ use crate::ingest::lookup_runtime;
 #[cfg(feature = "service")]
 use crate::ingest::record_coverage;
 #[cfg(feature = "service")]
-use crate::ingest::run_osm_step;
-#[cfg(feature = "service")]
 use crate::ingest::source_to_record;
 #[cfg(feature = "service")]
 use crate::ingest::upsert_source;
 #[cfg(feature = "service")]
 use crate::osm::DEFAULT_ADIFF_WINDOW_DAYS;
 #[cfg(feature = "service")]
-use crate::osm::OSM_ATTIC_EARLIEST_ISO;
 #[cfg(feature = "service")]
 use crate::osm::plan_history_steps;
 #[cfg(feature = "service")]
@@ -117,7 +115,17 @@ pub async fn register_source(
 ) -> rpc::Result<SourceRecord> {
 	if !matches!(source.kind.as_str(), "vector" | "terrain" | "imagery") {
 		return Err(rpc::Error::invalid(
-			"source kind must be one of `vector`, `terrain`, or `imagery`",
+			"public source registration accepts vector, terrain and imagery sources",
+		));
+	}
+	if crate::context_ingest::resolve_event_source_slug(&source.slug).is_ok()
+		|| source
+			.slug
+			.trim()
+			.eq_ignore_ascii_case(crate::gdelt::SOURCE_GDELT_DOC)
+	{
+		return Err(rpc::Error::invalid(
+			"event and news catalogues are managed by the atlas",
 		));
 	}
 
@@ -125,6 +133,20 @@ pub async fn register_source(
 		.await
 		.map_err(rpc::Error::invalid)?;
 	Ok(source_to_record(saved))
+}
+
+#[cfg(feature = "service")]
+fn spatial_coverage(bbox: BBox) -> leptoskit_db::Query<AtlasCoverage> {
+	let poly = bbox.to_geography_polygon();
+	let context_catalogues: Vec<_> = crate::context_ingest::ALL_EVENT_SOURCES
+		.into_iter()
+		.chain([crate::gdelt::SOURCE_GDELT_DOC])
+		.map(str::to_owned)
+		.collect();
+
+	// Context collectors publish source and time scopes, even when no item has a location.
+	AtlasCoverage::query()
+		.filter(|row| row.area.intersects(&poly) & !row.source_slug.in_list(context_catalogues))
 }
 
 /// Returns the distinct data sources behind everything stored for `bbox`
@@ -136,10 +158,7 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 	let poly = bbox.to_geography_polygon();
 	let mut slugs = BTreeSet::new();
 
-	let coverage = AtlasCoverage::query()
-		.filter(|row| row.area.intersects(&poly))
-		.all(cx.db())
-		.await?;
+	let coverage = spatial_coverage(bbox).all(cx.db()).await?;
 
 	for row in coverage {
 		slugs.insert(row.source_slug);
@@ -152,6 +171,16 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 		.await?;
 
 	for row in features {
+		slugs.insert(row.source_slug);
+	}
+
+	let events = crate::context_ingest::stored_events()
+		.filter(|row| row.location.intersects(&poly))
+		.limit(MAX_PAGE_LIMIT.into())
+		.all(cx.db())
+		.await?;
+
+	for row in events {
 		slugs.insert(row.source_slug);
 	}
 
@@ -171,21 +200,14 @@ pub async fn coverage_for_area(
 	layer: Option<String>,
 ) -> rpc::Result<CoverageReport> {
 	validate_bbox(bbox)?;
-	let poly = bbox.to_geography_polygon();
-
-	let rows = if let Some(layer_name) = layer {
-		AtlasCoverage::query()
-			.filter(|row| row.area.intersects(&poly) & row.layer.eq(layer_name.clone()))
-			.order_by(|row| row.collected_at.desc())
-			.all(cx.db())
-			.await?
-	} else {
-		AtlasCoverage::query()
-			.filter(|row| row.area.intersects(&poly))
-			.order_by(|row| row.collected_at.desc())
-			.all(cx.db())
-			.await?
-	};
+	let mut query = spatial_coverage(bbox);
+	if let Some(layer) = layer {
+		query = query.filter(|row| row.layer.eq(layer));
+	}
+	let rows = query
+		.order_by(|row| row.collected_at.desc())
+		.all(cx.db())
+		.await?;
 
 	let entries: Vec<CoverageEntry> = rows
 		.into_iter()
@@ -459,8 +481,8 @@ pub async fn enqueue_osm_ingest(
 	})
 }
 
-/// Background job that ingests OpenStreetMap history step-by-step with persisted
-/// checkpoints so a crash or failure mid-way resumes from the unfinished step.
+/// Downloads OpenStreetMap history with resumable checkpoints, then publishes
+/// the complete survey and its features in one transaction.
 #[rpc::job(
 	service = "atlas",
 	queue = "ingest",
@@ -477,73 +499,29 @@ pub async fn ingest_osm_history_job(
 	runtime_key: Option<String>,
 ) -> rpc::Result<u64> {
 	let runtime = resolve_job_runtime(cx, runtime_key.as_deref())?;
-	let source = ensure_builtin_source(cx.db(), SOURCE_OSM_OVERPASS)
-		.await
-		.map_err(rpc::Error::server)?;
 	let steps = plan_history_steps(from, to, window_days);
 	let total = steps.len().max(1);
-	let mut total_written = 0_u64;
-	let mut earliest: Option<DateTime<Utc>> = None;
-
 	for (idx, step) in steps.iter().enumerate() {
 		let name = step.step_name(idx);
-		cx.progress(format!("Running {name} ({}/{total})", idx + 1));
+		cx.progress(format!("Downloading {name} ({}/{total})", idx + 1));
 		cx.progress_fraction(idx as f64 / total as f64);
-
-		let step_clone = step.clone();
-		let source_id = source.id;
-		let source_slug = source.slug.clone();
-		let runtime_clone = runtime.clone();
-		let db = cx.db().clone();
-
-		let (written, _deletions, step_earliest) = cx
-			.step(&name, async move || {
-				run_osm_step(
-					&db,
-					&runtime_clone,
-					source_id,
-					&source_slug,
-					bbox,
-					&step_clone,
-				)
+		cx.step(&name, async || {
+			fetch_osm_step(&runtime, bbox, step)
 				.await
-				.map_err(rpc::Error::retry)
-			})
-			.await?;
-
-		total_written += written;
-
-		if let Some(ts) = step_earliest {
-			earliest = Some(earliest.map_or(ts, |prev| prev.min(ts)));
-		}
+				.map_err(rpc::Error::retry)?;
+			// Keep the original checkpoint type compatible with queued jobs.
+			Ok((0_u64, 0_u64, None::<DateTime<Utc>>))
+		})
+		.await?;
 	}
-
-	cx.step("record_osm_coverage", async || {
-		record_coverage(
-			cx.db(),
-			&source,
-			LAYER_OSM_HISTORY,
-			bbox,
-			Some(from),
-			Some(to),
-			earliest.or_else(|| {
-				DateTime::parse_from_rfc3339(OSM_ATTIC_EARLIEST_ISO)
-					.ok()
-					.map(|dt| dt.with_timezone(&Utc))
-			}),
-			"complete",
-			total_written as i64,
-			Some(format!(
-				"Completed {} OSM history step(s); record-edit validity intervals; nothing before {} in this extract.",
-				steps.len(),
-				from.format("%Y-%m-%d"),
-			)),
-		)
-		.await
-		.map(|_| ())
-		.map_err(rpc::Error::server)
-	})
-	.await?;
+	let total_written = cx
+		.step("publish_osm_history", async || {
+			ingest_osm_history(cx.db(), &runtime, bbox, from, to, window_days)
+				.await
+				.map(|summary| summary.versions_written)
+				.map_err(rpc::Error::retry)
+		})
+		.await?;
 
 	cx.progress("OSM history ingestion complete");
 	cx.progress_fraction(1.0);

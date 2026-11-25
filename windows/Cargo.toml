@@ -12,8 +12,10 @@ name = "leptoskit_app"
 crate-type = ["staticlib"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
-leptoskit_bridge_ffi = { workspace = true, features = ["app"] }
+leptoskit_bridge_ffi = { workspace = true, features = ["async-host"] }
 leptoskit = { workspace = true, features = ["wasm", "rive", "windows", "codepush-http"] }
+plumb_engine_native = { path = "../crates/plumb_engine_native" }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [[bin]]
 name = "plumb-windows"
