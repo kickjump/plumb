@@ -61,8 +61,9 @@ After migrations, server startup imports the cases compiled into the build in on
 transaction. Changed files update the existing row by slug and preserve its ID.
 Identical files leave the row untouched. Omitted bundle rows become private. An
 owned slug stops the import. Owned cases start private, and each edited revision
-needs a signed-in owner release. The owner can withdraw a release. A case list's
-`skipped_newer` count reports documents on that page that need a newer reader.
+needs a signed-in owner release. The owner can withdraw a release. Case lists
+omit documents that need a newer reader. `list_public_cases_with_count` returns
+their `skipped_newer` count for the requested page.
 The same bundle is embedded for offline clients. See the
 [case authoring guide](cases/README.md) for the admission checks and playback
 contract. Refresh the schema snapshot

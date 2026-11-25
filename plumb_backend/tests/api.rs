@@ -943,13 +943,20 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 			"{operation}"
 		);
 	}
-	let public: Value = server.call("list_public_cases", None, json!({})).await;
+	let compatible: Page<CaseSummary> = server.call("list_public_cases", None, json!({})).await;
+	let public: Value = server
+		.call("list_public_cases_with_count", None, json!({}))
+		.await;
+	assert_eq!(
+		public["items"],
+		serde_json::to_value(compatible.items).unwrap()
+	);
 	assert_eq!(public["items"].as_array().unwrap().len(), 1);
 	assert_eq!(public["items"][0]["slug"], "harbour-sound");
 	assert_eq!(public["skipped_newer"], 1);
 	let first: Value = server
 		.call(
-			"list_public_cases",
+			"list_public_cases_with_count",
 			None,
 			json!({"page": {"offset": 0, "limit": 1}}),
 		)
@@ -957,7 +964,7 @@ async fn a_stored_case_from_a_newer_reader_gets_an_upgrade_error() {
 	assert_eq!(first["next_offset"], 1);
 	let last: Value = server
 		.call(
-			"list_public_cases",
+			"list_public_cases_with_count",
 			None,
 			json!({"page": {"offset": 1, "limit": 1}}),
 		)

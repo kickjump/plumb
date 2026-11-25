@@ -25,9 +25,7 @@ use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CasePage;
-#[cfg(feature = "server")]
 use plumb_shared::records::CaseSummary;
-#[cfg(feature = "server")]
 use plumb_shared::records::Page;
 use plumb_shared::records::PageRequest;
 #[cfg(feature = "server")]
@@ -41,7 +39,22 @@ use plumb_shared::validation;
 pub async fn list_public_cases(
 	cx: &rpc::QueryCx,
 	#[serde(default)] page: PageRequest,
+) -> rpc::Result<Page<CaseSummary>> {
+	Ok(public_case_page(cx.db(), page).await?.page)
+}
+
+/// Lists public cases and counts rows skipped because they need a newer reader.
+#[rpc::api(tag = "cases")]
+#[rpc::query]
+pub async fn list_public_cases_with_count(
+	cx: &rpc::QueryCx,
+	#[serde(default)] page: PageRequest,
 ) -> rpc::Result<CasePage> {
+	public_case_page(cx.db(), page).await
+}
+
+#[cfg(feature = "server")]
+async fn public_case_page(db: &impl Read, page: PageRequest) -> rpc::Result<CasePage> {
 	let (offset, limit) = page.window().map_err(super::invalid)?;
 	let rows = Case::query()
 		.filter(|case| case.public.eq(true))
@@ -50,7 +63,7 @@ pub async fn list_public_cases(
 		.limit(limit)
 		.offset(offset)
 		.shape::<ReadCase>()
-		.all(cx.db())
+		.all(db)
 		.await?;
 	summarize(page, rows)
 }
@@ -61,7 +74,7 @@ pub async fn list_public_cases(
 pub async fn list_my_cases(
 	cx: &rpc::QueryCx,
 	#[serde(default)] page: PageRequest,
-) -> rpc::Result<CasePage> {
+) -> rpc::Result<Page<CaseSummary>> {
 	let me = cx.get::<SignedIn>().ok_or_else(super::sign_in_required)?;
 	let (offset, limit) = page.window().map_err(super::invalid)?;
 	let rows = Case::query()
@@ -73,7 +86,7 @@ pub async fn list_my_cases(
 		.shape::<ReadCase>()
 		.all(cx.db())
 		.await?;
-	summarize(page, rows)
+	Ok(summarize(page, rows)?.page)
 }
 
 /// Opens a public or caller-owned case with a finding for each physics claim.
