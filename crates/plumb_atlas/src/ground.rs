@@ -17,6 +17,7 @@ use crate::ingest::StoreTileParams;
 use crate::ingest::record_coverage;
 use crate::ingest::store_tile;
 use crate::ingest::upsert_source;
+use crate::schema::AtlasCoverage;
 use crate::schema::AtlasGroundPhoto;
 use crate::schema::AtlasSource;
 use crate::schema::AtlasTile;
@@ -25,11 +26,13 @@ use crate::types::BBox;
 use crate::types::SourceRecord;
 
 mod provider;
+mod range;
 mod raster;
 
 pub(crate) const LAYER: &str = "ground-jpeg-v1";
 const MAX_DAYS: i64 = 370;
 const MAX_NEW_CAPTURES: u8 = 6;
+const MAX_RASTER_ATTEMPTS: usize = 6;
 const MAX_CATALOGUE_BYTES: usize = 600_000;
 const MAX_CATALOGUE_ITEMS: usize = 24;
 const STORE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
@@ -140,30 +143,39 @@ pub async fn collect_ground(
 	db: &Db,
 	http: &PoliteHttpClient,
 	request: &GroundCollection,
-) -> Result<Vec<GroundCapture>, String> {
+) -> Result<GroundCollectionResult, String> {
 	request.validate()?;
 	let source = provider::Source::parse(&request.source)?;
 	let scenes = provider::search(http, source, request).await?;
+	let mut scenes = scenes.into_iter().peekable();
 	let mut prepared = Vec::new();
 	let mut captures = Vec::new();
-	for scene in scenes {
+	let mut attempted = 0;
+	let mut uncovered = false;
+	let mut truncated = false;
+	while let Some(scene) = scenes.next() {
 		let key = collection_key(&scene, request)?;
-		let existing = AtlasGroundPhoto::query()
-			.filter(|row| row.capture_key.eq(key.clone()))
-			.first(db)
-			.await
-			.map_err(|error| error.to_string())?;
-		if let Some(photo) = existing {
-			captures.push(photo.manifest.0);
+		if let Some(capture) = existing_capture(db, &scene, request, &key).await? {
+			captures.push(capture);
 		} else {
+			if attempted == MAX_RASTER_ATTEMPTS {
+				truncated = true;
+				break;
+			}
+			attempted += 1;
 			let acquired_at = scene.acquired;
-			let photo = if let provider::Raster::Pdok { year, .. } = &scene.raster {
-				Some(raster::prepare_pdok(http, &scene, request, *year).await?)
+			let photo = if let provider::Raster::Pdok { year, through } = scene.raster {
+				match raster::prepare_pdok(http, &scene, request, year).await? {
+					raster::PdokPreparation::Photo(photo) => Some(*photo),
+					raster::PdokPreparation::Uncovered { bounds, fetched_at } => {
+						let end = coverage_end(acquired_at, Some(through.timestamp()), fetched_at)?;
+						record_uncovered(db, source, &scene.id, bounds, acquired_at, end).await?;
+						uncovered = true;
+						None
+					}
+				}
 			} else {
-				let request = request.clone();
-				tokio::task::spawn_blocking(move || raster::prepare(&scene, &request))
-					.await
-					.map_err(|error| error.to_string())??
+				raster::prepare(scene, request.clone()).await?
 			};
 			let Some((capture, images, fetched_at)) = photo else {
 				continue;
@@ -179,13 +191,147 @@ pub async fn collect_ground(
 			captures.push(capture);
 		}
 		if captures.len() == usize::from(request.limit) {
+			truncated = scenes.peek().is_some();
 			break;
 		}
 	}
 	if !prepared.is_empty() {
 		publish(db, source, prepared).await?;
 	}
-	Ok(captures)
+	Ok(GroundCollectionResult {
+		captures,
+		truncated,
+		uncovered,
+	})
+}
+
+/// Outcome of an operator-requested ground collection.
+pub struct GroundCollectionResult {
+	/// Captures retained, with the publisher's exact scene ID or mosaic version.
+	pub captures: Vec<GroundCapture>,
+	/// Eligible catalogue records remained after reaching a result or raster limit.
+	pub truncated: bool,
+	/// The aerial source explicitly returned no picture for the requested cut-out.
+	pub uncovered: bool,
+}
+
+async fn record_uncovered(
+	db: &Db,
+	source: provider::Source,
+	scene: &str,
+	bbox: BBox,
+	start: DateTime<Utc>,
+	end: DateTime<Utc>,
+) -> Result<(), String> {
+	let tx = db.begin().await.map_err(|error| error.to_string())?;
+	let source = upsert_source(&tx, &source.record()).await?;
+	let notes = format!("{scene}: PDOK returned no imagery for this cut-out");
+	let previous = AtlasCoverage::query()
+		.filter(|row| {
+			row.source_id.eq(source.id)
+				& row.layer.eq(LAYER)
+				& row.west.eq(bbox.west)
+				& row.south.eq(bbox.south)
+				& row.east.eq(bbox.east)
+				& row.north.eq(bbox.north)
+				& row.notes.eq(notes.as_str())
+		})
+		.first(&tx)
+		.await
+		.map_err(|error| error.to_string())?;
+	if previous.is_none() {
+		record_coverage(
+			&tx,
+			&source,
+			LAYER,
+			bbox,
+			Some(start),
+			Some(end),
+			None,
+			"partial",
+			0,
+			Some(notes),
+		)
+		.await?;
+	}
+	tx.commit().await.map_err(|error| error.to_string())
+}
+
+fn acquisition(source: provider::Source, id: &str, seconds: i64) -> (String, u32) {
+	match source {
+		provider::Source::Sentinel2 => {
+			provider::sentinel_identity(id).map_or_else(
+				|| (id.to_owned(), 0),
+				|(platform, tile, version)| (format!("{platform}_{tile}_{seconds}"), version),
+			)
+		}
+		provider::Source::Naip => {
+			let mut ids: Vec<_> = id.split(',').collect();
+			ids.sort_unstable();
+			ids.dedup();
+			(ids.join(","), 0)
+		}
+		provider::Source::Pdok => (id.to_owned(), 0),
+	}
+}
+
+// Earlier builds used the publisher processing ID as the cache key. Match
+// those rows by acquisition and cut-out before requesting new image bytes.
+async fn existing_capture(
+	db: &Db,
+	scene: &provider::Scene,
+	request: &GroundCollection,
+	key: &str,
+) -> Result<Option<GroundCapture>, String> {
+	let canonical = AtlasGroundPhoto::query()
+		.filter(|row| row.capture_key.eq(key))
+		.first(db)
+		.await
+		.map_err(|error| error.to_string())?;
+	if let Some(photo) = canonical {
+		return Ok(Some(photo.manifest.0));
+	}
+	let source = AtlasSource::query()
+		.filter(|row| row.slug.eq(request.source.as_str()))
+		.first(db)
+		.await
+		.map_err(|error| error.to_string())?;
+	let Some(source) = source else {
+		return Ok(None);
+	};
+	let start = DateTime::from_timestamp(scene.acquired.timestamp(), 0)
+		.ok_or("invalid acquisition second")?;
+	let end = start + chrono::Duration::seconds(1);
+	let footprint = request.detail.to_geography_polygon();
+	let candidates = AtlasGroundPhoto::query()
+		.filter(|row| {
+			row.source_id.eq(source.id)
+				& row.captured_at.gte(start)
+				& row.captured_at.lt(end)
+				& row.footprint.intersects(&footprint)
+		})
+		.all(db)
+		.await
+		.map_err(|error| error.to_string())?;
+	let (identity, _) = acquisition(scene.source, &scene.id, start.timestamp());
+	Ok(candidates
+		.into_iter()
+		.filter_map(|row| {
+			let photo = row.manifest.0;
+			let (id, version) = acquisition(scene.source, &photo.scene, photo.captured);
+			let detail = bounds(request.detail).map(f64::to_bits);
+			let overview = request.overview.map(|bbox| bounds(bbox).map(f64::to_bits));
+			(id == identity
+				&& photo.detail.bounds.map(f64::to_bits) == detail
+				&& photo
+					.overview
+					.as_ref()
+					.map(|image| image.bounds.map(f64::to_bits))
+					== overview)
+				.then_some((version, photo))
+		})
+		.max_by_key(|(version, _)| *version)
+		.map(|(_, photo)| photo))
 }
 
 struct PreparedCapture {
@@ -298,7 +444,7 @@ fn collection_key(scene: &provider::Scene, request: &GroundCollection) -> Result
 	let descriptor = serde_json::to_vec(&(
 		LAYER,
 		&request.source,
-		&scene.id,
+		acquisition(scene.source, &scene.id, scene.acquired.timestamp()).0,
 		request.detail,
 		request.overview,
 	))
@@ -407,6 +553,25 @@ pub(crate) async fn discover(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn unavailable_pdok_cutout_records_no_photo_or_complete_coverage() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let bounds = BBox::new(4.39, 51.20, 4.42, 51.22).unwrap();
+		let at = DateTime::from_timestamp(1_704_067_200, 0).unwrap();
+		for _ in 0..2 {
+			record_uncovered(&db, provider::Source::Pdok, "2024_orthoHR", bounds, at, at)
+				.await
+				.unwrap();
+		}
+		let ledger = AtlasCoverage::query().all(&db).await.unwrap();
+		assert_eq!(ledger.len(), 1);
+		assert_eq!(ledger[0].status, "partial");
+		assert_eq!(ledger[0].items_ingested, 0);
+		assert_eq!(ledger[0].earliest_data_at, None);
+		assert_eq!(AtlasGroundPhoto::query().count(&db).await.unwrap(), 0);
+		assert_eq!(AtlasTile::query().count(&db).await.unwrap(), 0);
+	}
 
 	#[test]
 	fn photo_coverage_stops_at_the_fetch() {

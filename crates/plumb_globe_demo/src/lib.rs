@@ -623,8 +623,13 @@ mod browser {
 		} else {
 			"Collected photo below 95 km"
 		};
+		let context = if report.displayed_metres.is_some() {
+			" · edges blend into separately acquired satellite imagery (see imagery date)"
+		} else {
+			""
+		};
 		format!(
-			"{label} · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{pending}",
+			"{label} · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{context}{pending}",
 			photo.source, photo.native_metres, photo.credit
 		)
 	}

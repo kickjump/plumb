@@ -364,29 +364,15 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 		"check_news_pull_through",
 		"enqueue_news_ingest",
 		"enqueue_events_ingest",
+		"enqueue_osm_ingest",
+		"enqueue_terrain_ingest",
+		"register_source",
 	] {
 		let (status, _) = rpc_post(service_addr, operation, json!({})).await;
 		assert_eq!(status, 404, "{operation}");
 	}
 
 	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
-	let mut source = plumb_atlas::gdelt::gdelt_source_record();
-	source.name = "Untrusted attribution".to_owned();
-	for kind in ["news", "vector"] {
-		source.kind = kind.to_owned();
-		let (status, _) =
-			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
-		assert!(
-			(400..500).contains(&status),
-			"registration must reject {kind}"
-		);
-	}
-	for slug in [" GDELT-DOC-2", "gdelt-doc-2 ", " USGS-EARTHQUAKES"] {
-		source.slug = slug.to_owned();
-		let (status, _) =
-			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
-		assert!((400..500).contains(&status), "{slug}");
-	}
 }
 
 #[tokio::test]

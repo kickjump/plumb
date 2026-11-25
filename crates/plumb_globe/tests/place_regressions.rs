@@ -401,15 +401,11 @@ fn flat_terrain_matches_the_analytic_globe_at_low_sun() {
 	);
 }
 
-#[test]
-fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
+fn test_ground_photo(bounds: [f64; 4]) -> plumb_globe::GroundCapture {
 	use plumb_globe::GroundCapture;
 	use plumb_globe::GroundImage;
 
-	let Some(mut scene) = Scene::new(ROTTERDAM, DAY) else {
-		return;
-	};
-	let photo = GroundCapture {
+	GroundCapture {
 		scene: "synthetic".to_owned(),
 		source: "fixture".to_owned(),
 		licence: "fixture".to_owned(),
@@ -422,13 +418,52 @@ fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
 		overview_cloud_percent: None,
 		detail: GroundImage {
 			digest: "a".repeat(64),
-			bounds: [4.45, 51.89, 4.51, 51.95],
+			bounds,
 			size: [1, 1],
 			bytes: 24,
 			metres_per_pixel: 10.0,
 		},
 		overview: None,
+	}
+}
+
+#[test]
+fn building_outside_photo_uses_daylight_context_in_photograph_mode() {
+	let Some(mut scene) = Scene::new(ROTTERDAM, DAY) else {
+		return;
 	};
+	scene.globe.enable_places();
+	let tile = scene.load_ground(0).unwrap();
+	let photo = test_ground_photo([4.481, 51.89, 4.51, 51.95]);
+	scene
+		.globe
+		.set_ground_photo(
+			photo,
+			RgbaImage {
+				width: 1,
+				height: 1,
+				bytes: &[112, 157, 91, 255],
+			},
+			None,
+		)
+		.unwrap();
+	let empty = scene.pixel();
+	let features = building_tile(false, [DAY - 86_400, DAY + 86_400], [0, i64::MAX]);
+	scene
+		.globe
+		.finish_place_tile(tile, PlaceTileData::Features(&features));
+	let day = scene.pixel();
+	assert_ne!(day, empty, "centre pixel should show the building");
+	scene.globe.set_time((DAY + 12 * 3600) as f64);
+	assert_eq!(scene.pixel(), day);
+}
+
+#[test]
+fn dated_photo_keeps_its_light_on_the_ellipsoid_and_the_terrain() {
+	let Some(mut scene) = Scene::new(ROTTERDAM, DAY) else {
+		return;
+	};
+	let photo = test_ground_photo([4.45, 51.89, 4.51, 51.95]);
 	let original = scene.pixel();
 	scene
 		.globe

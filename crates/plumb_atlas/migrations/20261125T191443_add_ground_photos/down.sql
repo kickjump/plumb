@@ -2,6 +2,11 @@
 -- dialect: sqlite
 --
 -- loses data: every row in `atlas_ground_photos` is deleted
+-- loses data: dated ground-photo JPEGs and their coverage records are deleted
+
+DELETE FROM "atlas_tiles" WHERE "layer" = 'ground-jpeg-v1';
+
+DELETE FROM "atlas_coverage" WHERE "layer" = 'ground-jpeg-v1';
 
 DROP TRIGGER "rtree_atlas_ground_photos_footprint_insert";
 

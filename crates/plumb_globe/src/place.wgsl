@@ -147,6 +147,7 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
     let ground = in.material == 0u;
     let building = in.material == 1u || in.material == 2u;
     let sketch = place.parameters.z > 0.5;
+    let observed_context = !sketch && frame.photo.x > 0.0 && frame.photo.w < 0.5;
     var pencil = 0.0;
     var pencil_width = 0.0;
     if sketch {
@@ -228,6 +229,10 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
         }
         let haze = vec3f(0.12, 0.20, 0.32) * (vec3f(1.0) - transmission) * smoothstep(0.0, 0.3, altitude);
         color += haze;
+    } else if observed_context {
+        // Undraped geometry shares the surrounding image's daylight context.
+        let daylight = 0.46 + 0.38 * max(0.0, dot(normal, up));
+        color = model_color(in.material) * daylight * air;
     } else {
         let beam = sunlight(dot(at, sun), 1.0, 0.0);
         let diffuse = mix(vec3f(0.018, 0.022, 0.032), vec3f(0.24, 0.27, 0.31), smoothstep(0.0, 0.22, altitude));
@@ -264,7 +269,7 @@ fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> 
     if alpha <= 0.001 { discard; }
     let observer_sun = dot(frame.eye.xyz, sun) * inverseSqrt(frame.eye.w + 1.0);
     let exposure = 1.0 + 0.38 * (1.0 - smoothstep(-0.45, 0.10, observer_sun));
-    let encoded = encode_display(color * select(exposure, 1.0, sketch), in.pixel.xy);
+    let encoded = encode_display(color * select(exposure, 1.0, sketch || observed_context), in.pixel.xy);
     let display = select(mix(encoded.rgb, display_photo(building_photo.rgb), building_photo.a),
         display_photo(color), photo_ground);
     return vec4f(display, alpha * select(1.0, 0.61, removed));

@@ -24,6 +24,7 @@ use plumb_atlas::feature_wire::FEATURE_ZOOM;
 use plumb_atlas::ground::GroundCollection;
 use plumb_atlas::ground::collect_ground;
 use plumb_atlas::ingest::AtlasRuntime;
+use plumb_atlas::ingest::builtin_sources;
 use plumb_atlas::ingest::fetch_or_get_gibs_tile;
 use plumb_atlas::ingest::ingest_osm_history;
 use plumb_atlas::ingest::ingest_terrain_area;
@@ -31,6 +32,7 @@ use plumb_atlas::ingest::load_sources_by_slugs;
 use plumb_atlas::ingest::seed_builtin_sources;
 use plumb_atlas::ingest::source_to_record;
 use plumb_atlas::ingest::tile_key;
+use plumb_atlas::ingest::upsert_source;
 use plumb_atlas::osm::DEFAULT_ADIFF_WINDOW_DAYS;
 use plumb_atlas::schema::AtlasCoverage;
 use plumb_atlas::schema::AtlasFeature;
@@ -41,6 +43,7 @@ use plumb_atlas::terrain::COPERNICUS_TERRAIN_TIME_KEY;
 use plumb_atlas::types::BBox;
 use plumb_atlas::types::FeatureKind;
 use plumb_atlas::types::FeatureVersion;
+use plumb_atlas::types::SourceRecord;
 use plumb_atlas::types::ValidityMeaning;
 use plumb_atlas::types::to_geojson_collection;
 
@@ -56,6 +59,7 @@ commands:
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]
     coverage        [--bbox W,S,E,N] [--layer LAYER] [--db PATH]
     sources         [--bbox W,S,E,N] [--db PATH]
+    register-source --file SOURCE.json [--db PATH]
     export          --bbox W,S,E,N --as-of DATE [--kinds K1,K2] [--source SLUG] [--out PATH] [--db PATH]
     stats           --bbox W,S,E,N --as-of DATE [--db PATH]
     sample-terrain  --lat LAT --lon LON [--zoom Z] [--db PATH]
@@ -108,6 +112,9 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 	let db_path = flags.get("db").map_or_else(default_db_path, PathBuf::from);
 	if subcommand == "ingest-ground" {
 		return cmd_ingest_ground(&db_path, &flags).await;
+	}
+	if subcommand == "register-source" {
+		return cmd_register_source(&db_path, &flags).await;
 	}
 	let db = open_atlas_db(&db_path).await?;
 
@@ -168,16 +175,44 @@ async fn cmd_ingest_ground(path: &Path, flags: &BTreeMap<String, String>) -> Res
 	request.validate()?;
 	let db = open_atlas_db(path).await?;
 	let runtime = AtlasRuntime::new_default()?;
-	let captures = collect_ground(&db, &runtime.http, &request).await?;
-	if captures.is_empty() {
+	let result = collect_ground(&db, &runtime.http, &request).await?;
+	if result.truncated {
+		eprintln!("Collection limit reached. Some qualifying catalogue scenes were not read.");
+	}
+	if result.uncovered {
+		println!("The aerial source returned no imagery. Recorded the unavailable cut-out.");
+	} else if result.captures.is_empty() && !result.truncated {
 		println!("No qualifying photograph covers the requested cut-out.");
 	}
-	for capture in captures {
+	for capture in result.captures {
 		println!(
 			"{}",
 			serde_json::to_string(&capture).map_err(|error| error.to_string())?
 		);
 	}
+	Ok(())
+}
+
+async fn cmd_register_source(path: &Path, flags: &BTreeMap<String, String>) -> Result<(), String> {
+	for flag in flags.keys() {
+		if !matches!(flag.as_str(), "file" | "db") {
+			return Err(format!("unrecognized option --{flag}"));
+		}
+	}
+	let record: SourceRecord = serde_json::from_reader(
+		std::fs::File::open(require_flag(flags, "file")?).map_err(|error| error.to_string())?,
+	)
+	.map_err(|error| error.to_string())?;
+	if !matches!(record.kind.as_str(), "vector" | "terrain" | "imagery")
+		|| builtin_sources()
+			.iter()
+			.any(|source| record.slug.trim().eq_ignore_ascii_case(&source.slug))
+	{
+		return Err("only custom vector, terrain or imagery sources may be registered".to_owned());
+	}
+	let db = open_atlas_db(path).await?;
+	let saved = upsert_source(&db, &record).await?;
+	println!("{}", saved.slug);
 	Ok(())
 }
 

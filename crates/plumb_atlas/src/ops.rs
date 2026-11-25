@@ -52,10 +52,6 @@ use crate::ingest::record_coverage;
 #[cfg(feature = "service")]
 use crate::ingest::source_to_record;
 #[cfg(feature = "service")]
-use crate::ingest::upsert_source;
-#[cfg(feature = "service")]
-use crate::osm::DEFAULT_ADIFF_WINDOW_DAYS;
-#[cfg(feature = "service")]
 #[cfg(feature = "service")]
 use crate::osm::plan_history_steps;
 #[cfg(feature = "service")]
@@ -78,7 +74,6 @@ use crate::types::BBox;
 #[cfg(feature = "service")]
 use crate::types::CoverageEntry;
 use crate::types::CoverageReport;
-use crate::types::EnqueuedIngest;
 use crate::types::FeatureKind;
 use crate::types::FeaturePage;
 #[cfg(feature = "service")]
@@ -102,37 +97,6 @@ pub async fn list_sources(cx: &rpc::QueryCx) -> rpc::Result<Vec<SourceRecord>> {
 		.all(cx.db())
 		.await?;
 	Ok(rows.into_iter().map(source_to_record).collect())
-}
-
-/// Registers or updates a dataset in the atlas source catalogue.
-///
-/// Commercial or licensed datasets purchased later are registered through this
-/// same mutation so every stored feature or tile carries explicit attribution.
-#[rpc::mutation(service = "atlas")]
-pub async fn register_source(
-	cx: &rpc::MutationCx,
-	source: SourceRecord,
-) -> rpc::Result<SourceRecord> {
-	if !matches!(source.kind.as_str(), "vector" | "terrain" | "imagery") {
-		return Err(rpc::Error::invalid(
-			"public source registration accepts vector, terrain and imagery sources",
-		));
-	}
-	if crate::context_ingest::resolve_event_source_slug(&source.slug).is_ok()
-		|| source
-			.slug
-			.trim()
-			.eq_ignore_ascii_case(crate::gdelt::SOURCE_GDELT_DOC)
-	{
-		return Err(rpc::Error::invalid(
-			"event and news catalogues are managed by the atlas",
-		));
-	}
-
-	let saved = upsert_source(cx.tx(), &source)
-		.await
-		.map_err(rpc::Error::invalid)?;
-	Ok(source_to_record(saved))
 }
 
 #[cfg(feature = "service")]
@@ -161,7 +125,9 @@ pub async fn attribution_for_area(cx: &rpc::QueryCx, bbox: BBox) -> rpc::Result<
 	let coverage = spatial_coverage(bbox).all(cx.db()).await?;
 
 	for row in coverage {
-		slugs.insert(row.source_slug);
+		if row.layer != crate::ground::LAYER || row.status == "complete" {
+			slugs.insert(row.source_slug);
+		}
 	}
 
 	let features = AtlasFeature::query()
@@ -232,16 +198,19 @@ pub async fn coverage_for_area(
 		})
 		.collect();
 
-	let earliest_covered_at = entries
-		.iter()
+	let covered = || {
+		entries
+			.iter()
+			.filter(|entry| entry.layer != crate::ground::LAYER || entry.status == "complete")
+	};
+	let earliest_covered_at = covered()
 		.filter_map(|e| e.time_start.or(e.earliest_data_at))
 		.min();
-	let latest_covered_at = entries
-		.iter()
+	let latest_covered_at = covered()
 		.filter_map(|e| e.time_end.or(e.earliest_data_at))
 		.max();
 
-	let summary = if entries.is_empty() {
+	let summary = if covered().next().is_none() {
 		"No atlas data has been collected for this area yet.".to_owned()
 	} else if let (Some(start), Some(end)) = (earliest_covered_at, latest_covered_at) {
 		format!(
@@ -444,43 +413,6 @@ pub async fn list_tiles(
 		.collect())
 }
 
-/// Enqueues a resumable background job to ingest OpenStreetMap history for `bbox`
-/// across `[from, to]`.
-#[rpc::mutation(service = "atlas")]
-pub async fn enqueue_osm_ingest(
-	cx: &rpc::MutationCx,
-	bbox: BBox,
-	from: DateTime<Utc>,
-	to: DateTime<Utc>,
-	#[serde(default)] window_days: Option<i64>,
-	#[serde(default)] runtime_key: Option<String>,
-) -> rpc::Result<EnqueuedIngest> {
-	validate_bbox(bbox)?;
-
-	if to < from {
-		return Err(rpc::Error::invalid("`to` must not precede `from`"));
-	}
-
-	let window_days = window_days
-		.unwrap_or(DEFAULT_ADIFF_WINDOW_DAYS)
-		.clamp(1, 366);
-	let job_id = cx
-		.enqueue(IngestOsmHistoryJob {
-			bbox,
-			from,
-			to,
-			window_days,
-			runtime_key,
-		})
-		.await?;
-
-	Ok(EnqueuedIngest {
-		job_id: job_id.to_string(),
-		source_slug: "osm-overpass-attic".to_owned(),
-		layer: "osm_history".to_owned(),
-	})
-}
-
 /// Downloads OpenStreetMap history with resumable checkpoints, then publishes
 /// the complete survey and its features in one transaction.
 #[rpc::job(
@@ -526,38 +458,6 @@ pub async fn ingest_osm_history_job(
 	cx.progress("OSM history ingestion complete");
 	cx.progress_fraction(1.0);
 	Ok(total_written)
-}
-
-/// Enqueues a resumable background job to fetch Copernicus GLO-30 terrain tiles
-/// covering `bbox` at zoom level `zoom`.
-#[rpc::mutation(service = "atlas")]
-pub async fn enqueue_terrain_ingest(
-	cx: &rpc::MutationCx,
-	bbox: BBox,
-	zoom: u8,
-	#[serde(default)] runtime_key: Option<String>,
-) -> rpc::Result<EnqueuedIngest> {
-	validate_bbox(bbox)?;
-
-	if zoom > 14 {
-		return Err(rpc::Error::invalid(
-			"terrain zoom level must be between 0 and 14",
-		));
-	}
-
-	let job_id = cx
-		.enqueue(IngestTerrainJob {
-			bbox,
-			zoom,
-			runtime_key,
-		})
-		.await?;
-
-	Ok(EnqueuedIngest {
-		job_id: job_id.to_string(),
-		source_slug: "copernicus-glo-30".to_owned(),
-		layer: "copernicus-glo-30".to_owned(),
-	})
 }
 
 /// Background job that builds Copernicus GLO-30 Terrarium PNG tiles with

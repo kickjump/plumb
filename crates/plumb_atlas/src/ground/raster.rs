@@ -1,6 +1,10 @@
 use std::io::Cursor;
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
+use std::process::Stdio;
+use std::time::Duration;
+use std::time::Instant;
 
 use chrono::DateTime;
 use chrono::Utc;
@@ -16,6 +20,7 @@ use super::GroundCollection;
 use super::bounds;
 use super::provider::Raster;
 use super::provider::Scene;
+use super::range::RangeRelay;
 use crate::ground_wire::GroundCapture;
 use crate::ground_wire::GroundImage;
 use crate::ground_wire::MAX_CAPTURE_BYTES;
@@ -32,18 +37,46 @@ const MASK_EDGE: u32 = 256;
 type Cutout = (GroundImage, Vec<u8>, Option<f32>);
 pub(super) type PreparedPhoto = (GroundCapture, PhotoFiles, DateTime<Utc>);
 
-pub(super) fn prepare(
-	scene: &Scene,
-	request: &GroundCollection,
+pub(super) enum PdokPreparation {
+	Photo(Box<PreparedPhoto>),
+	Uncovered {
+		bounds: BBox,
+		fetched_at: DateTime<Utc>,
+	},
+}
+
+pub(super) async fn prepare(
+	scene: Scene,
+	request: GroundCollection,
 ) -> Result<Option<PreparedPhoto>, String> {
 	let Raster::Cog { rgb, cloud_mask } = &scene.raster else {
 		return Err("expected a range-readable image".to_owned());
 	};
+	let relay = RangeRelay::start(rgb.iter().chain(cloud_mask).cloned().collect()).await?;
+	let (rgb, mask) = relay.urls.split_at(rgb.len());
+	let rgb = rgb.to_vec();
+	let mask = mask.first().cloned();
+	tokio::task::spawn_blocking(move || {
+		// Keep the relay alive until every GDAL subprocess has stopped.
+		let result = prepare_cog(&scene, &request, &rgb, mask.as_ref());
+		drop(relay);
+		result
+	})
+	.await
+	.map_err(|error| error.to_string())?
+}
+
+fn prepare_cog(
+	scene: &Scene,
+	request: &GroundCollection,
+	rgb: &[Url],
+	cloud_mask: Option<&Url>,
+) -> Result<Option<PreparedPhoto>, String> {
 	let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
 	let read = |bbox, edge| {
 		photograph(
 			rgb,
-			cloud_mask.as_ref(),
+			cloud_mask,
 			scene.native_metres,
 			bbox,
 			edge,
@@ -72,7 +105,7 @@ pub(super) async fn prepare_pdok(
 	scene: &Scene,
 	request: &GroundCollection,
 	year: i32,
-) -> Result<PreparedPhoto, String> {
+) -> Result<PdokPreparation, String> {
 	let (detail, mut fetched_at) = pdok_cutout(
 		http,
 		year,
@@ -82,6 +115,12 @@ pub(super) async fn prepare_pdok(
 		MAX_CAPTURE_BYTES,
 	)
 	.await?;
+	let Some(detail) = detail else {
+		return Ok(PdokPreparation::Uncovered {
+			bounds: request.detail,
+			fetched_at,
+		});
+	};
 	let remaining = MAX_CAPTURE_BYTES - detail.1.len();
 	let overview = if let Some(bbox) = request.overview {
 		let (cutout, overview_fetched_at) = pdok_cutout(
@@ -94,11 +133,18 @@ pub(super) async fn prepare_pdok(
 		)
 		.await?;
 		fetched_at = fetched_at.min(overview_fetched_at);
+		let Some(cutout) = cutout else {
+			return Ok(PdokPreparation::Uncovered {
+				bounds: bbox,
+				fetched_at: overview_fetched_at,
+			});
+		};
 		Some(cutout)
 	} else {
 		None
 	};
 	assemble(scene, detail, overview, fetched_at)
+		.map(|photo| PdokPreparation::Photo(Box::new(photo)))
 }
 
 fn assemble(
@@ -175,7 +221,7 @@ async fn pdok_cutout(
 	bbox: BBox,
 	max_edge: u32,
 	max_bytes: usize,
-) -> Result<(Cutout, DateTime<Utc>), String> {
+) -> Result<(Option<Cutout>, DateTime<Utc>), String> {
 	let (size, spacing) = dimensions(bbox, native_metres, max_edge);
 	let url = pdok_url(year, bbox, size)?;
 	let jpeg_type = |response: &crate::http_client::CachedHttpResponse| {
@@ -190,13 +236,34 @@ async fn pdok_cutout(
 	if !jpeg_type(&response) {
 		return Err("PDOK did not return a JPEG".to_owned());
 	}
-	let decoder =
-		JpegDecoder::new(Cursor::new(&response.body)).map_err(|error| error.to_string())?;
+	if !pdok_has_pixels(&response.body, size)? {
+		return Ok((None, response.fetched_at));
+	}
+	let cutout = cutout(bbox, size, spacing, response.body, None)?;
+	Ok((Some(cutout), response.fetched_at))
+}
+
+fn pdok_has_pixels(bytes: &[u8], size: [u32; 2]) -> Result<bool, String> {
+	if !bytes.ends_with(&[0xff, 0xd9]) {
+		return Err("PDOK JPEG is missing its end-of-image marker".to_owned());
+	}
+	let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
 	if decoder.dimensions() != (size[0], size[1]) {
 		return Err("PDOK JPEG dimensions differ from the requested cut-out".to_owned());
 	}
-	let cutout = cutout(bbox, size, spacing, response.body, None)?;
-	Ok((cutout, response.fetched_at))
+	let mut limits = image::Limits::default();
+	limits.max_image_width = Some(size[0]);
+	limits.max_image_height = Some(size[1]);
+	limits.max_alloc = Some(u64::from(size[0]) * u64::from(size[1]) * 8);
+	decoder
+		.set_limits(limits)
+		.map_err(|error| error.to_string())?;
+	let rgb = image::DynamicImage::from_decoder(decoder)
+		.map_err(|error| error.to_string())?
+		.into_rgb8();
+	// The open WMS supplies white JPEGs outside its footprint and offers
+	// no transparency. Treat only a uniform white image as no coverage.
+	Ok(rgb.as_raw().iter().any(|&sample| sample != 255))
 }
 
 fn pdok_url(year: i32, bbox: BBox, [width, height]: [u32; 2]) -> Result<Url, String> {
@@ -283,11 +350,8 @@ fn warp(
 ) -> Result<image::DynamicImage, String> {
 	let tif = directory.join("cutout.tif");
 	let png = directory.join("cutout.png");
-	// The remote asset is an allowlisted COG. /vsicurl reads compressed windows,
-	// and disables sidecars, cookies and range-less object downloads.
+	// GDAL sees loopback URLs only. The relay reads ranges from the allowlisted COG.
 	let mut cmd = Command::new("gdalwarp");
-	cmd.env_remove("GDAL_HTTP_HEADERS");
-	cmd.env_remove("GDAL_HTTP_HEADER_FILE");
 	cmd.args([
 		"--config",
 		"GDAL_HTTP_USERAGENT",
@@ -321,6 +385,8 @@ fn warp(
 		"OFF",
 		"-q",
 		"-overwrite",
+		"-if",
+		"GTiff",
 		"-of",
 		"GTiff",
 		"-ot",
@@ -343,31 +409,94 @@ fn warp(
 	])
 	.args(urls.iter().map(|url| format!("/vsicurl/{url}")))
 	.arg(&tif);
-	run(&mut cmd)?;
-	run(Command::new("gdal_translate")
-		.args(["-q", "-of", "PNG"])
-		.arg(&tif)
-		.arg(&png))?;
-	let bytes = std::fs::read(&png).map_err(|error| error.to_string())?;
+	run(&mut cmd, directory)?;
+	run(
+		Command::new("gdal_translate")
+			.args(["-q", "-of", "PNG"])
+			.arg(&tif)
+			.arg(&png),
+		directory,
+	)?;
+	let mut bytes = Vec::new();
+	let maximum = u64::from(size[0]) * u64::from(size[1]) * 5 + 1024 * 1024;
+	std::fs::File::open(&png)
+		.and_then(|file| file.take(maximum + 1).read_to_end(&mut bytes))
+		.map_err(|error| error.to_string())?;
+	if bytes.len() as u64 > maximum {
+		return Err("GDAL cut-out exceeded its decoded image size".to_owned());
+	}
 	image::load_from_memory_with_format(&bytes, ImageFormat::Png).map_err(|error| error.to_string())
 }
 
-fn run(cmd: &mut Command) -> Result<(), String> {
-	let output = cmd
-		.output()
-		.map_err(|error| format!("could not start GDAL: {error}"))?;
-	if !output.status.success() {
-		return Err(format!(
-			"GDAL could not read the cut-out: {}",
-			String::from_utf8_lossy(&output.stderr)
-		));
+fn run(cmd: &mut Command, directory: &Path) -> Result<(), String> {
+	cmd.env_clear();
+	for key in ["PATH", "GDAL_DATA", "PROJ_DATA", "PROJ_LIB"] {
+		if let Some(value) = std::env::var_os(key) {
+			cmd.env(key, value);
+		}
 	}
-	Ok(())
+	cmd.env("HOME", directory)
+		.env("GDAL_CONFIG_FILE", directory.join("no-gdal-config"))
+		.env("PROJ_NETWORK", "OFF");
+	let stderr = tempfile::tempfile_in(directory).map_err(|error| error.to_string())?;
+	let mut child = cmd
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(stderr.try_clone().map_err(|error| error.to_string())?)
+		.spawn()
+		.map_err(|error| format!("could not start GDAL: {error}"))?;
+	let started = Instant::now();
+	loop {
+		match child.try_wait() {
+			Ok(Some(status)) if status.success() => return Ok(()),
+			Ok(Some(_)) => {
+				let mut stderr = stderr;
+				use std::io::Seek;
+				stderr.rewind().map_err(|error| error.to_string())?;
+				let mut diagnostic = Vec::new();
+				stderr
+					.take(4096)
+					.read_to_end(&mut diagnostic)
+					.map_err(|error| error.to_string())?;
+				return Err(format!(
+					"GDAL could not read the cut-out: {}",
+					String::from_utf8_lossy(&diagnostic)
+				));
+			}
+			Ok(None) if started.elapsed() < Duration::from_secs(90) => {
+				std::thread::sleep(Duration::from_millis(50));
+			}
+			result => {
+				let _ = child.kill();
+				let _ = child.wait();
+				return Err(result.err().map_or_else(
+					|| "GDAL cut-out timed out".to_owned(),
+					|error| error.to_string(),
+				));
+			}
+		}
+	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn pdok_blank_and_incomplete_images_are_not_photographs() {
+		let encode = |pixels: &[u8]| {
+			let mut bytes = Vec::new();
+			JpegEncoder::new(&mut bytes)
+				.encode(pixels, 64, 64, image::ExtendedColorType::Rgb8)
+				.unwrap();
+			bytes
+		};
+		let blank = encode(&[255; 64 * 64 * 3]);
+		assert!(!pdok_has_pixels(&blank, [64; 2]).unwrap());
+		let photograph = encode(&[82; 64 * 64 * 3]);
+		assert!(pdok_has_pixels(&photograph, [64; 2]).unwrap());
+		assert!(pdok_has_pixels(&photograph[..photograph.len() - 12], [64; 2]).is_err());
+	}
 
 	#[test]
 	fn pdok_address_can_only_request_a_bounded_north_up_cutout() {

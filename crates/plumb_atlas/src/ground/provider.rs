@@ -101,6 +101,21 @@ pub(super) enum Raster {
 #[derive(Deserialize)]
 struct Search {
 	features: Vec<Item>,
+	#[serde(default)]
+	links: Vec<SearchLink>,
+	context: Option<SearchContext>,
+}
+
+#[derive(Deserialize)]
+struct SearchContext {
+	matched: usize,
+}
+
+#[derive(Deserialize)]
+struct SearchLink {
+	rel: String,
+	href: String,
+	method: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -138,10 +153,12 @@ pub(super) fn naip_scene(request: &GroundCollection) -> Result<Scene, String> {
 		.scene
 		.as_deref()
 		.ok_or("NAIP requires --scene with one to four Source Cooperative quarter-quad IDs")?;
-	let ids = raw.split(',').collect::<Vec<_>>();
+	let mut ids = raw.split(',').collect::<Vec<_>>();
 	if !(1..=4).contains(&ids.len()) {
 		return Err("NAIP requires one to four quarter-quads".to_owned());
 	}
+	ids.sort_unstable();
+	ids.dedup();
 	let mut parsed = ids
 		.iter()
 		.map(|id| naip_asset(id).ok_or("invalid NAIP quarter-quad ID"));
@@ -149,11 +166,8 @@ pub(super) fn naip_scene(request: &GroundCollection) -> Result<Scene, String> {
 	let mut rgb = vec![url];
 	for asset in parsed {
 		let (date, resolution, url) = asset?;
-		if date != acquired || resolution.to_bits() != native_metres.to_bits() || rgb.contains(&url)
-		{
-			return Err(
-				"NAIP quarter-quads must be distinct and share one date and resolution".to_owned(),
-			);
+		if date != acquired || resolution.to_bits() != native_metres.to_bits() {
+			return Err("NAIP quarter-quads must share one date and resolution".to_owned());
 		}
 		rgb.push(url);
 	}
@@ -163,7 +177,7 @@ pub(super) fn naip_scene(request: &GroundCollection) -> Result<Scene, String> {
 		return Err("NAIP capture date lies outside the requested interval".to_owned());
 	}
 	Ok(Scene {
-		id: raw.to_owned(),
+		id: ids.join(","),
 		acquired,
 		source: Source::Naip,
 		raster: Raster::Cog {
@@ -264,6 +278,16 @@ pub(super) async fn search(
 		Source::Pdok => return Ok(vec![pdok_scene(request)?]),
 		Source::Sentinel2 => {}
 	}
+	let url = Url::parse(EARTH_SEARCH).map_err(|error| error.to_string())?;
+	search_sentinel(http, source, request, url).await
+}
+
+async fn search_sentinel(
+	http: &PoliteHttpClient,
+	source: Source,
+	request: &GroundCollection,
+	mut url: Url,
+) -> Result<Vec<Scene>, String> {
 	let bbox = request.overview.unwrap_or(request.detail);
 	let extent = format!("{},{},{},{}", bbox.west, bbox.south, bbox.east, bbox.north);
 	let dates = format!("{}/{}", request.from.to_rfc3339(), request.to.to_rfc3339());
@@ -272,35 +296,111 @@ pub(super) async fn search(
 	} else {
 		MAX_CATALOGUE_ITEMS
 	};
-	let mut url = Url::parse(EARTH_SEARCH).map_err(|error| error.to_string())?;
+	let cloud_query = format!(
+		r#"{{"eo:cloud_cover":{{"lte":{}}}}}"#,
+		request.max_scene_cloud
+	);
 	url.query_pairs_mut()
 		.append_pair("collections", "sentinel-2-l2a")
 		.append_pair("bbox", &extent)
 		.append_pair("datetime", &dates)
+		.append_pair("query", &cloud_query)
 		.append_pair("limit", &limit.to_string());
 	if let Some(id) = &request.scene {
 		url.query_pairs_mut().append_pair("ids", id);
 	}
-	let response = http
-		.get_tile(url.as_str(), MAX_CATALOGUE_BYTES, |_| true)
-		.await
-		.map_err(|error| error.to_string())?;
-	let Search { mut features } = serde_json::from_slice(&response.body)
-		.map_err(|error| format!("invalid imagery catalogue response: {error}"))?;
-	if features.len() > MAX_CATALOGUE_ITEMS {
-		return Err("imagery catalogue exceeded the item limit".to_owned());
+	const MAX_PAGES: usize = 16;
+	let mut acquisitions: BTreeMap<_, (u32, f32, Scene)> = BTreeMap::new();
+	let mut cursors = BTreeSet::new();
+	let mut page = url.clone();
+	let mut seen = 0;
+	let mut matched = 0;
+	for _ in 0..MAX_PAGES {
+		let response = http
+			.get_tile(page.as_str(), MAX_CATALOGUE_BYTES, |_| true)
+			.await
+			.map_err(|error| error.to_string())?;
+		let search: Search = serde_json::from_slice(&response.body)
+			.map_err(|error| format!("invalid imagery catalogue response: {error}"))?;
+		if search.features.len() > limit {
+			return Err("imagery catalogue exceeded the page size".to_owned());
+		}
+		seen += search.features.len();
+		if let Some(context) = search.context {
+			matched = matched.max(context.matched);
+		}
+		for item in search.features {
+			let cloud = item.properties.cloud;
+			let Some((platform, tile, version)) = sentinel_identity(&item.id) else {
+				continue;
+			};
+			let key = (
+				platform.to_owned(),
+				tile.to_owned(),
+				item.properties.datetime.timestamp(),
+			);
+			if acquisitions
+				.get(&key)
+				.is_none_or(|(best, ..)| version > *best)
+				&& let Some(scene) = sentinel_scene(source, request, bbox, item)
+			{
+				acquisitions.insert(key, (version, cloud, scene));
+			}
+		}
+		let Some(next) = search.links.iter().find(|link| link.rel == "next") else {
+			if matched > seen {
+				return Err("imagery catalogue did not return the whole window".to_owned());
+			}
+			let mut scenes: Vec<_> = acquisitions.into_values().collect();
+			scenes.sort_by(|(_, a_cloud, a), (_, b_cloud, b)| {
+				a_cloud
+					.total_cmp(b_cloud)
+					.then_with(|| a.acquired.cmp(&b.acquired))
+					.then_with(|| a.id.cmp(&b.id))
+			});
+			return Ok(scenes.into_iter().map(|(_, _, scene)| scene).collect());
+		};
+		let cursor = search_cursor(&url, next)?;
+		if !cursors.insert(cursor.clone()) {
+			return Err("imagery catalogue repeated a page cursor".to_owned());
+		}
+		page = url.clone();
+		page.query_pairs_mut().append_pair("next", &cursor);
 	}
-	features.sort_by(|a, b| {
-		a.properties
-			.cloud
-			.total_cmp(&b.properties.cloud)
-			.then_with(|| a.properties.datetime.cmp(&b.properties.datetime))
-			.then_with(|| a.id.cmp(&b.id))
-	});
-	Ok(features
-		.into_iter()
-		.filter_map(|item| sentinel_scene(source, request, bbox, item))
-		.collect())
+	Err(format!(
+		"imagery catalogue exceeded {MAX_PAGES} pages. Narrow the area or date range"
+	))
+}
+
+fn search_cursor(endpoint: &Url, link: &SearchLink) -> Result<String, String> {
+	let next = endpoint
+		.join(&link.href)
+		.map_err(|error| error.to_string())?;
+	if next.origin() != endpoint.origin()
+		|| next.path() != endpoint.path()
+		|| !next.username().is_empty()
+		|| next.password().is_some()
+		|| next.fragment().is_some()
+		|| link.method.as_deref().is_some_and(|method| method != "GET")
+	{
+		return Err("unexpected imagery catalogue pagination address".to_owned());
+	}
+	let mut cursors = next.query_pairs().filter(|(name, _)| name == "next");
+	match (cursors.next(), cursors.next()) {
+		(Some((_, value)), None) if (1..=256).contains(&value.len()) => Ok(value.into_owned()),
+		_ => Err("invalid imagery catalogue pagination cursor".to_owned()),
+	}
+}
+
+pub(super) fn sentinel_identity(id: &str) -> Option<(&str, &str, u32)> {
+	if !scene_id(id) {
+		return None;
+	}
+	let fields: [&str; 5] = id.split('_').collect::<Vec<_>>().try_into().ok()?;
+	let [platform, tile, _, version, "L2A"] = fields else {
+		return None;
+	};
+	Some((platform, tile, version.parse().ok()?))
 }
 
 fn sentinel_scene(
@@ -354,6 +454,92 @@ fn sentinel_asset(raw: &str, scene: &str, filename: &str) -> Option<Url> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn search_considers_older_clear_scenes_and_keeps_one_processing_version() {
+		use leptoskit_axum::axum::Json;
+		use leptoskit_axum::axum::Router;
+		use leptoskit_axum::axum::extract::Query;
+		use leptoskit_axum::axum::routing::get;
+		use serde_json::json;
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let endpoint =
+			Url::parse(&format!("http://{}/search", listener.local_addr().unwrap())).unwrap();
+		let page_endpoint = endpoint.clone();
+		let router = Router::new().route("/search", get(move |Query(query): Query<std::collections::HashMap<String, String>>| {
+			let mut next = page_endpoint.clone();
+			async move {
+				let item = |id, datetime, cloud| json!({
+					"id": id, "bbox": [34.0, 31.0, 35.0, 32.0],
+					"properties": {"datetime": datetime, "eo:cloud_cover": cloud},
+					"assets": {
+						"visual": {"href": format!("https://{SENTINEL_BUCKET}/sentinel-s2-l2a-cogs/a/{id}/TCI.tif")},
+						"scl": {"href": format!("https://{SENTINEL_BUCKET}/sentinel-s2-l2a-cogs/a/{id}/SCL.tif")},
+					}
+				});
+				let (features, links) = if query.contains_key("next") {
+					(vec![
+						item("S2B_36RXV_20230912_0_L2A", "2023-09-12T08:31:35.197Z", 1),
+						item("S2B_36RXV_20230912_1_L2A", "2023-09-12T08:31:35.196Z", 2),
+					], vec![])
+				} else {
+					next.query_pairs_mut().append_pair("next", "older");
+					(vec![item("S2B_36RXV_20231231_0_L2A", "2023-12-31T08:31:32Z", 80)],
+						vec![json!({"rel": "next", "href": next.as_str(), "method": "GET"})])
+				};
+				Json(json!({"features": features, "links": links}))
+			}
+		}));
+		let server = tokio::spawn(async move {
+			leptoskit_axum::axum::serve(listener, router).await.unwrap();
+		});
+		let temp = tempfile::tempdir().unwrap();
+		let mut config = crate::http_client::HttpClientConfig::default_config().unwrap();
+		config.cache_dir = temp.path().into();
+		let http = PoliteHttpClient::new(config).unwrap();
+		let at = |value: &str| value.parse::<DateTime<Utc>>().unwrap();
+		let request = GroundCollection {
+			source: "sentinel-2".to_owned(),
+			detail: BBox::new(34.34, 31.31, 34.60, 31.49).unwrap(),
+			overview: None,
+			from: at("2023-01-01T00:00:00Z"),
+			to: at("2023-12-31T23:59:59Z"),
+			limit: 2,
+			max_scene_cloud: 10,
+			scene: None,
+		};
+		let selected = search_sentinel(&http, Source::Sentinel2, &request, endpoint).await;
+		server.abort();
+		assert_eq!(
+			selected
+				.unwrap()
+				.iter()
+				.map(|scene| scene.id.as_str())
+				.collect::<Vec<_>>(),
+			["S2B_36RXV_20230912_1_L2A"]
+		);
+	}
+
+	#[test]
+	fn naip_acquisition_ignores_quad_order_and_duplicate_ids() {
+		let at = |value: &str| value.parse::<DateTime<Utc>>().unwrap();
+		let a = "tx_m_2509707_ne_14_060_20241014";
+		let b = "tx_m_2509707_nw_14_060_20241014";
+		let mut request = GroundCollection {
+			source: "naip".to_owned(),
+			detail: BBox::new(-97.2, 25.9, -97.1, 26.0).unwrap(),
+			overview: None,
+			from: at("2024-10-14T00:00:00Z"),
+			to: at("2024-10-14T23:59:59Z"),
+			limit: 1,
+			max_scene_cloud: 100,
+			scene: Some(format!("{a},{b}")),
+		};
+		let reference = naip_scene(&request).unwrap();
+		request.scene = Some(format!("{b},{a},{a}"));
+		assert_eq!(naip_scene(&request).unwrap().id, reference.id);
+	}
 
 	#[test]
 	fn pdok_preserves_the_published_acquisition_window() {
@@ -420,3 +606,5 @@ mod tests {
 		);
 	}
 }
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;

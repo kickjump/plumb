@@ -287,13 +287,30 @@ Uncertain dates are shown as uncertain and never rounded to a day. Choose
 the sharper mosaic or the dated photograph in the demo. The source catalogue
 stores the licences and the readout supplies the dataset credit.
 
-Collection accepts up to 370 days, six photos, 24 Sentinel catalogue results
-and a 0.5° detail box or 1.2° overview box. GDAL reads range windows from
-allowlisted cloud-optimized TIFFs. PDOK collection permits one allowlisted
-yearly layer per invocation and requests up to two north-up JPEGs, with a
-2.4 MB combined byte cap. Only cut-outs are retained. Each successful
-collection atomically publishes the JPEGs, manifest and coverage. Coverage
-ends at the earlier of the acquisition interval's end and the fetch time.
+Collection accepts up to 370 days and a 0.5° detail box or 1.2° overview box.
+Earth Search filters for cloud coverage across the requested window. Atlas
+reads up to 16 pages of 24 entries and 600 KB per page and rechecks the
+filter locally. An incomplete catalogue walk returns an error. For
+each Sentinel acquisition the shortlist keeps the highest qualifying processing
+version. NAIP quarter-quads are sorted and deduplicated. The command prints
+the exact retained scene IDs and reports when eligible scenes remained after
+the result limit or the six raster attempts.
+
+GDAL reads TIFF ranges through a private loopback relay. The relay allows
+the two configured asset hosts, rejects redirects and uses no ambient proxy
+or credentials. Each scene gets at most 256 upstream requests and 96 MiB
+of reserved byte ranges, with a 16 MiB limit per range and a 90-second
+deadline per GDAL subprocess. PDOK accepts one allowlisted yearly layer per
+invocation. It fully decodes the two bounded JPEG responses before publishing.
+A uniformly white JPEG records an unavailable cut-out with zero images.
+The stored JPEG budget is 2.4 MB per capture. Publication atomically commits
+the JPEGs, manifest and coverage, and rollback removes them together.
+Coverage ends at the earlier of the acquisition interval's end and fetch time.
+
+Atlas RPC operations are read-only. Operators can register a custom source
+with `cargo xtask atlas register-source --file SOURCE.json`. The dated
+ground readout marks where photograph edges blend into satellite context
+from other acquisitions.
 
 `GET /ground/{latitude}/{longitude}/{unix_seconds}` accepts signed integer
 coordinates in units of 0.0001° and returns at most 32 nearby acquisitions.

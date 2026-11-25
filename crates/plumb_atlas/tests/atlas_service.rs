@@ -48,11 +48,10 @@ use plumb_atlas::ingest::seed_builtin_sources;
 use plumb_atlas::ingest::tile_key;
 use plumb_atlas::ops::AttributionForArea;
 use plumb_atlas::ops::CoverageForArea;
-use plumb_atlas::ops::EnqueueOsmIngest;
 use plumb_atlas::ops::FeaturesAsOf;
 use plumb_atlas::ops::FeaturesInRange;
+use plumb_atlas::ops::IngestOsmHistoryJob;
 use plumb_atlas::ops::ListSources;
-use plumb_atlas::ops::RegisterSource;
 use plumb_atlas::osm::parse_height_m;
 use plumb_atlas::osm::parse_levels;
 use plumb_atlas::osm::parse_overpass_json;
@@ -233,6 +232,25 @@ async fn rpc_post(addr: SocketAddr, operation: &str, args: Value) -> (u16, Strin
 	let status = resp.status().as_u16();
 	let body = resp.text().await.expect("rpc body");
 	(status, body)
+}
+
+#[test]
+fn atlas_public_rpc_operations_are_read_only() {
+	let operations = rpc::spec::descriptors()
+		.into_iter()
+		.filter(|operation| operation.service == Some(SERVICE))
+		.collect::<Vec<_>>();
+	assert!(
+		operations
+			.iter()
+			.any(|operation| operation.name == "list_sources")
+	);
+	let writes = operations
+		.into_iter()
+		.filter(|operation| operation.kind.as_str() != "query")
+		.map(|operation| operation.name)
+		.collect::<Vec<_>>();
+	assert_eq!(writes, [] as [&str; 0]);
 }
 
 #[test]
@@ -630,7 +648,8 @@ async fn coverage_ledger_and_area_attribution() {
 	let ocean_attr: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
 	assert_eq!(ocean_attr.len(), 0);
 
-	// Registering a future commercial source via RPC mutation
+	// An operator can register sources locally. Neither registration nor
+	// replacing publisher attribution is available on the public router.
 	let paid = SourceRecord {
 		slug: "commercial-vhr-2026".to_owned(),
 		name: "Commercial 30 cm Imagery".to_owned(),
@@ -643,7 +662,27 @@ async fn coverage_ledger_and_area_attribution() {
 		kind: "imagery".to_owned(),
 	};
 	let (status, body) = rpc_post(service_addr, "register_source", json!({ "source": paid })).await;
-	assert_eq!(status, 200, "{body}");
+	assert_eq!(status, 404, "{body}");
+	let original = plumb_atlas::ingest::ensure_builtin_source(&db, "pdok")
+		.await
+		.unwrap();
+	let mut replacement = paid.clone();
+	replacement.slug.clone_from(&original.slug);
+	let (status, body) = rpc_post(
+		service_addr,
+		"register_source",
+		json!({ "source": replacement }),
+	)
+	.await;
+	assert_eq!(status, 404, "{body}");
+	let retained = plumb_atlas::ingest::ensure_builtin_source(&db, "pdok")
+		.await
+		.unwrap();
+	assert_eq!(retained.licence, original.licence);
+	assert_eq!(retained.attribution_text, original.attribution_text);
+	plumb_atlas::ingest::upsert_source(&db, &paid)
+		.await
+		.unwrap();
 
 	let (status, body) = rpc_post(service_addr, "list_sources", json!({})).await;
 	assert_eq!(status, 200, "{body}");
@@ -664,7 +703,6 @@ async fn coverage_ledger_and_area_attribution() {
 
 	// Verify client-side operation struct shapes remain exported.
 	let _ = ListSources {};
-	let _ = RegisterSource { source: paid };
 	let _ = AttributionForArea { bbox };
 	let _ = CoverageForArea { bbox, layer: None };
 	let _ = FeaturesAsOf {
@@ -700,32 +738,20 @@ async fn background_ingest_job_resumes_after_midway_crash() {
 	register_runtime(rt_key.clone(), runtime.clone());
 
 	let db = test_db().await;
-	let service_addr = start_atlas_http(db.clone(), runtime).await;
 	let bbox = starbase_bbox();
 
-	// Enqueue OSM history job via RPC mutation
-	let (status, body) = rpc_post(
-		service_addr,
-		"enqueue_osm_ingest",
-		json!({
-			"bbox": bbox,
-			"from": "2019-01-01T00:00:00Z",
-			"to": "2020-01-01T00:00:00Z",
-			"window_days": 365,
-			"runtime_key": rt_key,
-		}),
+	rpc::enqueue(
+		&db,
+		IngestOsmHistoryJob {
+			bbox,
+			from: ts("2019-01-01T00:00:00Z"),
+			to: ts("2020-01-01T00:00:00Z"),
+			window_days: 365,
+			runtime_key: Some(rt_key),
+		},
 	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let enqueued: plumb_atlas::types::EnqueuedIngest = serde_json::from_str(&body).unwrap();
-	assert_ne!(enqueued.job_id, "");
-	let _ = EnqueueOsmIngest {
-		bbox,
-		from: ts("2019-01-01T00:00:00Z"),
-		to: ts("2020-01-01T00:00:00Z"),
-		window_days: Some(365),
-		runtime_key: None,
-	};
+	.await
+	.unwrap();
 
 	let jobs = rpc::testing::TestJobs::new(&db).service(Some(SERVICE));
 	// Kill worker inside step 1 (adiff), after step 0 (baseline) has already been checkpointed!
@@ -909,7 +935,6 @@ async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
 	use plumb_atlas::feature_wire::FEATURE_ZOOM;
 	use plumb_atlas::ingest::LAYER_OSM_HISTORY;
 	use plumb_atlas::ingest::ensure_builtin_source;
-	use plumb_atlas::ingest::record_coverage;
 
 	let temp = tempfile::tempdir().unwrap();
 	let (upstream, _) = start_mock_upstream(Vec::new()).await;
@@ -975,7 +1000,9 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 	use plumb_atlas::ground_wire::GroundCapture;
 	use plumb_atlas::ingest::StoreTileParams;
 	use plumb_atlas::ingest::ensure_builtin_source;
+	use plumb_atlas::ingest::record_coverage;
 	use plumb_atlas::ingest::store_tile;
+	use plumb_atlas::schema::AtlasCoverage;
 	use plumb_atlas::schema::NewAtlasGroundPhoto;
 
 	let temp = tempfile::tempdir().unwrap();
@@ -1039,6 +1066,7 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 	.insert(&tx)
 	.await
 	.unwrap();
+	record_photo_test_coverage(&tx, &source, bbox, acquired).await;
 	let image_url = format!("{base}/ground-image/{digest}");
 	assert_eq!(contents().await, Vec::<GroundCapture>::new());
 	assert_eq!(
@@ -1064,6 +1092,41 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 	}
 	assert_eq!(mock.gibs_hits.load(Ordering::SeqCst), 0);
+	db.rollback(MIGRATIONS, 1).await.unwrap();
+	assert_eq!(AtlasTile::query().count(&db).await.unwrap(), 0);
+	let retained_coverage = AtlasCoverage::query().all(&db).await.unwrap();
+	assert_eq!(retained_coverage.len(), 1);
+	assert_eq!(retained_coverage[0].layer, "sentinel-test-other-layer");
+	db.migrate(MIGRATIONS).await.unwrap();
+	assert_eq!(contents().await, Vec::<GroundCapture>::new());
+	assert_eq!(
+		client.get(&image_url).send().await.unwrap().status(),
+		StatusCode::NOT_FOUND
+	);
+}
+
+async fn record_photo_test_coverage(
+	tx: &leptoskit_db::Tx,
+	source: &plumb_atlas::schema::AtlasSource,
+	bbox: BBox,
+	acquired: DateTime<Utc>,
+) {
+	for layer in ["ground-jpeg-v1", "sentinel-test-other-layer"] {
+		plumb_atlas::ingest::record_coverage(
+			tx,
+			source,
+			layer,
+			bbox,
+			Some(acquired),
+			Some(acquired),
+			Some(acquired),
+			"complete",
+			1,
+			None,
+		)
+		.await
+		.unwrap();
+	}
 }
 
 fn ground_photo_fixture(
