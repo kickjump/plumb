@@ -650,46 +650,7 @@ async fn coverage_ledger_and_area_attribution() {
 	let ocean_attr: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
 	assert_eq!(ocean_attr.len(), 0);
 
-	// An operator can register sources locally. Neither registration nor
-	// replacing publisher attribution is available on the public router.
-	let paid = SourceRecord {
-		slug: "commercial-vhr-2026".to_owned(),
-		name: "Commercial 30 cm Imagery".to_owned(),
-		publisher: "Example Earth Imaging".to_owned(),
-		licence: "Commercial-Enterprise".to_owned(),
-		attribution_text: "© Example Earth Imaging".to_owned(),
-		terms_summary: "Licensed for internal investigation display only; no redistribution."
-			.to_owned(),
-		url: "https://example.invalid/licence".to_owned(),
-		kind: "imagery".to_owned(),
-	};
-	let (status, body) = rpc_post(service_addr, "register_source", json!({ "source": paid })).await;
-	assert_eq!(status, 404, "{body}");
-	let original = plumb_atlas::ingest::ensure_builtin_source(&db, "pdok")
-		.await
-		.unwrap();
-	let mut replacement = paid.clone();
-	replacement.slug.clone_from(&original.slug);
-	let (status, body) = rpc_post(
-		service_addr,
-		"register_source",
-		json!({ "source": replacement }),
-	)
-	.await;
-	assert_eq!(status, 404, "{body}");
-	let retained = plumb_atlas::ingest::ensure_builtin_source(&db, "pdok")
-		.await
-		.unwrap();
-	assert_eq!(retained.licence, original.licence);
-	assert_eq!(retained.attribution_text, original.attribution_text);
-	plumb_atlas::ingest::upsert_source(&db, &paid)
-		.await
-		.unwrap();
-
-	let (status, body) = rpc_post(service_addr, "list_sources", json!({})).await;
-	assert_eq!(status, 200, "{body}");
-	let all_sources: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
-	assert!(all_sources.iter().any(|s| s.slug == "commercial-vhr-2026"));
+	assert_local_source_registration(&db, service_addr).await;
 
 	// Coverage ledger reports honest date bounds
 	let (status, body) = rpc_post(
@@ -724,6 +685,47 @@ async fn coverage_ledger_and_area_attribution() {
 		limit: None,
 		offset: None,
 	};
+}
+
+async fn assert_local_source_registration(db: &Db, service_addr: SocketAddr) {
+	// An operator can register sources locally. Neither registration nor
+	// replacing publisher attribution is available on the public router.
+	let paid = SourceRecord {
+		slug: "commercial-vhr-2026".to_owned(),
+		name: "Commercial 30 cm Imagery".to_owned(),
+		publisher: "Example Earth Imaging".to_owned(),
+		licence: "Commercial-Enterprise".to_owned(),
+		attribution_text: "© Example Earth Imaging".to_owned(),
+		terms_summary: "Licensed for internal investigation display only; no redistribution."
+			.to_owned(),
+		url: "https://example.invalid/licence".to_owned(),
+		kind: "imagery".to_owned(),
+	};
+	let (status, body) = rpc_post(service_addr, "register_source", json!({ "source": paid })).await;
+	assert_eq!(status, 404, "{body}");
+	let original = plumb_atlas::ingest::ensure_builtin_source(db, "pdok")
+		.await
+		.unwrap();
+	let mut replacement = paid.clone();
+	replacement.slug.clone_from(&original.slug);
+	let (status, body) = rpc_post(
+		service_addr,
+		"register_source",
+		json!({ "source": replacement }),
+	)
+	.await;
+	assert_eq!(status, 404, "{body}");
+	let retained = plumb_atlas::ingest::ensure_builtin_source(db, "pdok")
+		.await
+		.unwrap();
+	assert_eq!(retained.licence, original.licence);
+	assert_eq!(retained.attribution_text, original.attribution_text);
+	plumb_atlas::ingest::upsert_source(db, &paid).await.unwrap();
+
+	let (status, body) = rpc_post(service_addr, "list_sources", json!({})).await;
+	assert_eq!(status, 200, "{body}");
+	let all_sources: Vec<SourceRecord> = serde_json::from_str(&body).unwrap();
+	assert!(all_sources.iter().any(|s| s.slug == "commercial-vhr-2026"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1003,7 +1005,6 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 	use plumb_atlas::ingest::StoreTileParams;
 	use plumb_atlas::ingest::ensure_builtin_source;
 	use plumb_atlas::ingest::store_tile;
-	use plumb_atlas::schema::AtlasCoverage;
 	use plumb_atlas::schema::NewAtlasGroundPhoto;
 
 	let temp = tempfile::tempdir().unwrap();
@@ -1093,17 +1094,22 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 	}
 	assert_eq!(mock.gibs_hits.load(Ordering::SeqCst), 0);
-	db.rollback(MIGRATIONS, 1).await.unwrap();
-	assert_eq!(AtlasTile::query().count(&db).await.unwrap(), 0);
-	let retained_coverage = AtlasCoverage::query().all(&db).await.unwrap();
-	assert_eq!(retained_coverage.len(), 1);
-	assert_eq!(retained_coverage[0].layer, "sentinel-test-other-layer");
-	db.migrate(MIGRATIONS).await.unwrap();
+	rollback_stored_ground_photos(&db).await;
 	assert_eq!(contents().await, Vec::<GroundCapture>::new());
 	assert_eq!(
 		client.get(&image_url).send().await.unwrap().status(),
 		StatusCode::NOT_FOUND
 	);
+}
+
+async fn rollback_stored_ground_photos(db: &Db) {
+	use plumb_atlas::schema::AtlasCoverage;
+	db.rollback(MIGRATIONS, 1).await.unwrap();
+	assert_eq!(AtlasTile::query().count(db).await.unwrap(), 0);
+	let retained_coverage = AtlasCoverage::query().all(db).await.unwrap();
+	assert_eq!(retained_coverage.len(), 1);
+	assert_eq!(retained_coverage[0].layer, "sentinel-test-other-layer");
+	db.migrate(MIGRATIONS).await.unwrap();
 }
 
 async fn record_photo_test_coverage(
