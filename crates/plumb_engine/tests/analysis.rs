@@ -398,7 +398,10 @@ fn robustness_can_sample_a_numerical_instrument() {
 // ---- re-planned steering ---------------------------------------------------------------------
 
 #[test]
-fn a_break_point_on_thrust_reflects_what_the_vehicle_could_do_not_a_plan_tuned_for_the_nominal() {
+fn a_weak_first_stage_breaks_only_where_it_cannot_leave_the_pad_whatever_the_steering() {
+	// Thrust changes how much speed gravity takes, but no steering plan can prove that loss, so a
+	// missed orbit with enough propellant energy is Can't tell. The one thing thrust alone settles is
+	// liftoff: below a thrust-to-weight of 1 the vehicle never leaves the pad, re-planned or not.
 	let ship = plumb_engine::vehicles::starship_v3();
 	let base = ship.inputs_for(InstrumentId::LaunchAscent);
 	let find = |search: f64| {
@@ -412,17 +415,39 @@ fn a_break_point_on_thrust_reflects_what_the_vehicle_could_do_not_a_plan_tuned_f
 		})
 		.unwrap()
 		.below
-		.expect("a weak enough first stage cannot reach orbit")
-		.value
+		.expect("a weak enough first stage cannot lift off")
 	};
 	let fixed = find(0.0);
 	let replanned = find(1.0);
-	// With a plan that is re-made for the pushed thrust the vehicle tolerates a much larger fall.
 	assert!(
-		replanned < 0.85 * fixed,
-		"re-planned {replanned} N against fixed {fixed} N"
+		(replanned.value / fixed.value - 1.0).abs() < 0.01,
+		"re-planned {} N against fixed {} N",
+		replanned.value,
+		fixed.value
 	);
-	assert!(replanned > 40.0e6, "but it is not free: {replanned} N");
+	let at = |thrust: f64| {
+		evaluate(
+			InstrumentId::LaunchAscent,
+			&base
+				.clone()
+				.with("steering_search", 1.0)
+				.with("stage1_thrust_vac", thrust),
+		)
+		.unwrap()
+	};
+	let broken = at(replanned.value);
+	assert_eq!(broken.verdict, Verdict::Breaks, "{}", broken.summary);
+	let tw = broken.fact("liftoff_thrust_to_weight").unwrap().value;
+	assert!(
+		tw < 1.0 && tw > 0.98,
+		"thrust-to-weight {tw} at the crossing"
+	);
+	assert!(
+		broken.summary.contains("cannot lift itself off the pad"),
+		"{}",
+		broken.summary
+	);
+	assert_ne!(at(replanned.value_before).verdict, Verdict::Breaks);
 }
 
 #[test]
