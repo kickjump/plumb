@@ -162,7 +162,7 @@ mod native {
 		seconds: i64,
 	) -> Result<(), Box<dyn Error>> {
 		if let Some(atlas) = &options.atlas {
-			if !options.sketch && !options.no_ground {
+			if options.style == PlaceStyle::Plain && !options.no_ground {
 				globe.enable_compact_imagery();
 				if globe.camera().position().altitude < 160_000.0 {
 					let capture_at = options
@@ -174,12 +174,12 @@ mod native {
 					load_ground(globe, atlas, centre, capture_at)?;
 				}
 			}
-			if options.computed_shadows {
-				globe.set_ground_lighting(GroundLighting::ComputedShadows);
+			if options.ground_lighting == GroundLighting::ComputedShadows {
+				globe.set_ground_lighting(options.ground_lighting);
 			}
 			load_place(globe, atlas)?;
-			if options.sketch {
-				globe.set_place_style(PlaceStyle::Sketch);
+			if options.style == PlaceStyle::Sketch {
+				globe.set_place_style(options.style);
 			}
 			println!("Atlas coverage: {:?}", globe.place_coverage_at(centre));
 		}
@@ -225,9 +225,9 @@ mod native {
 		scene: Option<String>,
 		atlas: Option<String>,
 		imagery: bool,
-		sketch: bool,
 		no_ground: bool,
-		computed_shadows: bool,
+		style: PlaceStyle,
+		ground_lighting: GroundLighting,
 		capture_at: Option<String>,
 	}
 
@@ -243,9 +243,9 @@ mod native {
 			} else {
 				match arg.as_str() {
 					"--imagery" => options.imagery = true,
-					"--sketch" => options.sketch = true,
+					"--sketch" => options.style = PlaceStyle::Sketch,
 					"--no-ground" => options.no_ground = true,
-					"--computed-shadows" => options.computed_shadows = true,
+					"--computed-shadows" => options.ground_lighting = GroundLighting::ComputedShadows,
 					_ => options.positional.push(arg),
 				}
 			}
