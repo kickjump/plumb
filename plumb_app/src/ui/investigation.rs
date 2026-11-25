@@ -75,6 +75,17 @@ pub fn Title(text: String) -> Element {
 
 #[component]
 pub fn ClaimTitle(text: String) -> Element {
+	// One native heading avoids assembling two sets of outlines for long claims.
+	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	return Text(text)
+		.role(leptoskit::native::Role::Heading)
+		.aria_level(1)
+		.class(classes(&[
+			"text-lg min-[760px]:text-xl",
+			Weight::Semibold.class(),
+			Tone::Ink.class(),
+		]));
+	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 	View()
 		.child(lettering::heading(text.clone(), 17, 1).class("min-[760px]:hidden"))
 		.child(lettering::heading(text, 23, 1).class("hidden min-[760px]:flex"))
