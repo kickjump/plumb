@@ -51,7 +51,7 @@ pub struct CaseWalkthroughAudio {
 }
 
 /// A job currently held by an account.
-#[table(name = "walkthrough_narration_leases")]
+#[table(name = "walkthrough_narration_leases", on_account_merge = keep_survivor)]
 pub struct NarrationLease {
 	pub id: Id<NarrationLease>,
 	/// Account running the job.
