@@ -144,8 +144,9 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let physical = place.origin.xyz + local;
     let ground = in.material == 0u;
     let sketch = place.parameters.z > 0.5;
+    let photo_ground = ground && !sketch && frame.photo.x > 0.0;
     var photo = vec4f(0.0);
-    if ground && !sketch && frame.photo.x > 0.0 {
+    if photo_ground {
         photo = ground_photograph(geographic_angles(physical));
         // Opaque photo pixels need no modeled reflectance, horizon light or shadow lookup.
         if photo.a >= 0.999 && place.parameters.x >= 0.58 && in.opacity >= 0.999
@@ -169,7 +170,7 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     // stripes from the coarse DEM. Keep flat-ground shadow measurements unbiased.
     let relief_bias = select(0.0, place.origin.w * smoothstep(0.025, 0.24, 1.0 - dot(normal, up)), ground);
     var shadow = 1.0;
-    if photo.a < 0.999 || frame.photo.w > 0.5 {
+    if !photo_ground || frame.photo.w > 0.5 {
         shadow = light_at(local + normal * relief_bias, direct);
     }
     let old = ground || present(in.interval, place.times.zw);
@@ -185,9 +186,11 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let removed = comparing && before && !now;
     let added = comparing && !before && now;
     let visibility = mix(f32(old || (comparing && before)), f32(now || removed), place.parameters.y);
-    let boundary = select(1.0, max(in.opacity, 1.0 - shadow), ground && !sketch);
+    // A computed shadow cannot extend the terrain patch beyond its feathered edge.
+    let ground_boundary = select(max(in.opacity, 1.0 - shadow), in.opacity, photo_ground);
+    let boundary = select(1.0, ground_boundary, ground && !sketch);
     let ground_blend = smoothstep(0.0, 0.58, place.parameters.x);
-    let opacity = select(place.parameters.x, ground_blend, ground && !sketch && frame.photo.x > 0.0);
+    let opacity = select(place.parameters.x, ground_blend, photo_ground);
     let alpha = opacity * visibility * boundary;
     let inked = select(0.0, 1.0 - smoothstep(edge * 0.25, edge * 1.35 + 0.0001, 1.0 - in.local_up.w),
         in.material > 0u && in.local_up.w > 0.0 && in.local_up.w <= 1.0);
