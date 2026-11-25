@@ -11,6 +11,8 @@ use leptoskit_skribble::colorway::Rgba;
 use leptoskit_skribble::ink::layer;
 use leptoskit_skribble::skribble_core::Canvas;
 use leptoskit_skribble::skribble_core::Ink;
+use leptoskit_skribble::skribble_core::InkDrawing;
+use leptoskit_skribble::skribble_core::InkScaling;
 use leptoskit_skribble::skribble_core::InkShape;
 
 use super::theme::Token;
@@ -162,8 +164,6 @@ pub fn ellipse(width: f64, height: f64, pen: Tone, fill: Option<Tone>, seed: i64
 
 pub fn dashed_slip() -> Element {
 	cached("dashed-slip".into(), || {
-		use leptoskit_skribble::skribble_core::InkDrawing;
-		use leptoskit_skribble::skribble_core::InkScaling;
 		let mut drawing = InkDrawing::new(420.0, 150.0, InkScaling::Stretch);
 		let mut path = String::new();
 		for x in (4..414).step_by(11) {
@@ -193,8 +193,6 @@ pub fn rod(seed: i64, width: f64) -> Element {
 }
 
 pub fn pin_stem([offset_x, offset_y]: [f64; 2]) -> Element {
-	use leptoskit_skribble::skribble_core::InkDrawing;
-	use leptoskit_skribble::skribble_core::InkScaling;
 	let width = 32.0 + offset_x.abs();
 	let left = -offset_x.max(0.0);
 	let peg = 16.0 - left;
@@ -216,4 +214,26 @@ pub fn pin_stem([offset_x, offset_y]: [f64; 2]) -> Element {
 			))
 			.child(layer(&drawing)),
 	)
+}
+
+pub fn unverified_disc() -> Element {
+	cached("unverified-disc".into(), || {
+		let mut drawing = InkDrawing::new(32.0, 32.0, InkScaling::Fit);
+		drawing.push_fill(
+			"M16 2A14 14 0 0 1 16 30A14 14 0 0 1 16 2Z".into(),
+			THEME.paper(),
+		);
+		let path = (0..8)
+			.map(|index| {
+				let at = |step: f64| {
+					let angle = (f64::from(index) + step) * std::f64::consts::FRAC_PI_4;
+					let (sin, cos) = angle.sin_cos();
+					format!("{:.2} {:.2}", 16.0 + 14.0 * cos, 16.0 + 14.0 * sin)
+				};
+				format!("M{}A14 14 0 0 1 {}", at(0.0), at(0.64))
+			})
+			.collect();
+		drawing.push_stroke(path, THEME.ink(), NOTE);
+		layer(&drawing)
+	})
 }

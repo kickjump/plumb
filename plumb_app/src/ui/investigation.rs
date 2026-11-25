@@ -170,21 +170,24 @@ pub fn MapPin(
 	let claim = label.bytes().all(|byte| byte.is_ascii_digit());
 	let seed = ink::seed(&id);
 	let marker = if claim {
-		let fill = if verdict == Verdict::CantTell {
-			ink::THEME.paper()
+		let (disc, label_ink) = if verdict == Verdict::CantTell {
+			(ink::unverified_disc(), color::INK)
 		} else {
-			ink::tone(verdict::style(verdict).wash)
+			(
+				ink::ellipse(
+					32.0,
+					32.0,
+					ink::tone(color::SLATE),
+					Some(ink::tone(verdict::style(verdict).wash)),
+					seed,
+				),
+				color::SWIPE_INK,
+			)
 		};
 		View()
 			.class("relative w-8 h-8 items-center justify-center")
-			.child(ink::ellipse(
-				32.0,
-				32.0,
-				ink::tone(color::SLATE),
-				Some(fill),
-				seed,
-			))
-			.child(lettering::lettering(label, 17, color::SWIPE_INK))
+			.child(disc)
+			.child(lettering::lettering(label, 17, label_ink))
 	} else {
 		View()
 			.class("relative min-h-8 items-center justify-center px-3")
