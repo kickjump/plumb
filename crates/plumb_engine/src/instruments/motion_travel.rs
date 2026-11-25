@@ -39,6 +39,12 @@ use crate::math::ln;
 use crate::unit::Unit;
 use crate::unit::pct;
 
+/// The ceilings are records, which fall: marathon records, for example, have been lowered by about
+/// half a percent at a time. A performance equal to a record is real, and the figures in the
+/// tables are rounded, so the ceiling is the record plus this allowance (1%). Without it, running
+/// the world record itself would come out as "Breaks".
+pub const RECORD_HEADROOM: f64 = 1.01;
+
 /// How much longer than the straight line an aircraft's route is.
 pub const AIR_ROUTE_FACTOR: f64 = 1.05;
 
@@ -146,7 +152,7 @@ impl Mode {
 	/// Best average speed this mode can hold for `duration` seconds, m/s.
 	pub fn ceiling_at(&self, duration: f64) -> f64 {
 		let table: Vec<(f64, f64)> = self.ceiling.iter().map(|&(t, v)| (ln(t), v)).collect();
-		interp(&table, ln(duration.max(1.0)))
+		interp(&table, ln(duration.max(1.0))) * RECORD_HEADROOM
 	}
 }
 
@@ -173,7 +179,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		inputs,
 		limits: vec![
 			"Real routes are not known: a single route factor stands in for them, and traffic, hills, terrain and closures are ignored.".to_owned(),
-			"Speed ceilings are the best that people have achieved or that vehicles are sold to do; most travellers are far slower, so a result near the ceiling means the claim needs an elite athlete or a record-speed vehicle.".to_owned(),
+			"Speed ceilings are the best that people have achieved (plus 1%, because records fall and the tables are rounded) or that vehicles are sold to do; most travellers are far slower, so a result near the ceiling means the claim needs an elite athlete or a record-speed vehicle.".to_owned(),
 			"Time to reach a station, an airport or a vehicle is only counted if you enter it as time spent not moving.".to_owned(),
 			"Mixed journeys (run, then ride) are not modelled: pick the one kind that does the most of it.".to_owned(),
 			"Acceleration, braking and fatigue beyond the duration-based ceiling are ignored.".to_owned(),
