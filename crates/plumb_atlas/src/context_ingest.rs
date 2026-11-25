@@ -102,11 +102,12 @@ use crate::wikipedia::wikipedia_source_record;
 /// Coverage layer prefix for all event collections.
 pub const LAYER_EVENTS_PREFIX: &str = "events/v2/";
 
+// Earlier layers did not prove that the responses reached the recorded end.
 /// Coverage layer for unfiltered USGS earthquake collections.
-pub const LAYER_EVENTS_USGS: &str = "events/v2/usgs-earthquakes";
+pub const LAYER_EVENTS_USGS: &str = "events/v2/usgs-earthquakes/fetch-bounded";
 
 /// Coverage layer for NASA EONET natural event collections.
-pub const LAYER_EVENTS_EONET: &str = "events/v2/nasa-eonet";
+pub const LAYER_EVENTS_EONET: &str = "events/v2/nasa-eonet/fetch-bounded";
 
 /// Coverage layer for Wikipedia Current Events collections.
 pub const LAYER_EVENTS_WIKIPEDIA: &str = "events/v2/wikipedia-current-events";
@@ -710,7 +711,12 @@ pub fn validate_news_query(raw: &str) -> Result<String, String> {
 	Ok(key)
 }
 
-/// Collects earthquakes from USGS FDSNWS for `[from, to]` (with optional
+fn observed_through(to: DateTime<Utc>, fetched_at: DateTime<Utc>) -> DateTime<Utc> {
+	DateTime::from_timestamp_millis(to.min(fetched_at).timestamp_millis())
+		.expect("UTC date has a millisecond representation")
+}
+
+/// Collects earthquakes from USGS FDSNWS for the elapsed part of `[from, to]` (with optional
 /// `min_magnitude` and `area` filter), then publishes all events and the
 /// completed coverage record atomically in one transaction.
 ///
@@ -731,16 +737,20 @@ pub async fn ingest_usgs_events(
 	{
 		return Err("USGS requires a finite minimum magnitude and, for a radius search, coordinates to six decimals and a radius of 0.1–20,001.6 km to three decimals".to_owned());
 	}
+	let request_end = observed_through(to, Utc::now());
+	if request_end < from {
+		return Ok(0);
+	}
 	let mut offset = 1_u32;
 	let mut batches: Vec<(Vec<crate::usgs::ParsedUsgsEvent>, DateTime<Utc>)> = Vec::new();
-	let mut earliest: Option<DateTime<Utc>> = None;
+	let mut covered_through = request_end;
 	let mut seen = BTreeSet::new();
 
 	loop {
 		let url = build_usgs_query_url(
 			&runtime.usgs_url,
 			from,
-			to,
+			request_end,
 			min_magnitude,
 			area,
 			USGS_MAX_PAGE_LIMIT,
@@ -757,6 +767,7 @@ pub async fn ingest_usgs_events(
 			status => return Err(format!("Unexpected USGS HTTP status {status}")),
 		};
 		let page_len = parsed.len();
+		covered_through = observed_through(covered_through, resp.fetched_at);
 
 		for ev in &parsed {
 			if !seen.insert(ev.source_event_id.clone()) {
@@ -765,7 +776,6 @@ pub async fn ingest_usgs_events(
 						.to_owned(),
 				);
 			}
-			earliest = Some(earliest.map_or(ev.occurred_at, |p| p.min(ev.occurred_at)));
 		}
 		batches.push((parsed, resp.fetched_at));
 
@@ -776,13 +786,21 @@ pub async fn ingest_usgs_events(
 			.checked_add(USGS_MAX_PAGE_LIMIT)
 			.ok_or_else(|| "USGS offset overflow; collect a shorter window".to_owned())?;
 	}
+	if covered_through < from {
+		return Ok(0);
+	}
 
 	let source = ensure_builtin_source(db, SOURCE_USGS_EARTHQUAKES).await?;
 	let tx = db.begin().await.map_err(|e| e.to_string())?;
 	let mut total_written = 0_u64;
+	let mut earliest: Option<DateTime<Utc>> = None;
 
 	for (parsed, fetched_at) in batches {
-		for ev in parsed {
+		for ev in parsed
+			.into_iter()
+			.filter(|event| (from..=covered_through).contains(&event.occurred_at))
+		{
+			earliest = Some(earliest.map_or(ev.occurred_at, |p| p.min(ev.occurred_at)));
 			upsert_event(
 				&tx,
 				source.id,
@@ -821,7 +839,7 @@ pub async fn ingest_usgs_events(
 		&layer,
 		bbox,
 		Some(from),
-		Some(to),
+		Some(covered_through),
 		earliest,
 		"complete",
 		total_written as i64,
@@ -841,12 +859,12 @@ fn usgs_coverage_note(
 	match (min_magnitude, area) {
 		(Some(m), Some(a)) => {
 			format!(
-				"USGS earthquakes (M >= {m:.1}) within {:.0} km of ({:.2}, {:.2}); {total_written} stored.",
+				"USGS earthquakes (M >= {m}) within {:.0} km of ({:.2}, {:.2}); {total_written} stored.",
 				a.radius_km, a.lat, a.lon
 			)
 		}
 		(Some(m), None) => {
-			format!("USGS earthquakes worldwide (M >= {m:.1}); {total_written} stored.")
+			format!("USGS earthquakes worldwide (M >= {m}); {total_written} stored.")
 		}
 		(None, Some(a)) => {
 			format!(
@@ -858,7 +876,7 @@ fn usgs_coverage_note(
 	}
 }
 
-/// Collects natural events from NASA EONET v3 for `[from, to]`, then publishes
+/// Collects natural events from NASA EONET v3 for the elapsed part of `[from, to]`, then publishes
 /// all events and the completed coverage record atomically in one transaction.
 ///
 /// # Errors
@@ -871,7 +889,11 @@ pub async fn ingest_eonet_events(
 	to: DateTime<Utc>,
 ) -> Result<u64, String> {
 	validate_context_window(from, to)?;
-	let url = build_eonet_query_url(&runtime.eonet_url, from, to, EONET_PAGE_LIMIT)?;
+	let request_end = observed_through(to, Utc::now());
+	if request_end < from {
+		return Ok(0);
+	}
+	let url = build_eonet_query_url(&runtime.eonet_url, from, request_end, EONET_PAGE_LIMIT)?;
 	let resp = runtime
 		.http
 		.get_cached(&url)
@@ -880,8 +902,12 @@ pub async fn ingest_eonet_events(
 	if resp.status != 200 {
 		return Err(format!("Unexpected EONET HTTP status {}", resp.status));
 	}
-	let parsed = parse_eonet_json(&resp.body, from, to)?;
 	let fetched_at = resp.fetched_at;
+	let covered_through = observed_through(request_end, fetched_at);
+	if covered_through < from {
+		return Ok(0);
+	}
+	let parsed = parse_eonet_json(&resp.body, from, covered_through)?;
 	let earliest = parsed.iter().map(|e| e.occurred_at).min();
 
 	let source = ensure_builtin_source(db, SOURCE_NASA_EONET).await?;
@@ -920,7 +946,7 @@ pub async fn ingest_eonet_events(
 		LAYER_EVENTS_EONET,
 		world_bbox(),
 		Some(from),
-		Some(to),
+		Some(covered_through),
 		earliest,
 		"complete",
 		written as i64,

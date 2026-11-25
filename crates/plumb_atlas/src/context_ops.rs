@@ -120,6 +120,14 @@ pub async fn events_nearby(
 		radius_km,
 	};
 	let revision = context_revision(cx.db()).await?;
+	if after
+		.as_ref()
+		.is_some_and(|cursor| cursor.revision != revision)
+	{
+		return Err(rpc::Error::invalid(
+			"Atlas collection changed. Restart from the first page.",
+		));
+	}
 	let coverage = evaluate_events_coverage(cx.db(), from, to, Some(area), source, min_magnitude)
 		.await
 		.map_err(rpc::Error::server)?;
@@ -175,6 +183,7 @@ pub async fn events_nearby(
 			distance_m: distance.0,
 			indexed_at: row.occurred_at,
 			event_key: row.event_key.clone(),
+			revision,
 		}
 	});
 
@@ -373,6 +382,14 @@ pub async fn stored_news_for_query(
 	validate_window(from, to)?;
 	let query_key = validate_news_query(&query).map_err(rpc::Error::invalid)?;
 	let revision = context_revision(cx.db()).await?;
+	if after
+		.as_ref()
+		.is_some_and(|cursor| cursor.revision != revision)
+	{
+		return Err(rpc::Error::invalid(
+			"Atlas collection changed. Restart from the first page.",
+		));
+	}
 	let coverage = evaluate_news_coverage(cx.db(), &query_key, from, to)
 		.await
 		.map_err(rpc::Error::server)?;
@@ -401,6 +418,7 @@ pub async fn stored_news_for_query(
 		NewsCursor {
 			first_seen_at: row.first_seen_at,
 			item_key: row.item_key.clone(),
+			revision,
 		}
 	});
 

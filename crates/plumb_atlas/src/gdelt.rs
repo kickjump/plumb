@@ -7,8 +7,9 @@
 //! - The atlas spaces requests by at least ten seconds and stops on HTTP 429.
 //! - Each `ArtList` response returns at most **250 articles** (`maxrecords=250`).
 //!   The collector splits saturated slices or reports that coverage is incomplete.
-//! - GDELT DOC 2.0 covers a rolling ~3-month search window; older queries return
-//!   empty sets.
+//! - GDELT DOC 2.0 covers a rolling ~3-month search window. Only an explicit
+//!   `articles: []` certifies an empty slice. This shape is covered by a test
+//!   response, and the live no-match envelope has not been verified.
 //! - We store only article URL, title, publisher domain, country, language, and
 //!   timestamps — never full article text.
 

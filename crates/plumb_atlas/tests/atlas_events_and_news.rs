@@ -376,6 +376,12 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 			"registration must reject {kind}"
 		);
 	}
+	for slug in [" GDELT-DOC-2", "gdelt-doc-2 ", " USGS-EARTHQUAKES"] {
+		source.slug = slug.to_owned();
+		let (status, _) =
+			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
+		assert!((400..500).contains(&status), "{slug}");
+	}
 }
 
 #[tokio::test]
@@ -652,7 +658,7 @@ async fn events_window_boundaries_antimeridian_pagination_and_coverage_honesty()
 		.await
 		.expect("first events ingest");
 	assert_eq!(summary1.steps_executed, 3);
-	assert_eq!(summary1.by_source[SOURCE_USGS_EARTHQUAKES], 5);
+	assert_eq!(summary1.by_source[SOURCE_USGS_EARTHQUAKES], 3);
 	assert_eq!(summary1.by_source[SOURCE_NASA_EONET], 4);
 	assert!(summary1.by_source[SOURCE_WIKIPEDIA_CURRENT_EVENTS] >= 4);
 	let total_rows = AtlasEvent::query().count(&db).await.unwrap();
@@ -676,6 +682,38 @@ async fn events_window_boundaries_antimeridian_pagination_and_coverage_honesty()
 	// 4. Antimeridian + exact window boundary, empty-collected, partial coverage, pagination, timeline.
 	verify_antimeridian_and_coverage_edges(service_addr, from, to).await;
 	verify_gaza_area_pagination_and_timeline(service_addr, from, to).await;
+
+	let bbox = json!({"west": -150.0, "south": 0.0, "east": -149.0, "north": 1.0});
+	let (status, body) = rpc_post(service_addr, "coverage_for_area", json!({"bbox": bbox})).await;
+	assert_eq!(status, 200, "{body}");
+	assert_eq!(
+		serde_json::from_str::<Value>(&body).unwrap()["entries"],
+		json!([])
+	);
+	let (status, body) =
+		rpc_post(service_addr, "attribution_for_area", json!({"bbox": bbox})).await;
+	assert_eq!(status, 200, "{body}");
+	assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!([]));
+
+	let mut runtime = runtime;
+	runtime.http = runtime.http.refreshing_gets();
+	let refreshed = ingest_events_window(&db, &runtime, from, to, None, None, None)
+		.await
+		.unwrap();
+	assert!(
+		refreshed.source_errors.is_empty(),
+		"{:?}",
+		refreshed.source_errors
+	);
+	assert_eq!(mock_state.usgs_hits.load(Ordering::SeqCst), usgs_hits_1 + 1);
+	assert_eq!(
+		mock_state.eonet_hits.load(Ordering::SeqCst),
+		eonet_hits_1 + 1
+	);
+	assert_eq!(
+		mock_state.wiki_portal_hits.load(Ordering::SeqCst),
+		wiki_hits_1 + 1
+	);
 }
 
 async fn verify_antimeridian_and_coverage_edges(
@@ -916,6 +954,7 @@ async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() 
 	let first: NewsPage = serde_json::from_str(&body).unwrap();
 	assert!(first.has_more);
 	assert!(first.items.iter().all(|item| item.published_at.is_none()));
+	let cursor = first.next.clone();
 	insert_link(&db, "https://new.test/after-page-one", to).await;
 
 	let (status, body) = rpc_post(
@@ -935,6 +974,17 @@ async fn deliberate_news_collection_leaves_queries_read_only_and_pages_stable() 
 			.all(|item| second.items.iter().all(|other| item.url != other.url))
 	);
 	assert_eq!(mock_state.gdelt_hits.load(Ordering::SeqCst), 2);
+	ingest_news_window(&db, &runtime, "Another story", from, to, true)
+		.await
+		.unwrap();
+	let (status, body) = rpc_post(
+		service_addr,
+		"stored_news_for_query",
+		json!({ "query": "Starship", "from": from, "to": to, "after": cursor }),
+	)
+	.await;
+	assert_eq!(status, 400, "{body}");
+	assert!(body.contains("Restart from the first page"), "{body}");
 
 	let _ = NewsSummaryOp {
 		query: "Starship".to_owned(),
@@ -1301,20 +1351,15 @@ async fn recorded_only_collection_does_not_open_a_connection_on_a_cache_miss() {
 
 #[test]
 fn incomplete_headlines_do_not_create_confident_reprint_matches() {
-	let items: Vec<_> = [
-		"",
-		"12345",
-		"没有明确时间的报道称火箭起飞",
-		"Starship launch after twelve prior tests…",
-	]
-	.into_iter()
-	.flat_map(|title| {
-		[
-			make_news_item("https://a.test", title, "a.test", "2026-11-13T00:00:00Z"),
-			make_news_item("https://b.test", title, "b.test", "2026-11-13T00:00:00Z"),
-		]
-	})
-	.collect();
+	let items: Vec<_> = ["", "12345", "Starship launch after twelve prior tests…"]
+		.into_iter()
+		.flat_map(|title| {
+			[
+				make_news_item("https://a.test", title, "a.test", "2026-11-13T00:00:00Z"),
+				make_news_item("https://b.test", title, "b.test", "2026-11-13T00:00:00Z"),
+			]
+		})
+		.collect();
 	assert_eq!(cluster_near_copies(&items).len(), items.len());
 }
 
@@ -1367,6 +1412,26 @@ async fn continuous_event_catalogues_cover_only_the_elapsed_prefix() {
 		.unwrap();
 		assert_eq!(suffix.status, CoverageStatus::NotCollected, "{source}");
 	}
+
+	let requests = runtime.http.network_request_count();
+	let future = ingest_events_window(
+		&db,
+		&runtime,
+		tomorrow,
+		tomorrow,
+		None,
+		None,
+		Some(&sources),
+	)
+	.await
+	.unwrap();
+	assert!(
+		future.source_errors.is_empty(),
+		"{:?}",
+		future.source_errors
+	);
+	assert_eq!(future.events_written, 0);
+	assert_eq!(runtime.http.network_request_count(), requests);
 }
 
 #[test]
@@ -1374,6 +1439,7 @@ fn exact_reprints_survive_unrelated_headlines_including_short_titles() {
 	for title in [
 		"Starship launches",
 		"SpaceX launches Starship Flight 15 over South Texas",
+		"没有明确时间的报道称火箭起飞",
 	] {
 		let pair = [
 			make_news_item(
@@ -1405,8 +1471,49 @@ fn exact_reprints_survive_unrelated_headlines_including_short_titles() {
 			.find(|group| group.canonical_title == title)
 			.unwrap();
 		assert_eq!(reprints.item_count, 2, "{title}");
-		assert_eq!(&cluster_near_copies(&pair), &vec![reprints.clone()]);
+		assert_eq!(
+			cluster_near_copies(&pair).as_slice(),
+			std::slice::from_ref(reprints)
+		);
 	}
+}
+
+#[test]
+fn news_summary_discloses_when_fuzzy_candidates_are_skipped() {
+	use plumb_atlas::events::evaluate_window_coverage;
+	use plumb_atlas::events::summarize_news_items;
+
+	let at = "2026-11-13T00:00:00Z";
+	let items: Vec<_> = (b'a'..=b'z')
+		.flat_map(|letter| {
+			(b'a'..=b'c').map(move |suffix| {
+				let word = format!("z{}{}", char::from(letter), char::from(suffix));
+				make_news_item(
+					&format!("https://example.test/{word}"),
+					&format!("Anchor {word} ze{word} zy{word} zz{word}"),
+					"example.test",
+					at,
+				)
+			})
+		})
+		.collect();
+	let coverage = evaluate_window_coverage(ts(at), ts(at), Vec::new());
+	let summary = summarize_news_items(
+		"subject",
+		ts(at),
+		ts(at),
+		&items,
+		items.len() as u64,
+		Vec::new(),
+		coverage,
+	);
+	assert_eq!(summary.distinct_group_count, items.len() as u64);
+	assert!(summary.fuzzy_search_capped);
+	assert!(
+		summary
+			.grouping_caveat
+			.contains("may leave reprints in separate clusters")
+	);
 }
 
 #[tokio::test]

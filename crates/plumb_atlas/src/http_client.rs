@@ -171,6 +171,7 @@ pub struct PoliteHttpClient {
 	client: Client,
 	config: HttpClientConfig,
 	offline: bool,
+	refresh_cached_gets: bool,
 	host_semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
 	host_min_intervals: Arc<Mutex<HashMap<String, Duration>>>,
 	host_last_attempt: HostLastAttemptMap,
@@ -216,6 +217,7 @@ impl PoliteHttpClient {
 			client,
 			config,
 			offline: false,
+			refresh_cached_gets: false,
 			host_semaphores: Arc::new(Mutex::new(HashMap::new())),
 			host_min_intervals: Arc::new(Mutex::new(HashMap::new())),
 			host_last_attempt: Arc::new(Mutex::new(HashMap::new())),
@@ -263,6 +265,13 @@ impl PoliteHttpClient {
 		self
 	}
 
+	/// Refreshes responses requested via [`Self::get_cached`] and replaces their raw cache entries.
+	#[must_use]
+	pub fn refreshing_gets(mut self) -> Self {
+		self.refresh_cached_gets = true;
+		self
+	}
+
 	/// Returns the number of actual outbound network attempts issued by this client instance.
 	pub fn network_request_count(&self) -> u64 {
 		self.network_requests.load(Ordering::Relaxed)
@@ -275,8 +284,15 @@ impl PoliteHttpClient {
 	/// Returns [`HttpError`] on invalid URL, cache I/O failure, non-2xx status,
 	/// or exhausted retries.
 	pub async fn get_cached(&self, url: &str) -> Result<CachedHttpResponse, HttpError> {
-		self.fetch_cached(Method::GET, url, None, None, None, true)
-			.await
+		self.fetch_cached(
+			Method::GET,
+			url,
+			None,
+			None,
+			None,
+			!self.refresh_cached_gets,
+		)
+		.await
 	}
 
 	/// Fetches a `GET` URL while enforcing an upper bound (`max_bytes`) on the

@@ -46,6 +46,50 @@ pub async fn dispatch(
 	db_path: &Path,
 	flags: &BTreeMap<String, String>,
 ) -> Result<bool, String> {
+	let allowed: &[&str] = match subcommand {
+		"collect-events" => {
+			&[
+				"lat",
+				"lon",
+				"radius-km",
+				"min-mag",
+				"sources",
+				"offline",
+				"force",
+			]
+		}
+		"events" => {
+			&[
+				"lat",
+				"lon",
+				"radius-km",
+				"kinds",
+				"source",
+				"min-mag",
+				"order",
+				"limit",
+				"offset",
+			]
+		}
+		"event-timeline" => &["lat", "lon", "radius-km", "kinds", "source", "min-mag"],
+		"collect-news" => &["query", "offline", "force"],
+		"news" => &["query", "limit", "offset"],
+		"news-summary" => &["query", "top"],
+		_ => return Ok(false),
+	};
+	for flag in flags.keys() {
+		if !matches!(flag.as_str(), "from" | "to" | "db") && !allowed.contains(&flag.as_str()) {
+			return Err(format!(
+				"unknown option `--{flag}` for `atlas {subcommand}`"
+			));
+		}
+	}
+	if parse_bool_flag(flags, "force") && parse_bool_flag(flags, "offline") {
+		return Err(
+			"`--force` requires fetching and cannot be combined with `--offline`".to_owned(),
+		);
+	}
+
 	match subcommand {
 		"collect-events" => cmd_collect_events(db, db_path, flags).await.map(|()| true),
 		"events" => cmd_events(db, db_path, flags).await.map(|()| true),
@@ -79,6 +123,8 @@ async fn cmd_collect_events(
 	let mut runtime = ContextRuntime::new_default()?;
 	if parse_bool_flag(flags, "offline") {
 		runtime.http = runtime.http.offline();
+	} else if parse_bool_flag(flags, "force") {
+		runtime.http = runtime.http.refreshing_gets();
 	}
 	let started = Instant::now();
 	let summary = ingest_events_window(
@@ -542,11 +588,8 @@ async fn cmd_news_summary(
 	);
 	println!("  {}", summary.epistemic_note);
 	println!("  {}", summary.grouping_caveat);
-	if summary.summarized_item_count < summary.raw_item_count {
-		println!(
-			"  Domain, daily and headline breakdowns use the first {} indexed links.",
-			summary.summarized_item_count
-		);
+	if let Some(note) = &summary.breakdown_note {
+		println!("  {note}");
 	}
 	print_coverage(&summary.coverage);
 	println!("  Indexed links by first-seen UTC date");
@@ -576,12 +619,20 @@ fn print_coverage(coverage: &WindowCoverage) {
 	for (source, status) in &coverage.by_source {
 		println!("    {source}: {status:?}");
 	}
-	for entry in coverage
-		.entries
-		.iter()
-		.filter(|entry| entry.status != "complete")
-	{
-		if let Some(notes) = &entry.notes {
+	for entry in &coverage.entries {
+		if entry.status == "complete" {
+			if coverage.by_source.get(&entry.source_slug)
+				== Some(&plumb_atlas::events::CoverageStatus::Partial)
+				&& let (Some(from), Some(to)) = (entry.time_start, entry.time_end)
+			{
+				println!(
+					"    {}: collected {} through {}",
+					entry.source_slug,
+					from.to_rfc3339(),
+					to.to_rfc3339()
+				);
+			}
+		} else if let Some(notes) = &entry.notes {
 			println!("    {}: {notes}", entry.source_slug);
 		}
 	}

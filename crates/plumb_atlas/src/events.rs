@@ -1,6 +1,7 @@
 //! Client-safe shared types and deterministic helpers for world events, news
 //! coverage, coverage honesty, and near-copy grouping.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -35,7 +36,7 @@ pub const NEWS_QUERY_MAX_CHARS: usize = 120;
 /// Maximum number of rows used for summary breakdowns and headline grouping.
 pub const NEWS_SUMMARY_MAX_ROWS: u64 = 2_000;
 
-const MAX_GROUP_ANCHORS: usize = 64;
+const MAX_FUZZY_ANCHORS: usize = 64;
 
 /// Maximum upstream HTTP response size (bytes) accepted for one news API page (4 MiB).
 pub const NEWS_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -47,7 +48,7 @@ pub const MAX_NEWS_EXCERPT_CHARS: usize = 400;
 pub const NEWS_EPISTEMIC_NOTE: &str = "Counts are unique links returned by the GDELT index for this query. Publication totals and times are unknown. First seen records when the index found a link. These records establish neither event occurrence nor independent reporting. Coverage gaps can omit matching links.";
 
 /// Standard explanation of the heuristic near-copy grouping and its blind spots.
-pub const NEWS_GROUPING_CAVEAT: &str = "Headline clusters are heuristic. Each item is compared with up to 64 recent cluster anchors within 48 hours using title, significant words, numbers and outcome terms. It can miss translated reprints and rewritten wire stories, and can merge distinct developments with similar headlines.";
+pub const NEWS_GROUPING_CAVEAT: &str = "Headline clusters are heuristic. Exact normalized titles are grouped within 48 hours. Fuzzy matching checks up to 64 candidate anchors with compatible words, numbers and outcomes. It can miss translated reprints and rewritten wire stories, and can merge distinct developments with similar headlines.";
 
 /// Calendar and point meanings for combined event queries.
 pub const EVENT_SOURCE_NOTE: &str = "USGS records earthquake origin times and epicentres. EONET records each dated observation and its representative hazard point. Wikipedia records UTC listing days and, when unambiguous, linked-article coordinates as place hints.";
@@ -331,6 +332,8 @@ pub struct EventCursor {
 	pub indexed_at: DateTime<Utc>,
 	/// Stable tie-breaker for events at the same distance and time.
 	pub event_key: String,
+	/// Collection revision of the page that issued this cursor.
+	pub revision: u64,
 }
 
 /// Position after the last indexed link in a news page.
@@ -340,6 +343,8 @@ pub struct NewsCursor {
 	pub first_seen_at: DateTime<Utc>,
 	/// Stable tie-breaker for links indexed together.
 	pub item_key: String,
+	/// Collection revision of the page that issued this cursor.
+	pub revision: u64,
 }
 
 /// Bounded, paginated response for nearby event queries.
@@ -512,15 +517,21 @@ pub struct NewsSummary {
 	pub unknown_domain_items: u64,
 	/// Number of stored links used for the domain, day and cluster breakdowns.
 	pub summarized_item_count: u64,
+	/// Last first-seen timestamp in the summarized subset when the breakdowns are capped.
+	pub summarized_through: Option<DateTime<Utc>>,
+	/// Explains which UTC days the capped breakdowns include and which counts are missing.
+	pub breakdown_note: Option<String>,
 	/// Heuristic count of distinct near-copy story groups.
 	pub distinct_group_count: u64,
 	/// Always `true`, marking `distinct_group_count` and `groups` as heuristic.
 	pub grouping_is_heuristic: bool,
 	/// Plain-language explanation of the heuristic and what it can miss.
 	pub grouping_caveat: String,
+	/// Whether the candidate limit excluded possible fuzzy matches from this summary.
+	pub fuzzy_search_capped: bool,
 	/// Epistemic notice clarifying that publication is not proof of occurrence.
 	pub epistemic_note: String,
-	/// Daily raw counts and distinct publisher counts.
+	/// First-seen UTC day counts and distinct indexed domains within the summarized subset.
 	pub days: Vec<NewsDayCount>,
 	/// Near-copy groups sorted by `item_count` descending (bounded to top 200 groups).
 	pub groups: Vec<NewsGroup>,
@@ -883,31 +894,32 @@ fn outcome_polarity(tokens: &BTreeSet<&str>) -> (bool, bool) {
 	(pos, neg)
 }
 
-/// Returns whether two news items are near-copies under the heuristic:
-/// - exact match after title normalization, or
-/// - timestamps within 48 hours AND >= 78% significant-token Jaccard overlap
-///   (at least 4 significant tokens each), with identical numeric tokens and
-///   non-conflicting outcome polarity.
-pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'static str> {
-	if (a.first_seen_at - b.first_seen_at).abs() > Duration::hours(48)
-		|| a.title.ends_with('…')
-		|| b.title.ends_with('…')
-	{
+fn matchable_news_title(item: &NewsItemRecord) -> Option<Cow<'_, str>> {
+	if item.title.ends_with('…') {
 		return None;
 	}
-	let norm_a = if a.normalized_title.is_empty() {
-		normalize_news_title_for_publisher(&a.title, Some(&a.publisher))
+	let title = if item.normalized_title.is_empty() {
+		Cow::Owned(normalize_news_title_for_publisher(
+			&item.title,
+			Some(&item.publisher),
+		))
 	} else {
-		a.normalized_title.clone()
+		Cow::Borrowed(item.normalized_title.as_str())
 	};
-	let norm_b = if b.normalized_title.is_empty() {
-		normalize_news_title_for_publisher(&b.title, Some(&b.publisher))
-	} else {
-		b.normalized_title.clone()
-	};
+	title.chars().any(char::is_alphabetic).then_some(title)
+}
 
-	if !norm_a.chars().any(char::is_alphabetic) || !norm_b.chars().any(char::is_alphabetic) {
+/// Returns whether two news items share a normalized title or a fuzzy match
+/// within 48 hours. Fuzzy matches require four significant tokens on each
+/// side, at least 78% Jaccard overlap, matching numbers and compatible outcomes.
+pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'static str> {
+	if (a.first_seen_at - b.first_seen_at).abs() > Duration::hours(48) {
 		return None;
+	}
+	let norm_a = matchable_news_title(a)?;
+	let norm_b = matchable_news_title(b)?;
+	if norm_a == norm_b {
+		return Some("exact_normalized_title");
 	}
 
 	let toks_a = significant_tokens(&norm_a);
@@ -915,9 +927,6 @@ pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'stati
 
 	if toks_a.len() < 4 || toks_b.len() < 4 {
 		return None;
-	}
-	if norm_a == norm_b {
-		return Some("exact_normalized_title");
 	}
 
 	// Never merge headlines with different numbers (e.g. "Flight 14" vs "Flight 15").
@@ -954,6 +963,7 @@ pub fn are_near_copies(a: &NewsItemRecord, b: &NewsItemRecord) -> Option<&'stati
 
 struct MutableGroup<'a> {
 	anchor: &'a NewsItemRecord,
+	match_title: Option<&'a str>,
 	items: Vec<&'a NewsItemRecord>,
 	had_fuzzy_match: bool,
 }
@@ -961,6 +971,10 @@ struct MutableGroup<'a> {
 /// Groups near-identical news items against each cluster's deterministic anchor
 /// representative (avoiding transitive chaining drift).
 pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
+	cluster_headlines(items).0
+}
+
+fn cluster_headlines(items: &[NewsItemRecord]) -> (Vec<NewsGroup>, bool) {
 	let mut ordered: Vec<&NewsItemRecord> = items.iter().collect();
 	ordered.sort_by(|a, b| {
 		a.first_seen_at
@@ -971,29 +985,9 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 			.then_with(|| a.publisher.cmp(&b.publisher))
 	});
 
-	let mut groups: Vec<MutableGroup<'_>> = Vec::new();
-
-	for item in ordered {
-		let matched = groups
-			.iter_mut()
-			.rev()
-			.take(MAX_GROUP_ANCHORS)
-			.take_while(|group| {
-				item.first_seen_at - group.anchor.first_seen_at <= Duration::hours(48)
-			})
-			.find_map(|group| are_near_copies(group.anchor, item).map(|reason| (group, reason)));
-
-		if let Some((group, reason)) = matched {
-			group.items.push(item);
-			group.had_fuzzy_match |= reason == "near_title_and_time";
-		} else {
-			groups.push(MutableGroup {
-				anchor: item,
-				items: vec![item],
-				had_fuzzy_match: false,
-			});
-		}
-	}
+	let titles: Vec<_> = ordered.iter().copied().map(matchable_news_title).collect();
+	let exact = exact_headline_groups(&ordered, &titles);
+	let (groups, fuzzy_search_capped) = merge_fuzzy_headline_groups(exact);
 
 	let mut result: Vec<NewsGroup> = groups.iter().map(finalize_news_group).collect();
 
@@ -1004,7 +998,97 @@ pub fn cluster_near_copies(items: &[NewsItemRecord]) -> Vec<NewsGroup> {
 			.then_with(|| a.canonical_title.cmp(&b.canonical_title))
 	});
 
-	result
+	(result, fuzzy_search_capped)
+}
+
+fn exact_headline_groups<'a>(
+	items: &[&'a NewsItemRecord],
+	titles: &'a [Option<Cow<'a, str>>],
+) -> Vec<MutableGroup<'a>> {
+	let mut groups: Vec<MutableGroup<'_>> = Vec::new();
+	let mut latest_by_title = BTreeMap::<&str, usize>::new();
+
+	for (&item, title) in items.iter().zip(titles) {
+		let title = title.as_deref();
+		if let Some(title) = title {
+			if let Some(&index) = latest_by_title.get(title)
+				&& item.first_seen_at - groups[index].anchor.first_seen_at <= Duration::hours(48)
+			{
+				groups[index].items.push(item);
+				continue;
+			}
+			latest_by_title.insert(title, groups.len());
+		}
+		groups.push(MutableGroup {
+			anchor: item,
+			match_title: title,
+			items: vec![item],
+			had_fuzzy_match: false,
+		});
+	}
+	groups
+}
+
+fn merge_fuzzy_headline_groups(exact: Vec<MutableGroup<'_>>) -> (Vec<MutableGroup<'_>>, bool) {
+	type TokenPostings<'a> = BTreeMap<&'a str, Vec<usize>>;
+	let mut index = BTreeMap::<(BTreeSet<&str>, Option<bool>), TokenPostings<'_>>::new();
+	let mut groups: Vec<MutableGroup<'_>> = Vec::new();
+	let mut capped = false;
+
+	for group in exact {
+		let Some(title) = group.match_title else {
+			groups.push(group);
+			continue;
+		};
+		let tokens = significant_tokens(title);
+		if tokens.len() < 4 {
+			groups.push(group);
+			continue;
+		}
+
+		// At 78% Jaccard overlap the first shared token must be in both sorted
+		// prefixes. Use those prefixes to keep unrelated headlines out of the scan.
+		let prefix_len = tokens.len() - (tokens.len() * 78).div_ceil(100) + 1;
+		let (positive, negative) = outcome_polarity(&tokens);
+		let prefix = tokens.iter().copied().take(prefix_len);
+		let postings = index
+			.entry((numeric_tokens(title), negative.then_some(positive)))
+			.or_default();
+		let latest = group.items.last().unwrap_or(&group.anchor).first_seen_at;
+		let mut candidates = BTreeSet::new();
+
+		for token in prefix.clone() {
+			if let Some(anchors) = postings.get(token) {
+				candidates.extend(
+					anchors
+						.iter()
+						.rev()
+						.take_while(|&&candidate| {
+							latest - groups[candidate].anchor.first_seen_at <= Duration::hours(48)
+						})
+						.take(MAX_FUZZY_ANCHORS + 1)
+						.copied(),
+				);
+			}
+		}
+		capped |= candidates.len() > MAX_FUZZY_ANCHORS;
+		let matched = candidates
+			.into_iter()
+			.rev()
+			.take(MAX_FUZZY_ANCHORS)
+			.find(|&index| are_near_copies(groups[index].anchor, group.anchor).is_some());
+
+		if let Some(index) = matched {
+			groups[index].items.extend(group.items);
+			groups[index].had_fuzzy_match = true;
+		} else {
+			for token in prefix {
+				postings.entry(token).or_default().push(groups.len());
+			}
+			groups.push(group);
+		}
+	}
+	(groups, capped)
 }
 
 fn finalize_news_group(g: &MutableGroup<'_>) -> NewsGroup {
@@ -1093,9 +1177,24 @@ pub fn summarize_news_items(
 		})
 		.collect();
 
-	let mut groups = cluster_near_copies(items);
+	let (mut groups, fuzzy_search_capped) = cluster_headlines(items);
 	let distinct_group_count = groups.len() as u64;
 	groups.truncate(200);
+	let summarized_item_count = items.len() as u64;
+	let summarized_through = if summarized_item_count < raw_item_count {
+		items.iter().map(|item| item.first_seen_at).max()
+	} else {
+		None
+	};
+	let breakdown_note = summarized_through.map(|cutoff| {
+		let first_day = from.date_naive();
+		let cutoff_day = cutoff.date_naive();
+		format!("Breakdowns are capped at the first {summarized_item_count} of {raw_item_count} stored links. The UTC days covered run from {first_day} through {cutoff_day}. Counts on {cutoff_day} may be incomplete, and counts for later days in the window are missing.")
+	});
+	let mut grouping_caveat = NEWS_GROUPING_CAVEAT.to_owned();
+	if fuzzy_search_capped {
+		grouping_caveat.push_str(" The candidate limit was reached in this summary. Skipped fuzzy matches may leave reprints in separate clusters.");
+	}
 
 	NewsSummary {
 		query: normalize_query_key(query),
@@ -1104,10 +1203,13 @@ pub fn summarize_news_items(
 		raw_item_count: raw_item_count.max(items.len() as u64),
 		distinct_domain_count: all_domains.len() as u64,
 		unknown_domain_items,
-		summarized_item_count: items.len() as u64,
+		summarized_item_count,
+		summarized_through,
+		breakdown_note,
 		distinct_group_count,
 		grouping_is_heuristic: true,
-		grouping_caveat: NEWS_GROUPING_CAVEAT.to_owned(),
+		grouping_caveat,
+		fuzzy_search_capped,
 		epistemic_note: NEWS_EPISTEMIC_NOTE.to_owned(),
 		days,
 		groups,
