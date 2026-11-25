@@ -857,6 +857,14 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 		.unwrap();
 	assert_eq!(resp_304.status(), 304);
 
+	assert_gibs_cache(&client, service_addr, &mock_state).await;
+}
+
+async fn assert_gibs_cache(
+	client: &reqwest::Client,
+	service_addr: SocketAddr,
+	mock_state: &MockUpstreamState,
+) {
 	// Pull-through NASA GIBS tile: 1st request MISS (1 upstream hit), 2nd request HIT (still 1 upstream hit!)
 	let gibs_url = format!(
 		"http://{service_addr}{PREFIX}/gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor/2023-10-07/0/0/0.jpeg"
@@ -950,7 +958,7 @@ async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
 		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 	}
 	let cached = rejected().await.unwrap().unwrap();
-	assert!(cached.data.is_empty());
+	assert_eq!(cached.data, Vec::<u8>::new());
 	assert_eq!(
 		client.get(url).send().await.unwrap().status(),
 		StatusCode::UNPROCESSABLE_ENTITY

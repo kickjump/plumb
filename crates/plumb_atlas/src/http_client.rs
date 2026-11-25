@@ -371,7 +371,7 @@ impl PoliteHttpClient {
 			}
 
 			match req.send().await {
-				Ok(mut response) => {
+				Ok(response) => {
 					let status = response.status();
 					let retry_after = parse_retry_after(&response);
 					let headers = extract_headers(&response);
@@ -384,36 +384,9 @@ impl PoliteHttpClient {
 								message,
 							}
 						};
-						let bytes = if let Some(limit) = max_bytes {
-							if response
-								.content_length()
-								.is_some_and(|size| size > limit as u64)
-							{
-								return Err(failure(
-									"tile response exceeds the byte limit".to_owned(),
-								));
-							}
-							let mut bytes = Vec::new();
-							while let Some(chunk) = response
-								.chunk()
-								.await
-								.map_err(|error| failure(error.to_string()))?
-							{
-								if chunk.len() > limit - bytes.len() {
-									return Err(failure(
-										"tile response exceeds the byte limit".to_owned(),
-									));
-								}
-								bytes.extend_from_slice(&chunk);
-							}
-							bytes
-						} else {
-							response
-								.bytes()
-								.await
-								.map_err(|error| failure(error.to_string()))?
-								.to_vec()
-						};
+						let bytes = read_response_body(response, max_bytes)
+							.await
+							.map_err(failure)?;
 						return Ok(CachedHttpResponse {
 							status: status.as_u16(),
 							body: bytes,
@@ -547,6 +520,34 @@ fn parse_retry_after(response: &reqwest::Response) -> Option<Duration> {
 	let text = header.to_str().ok()?.trim();
 	let secs = text.parse::<u64>().ok()?;
 	Some(Duration::from_secs(secs))
+}
+
+async fn read_response_body(
+	mut response: reqwest::Response,
+	limit: Option<usize>,
+) -> Result<Vec<u8>, String> {
+	let Some(limit) = limit else {
+		return response
+			.bytes()
+			.await
+			.map(|body| body.to_vec())
+			.map_err(|error| error.to_string());
+	};
+	let exceeded = || "tile response exceeds the byte limit".to_owned();
+	if response
+		.content_length()
+		.is_some_and(|size| size > limit as u64)
+	{
+		return Err(exceeded());
+	}
+	let mut bytes = Vec::new();
+	while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+		if chunk.len() > limit - bytes.len() {
+			return Err(exceeded());
+		}
+		bytes.extend_from_slice(&chunk);
+	}
+	Ok(bytes)
 }
 
 fn extract_headers(response: &reqwest::Response) -> BTreeMap<String, String> {

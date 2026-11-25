@@ -274,7 +274,7 @@ impl Globe {
 		self.rebind_textures();
 	}
 
-	/// Allows failed downloads to be requested again by [Self::place_requests].
+	/// Allows failed downloads to be requested again by [`Self::place_requests`].
 	pub fn retry_failed_place_tiles(&mut self) {
 		if let Some(places) = &mut self.places {
 			places.retry_failed();

@@ -182,7 +182,7 @@ fn out_of_range_tiles_are_evicted() {
 	}));
 	scene.pixel();
 	assert!(!scene.globe.wants_place_tile(tile));
-	assert!(scene.globe.place_requests().is_empty());
+	assert_eq!(scene.globe.place_requests(), Vec::<PlaceTile>::new());
 	scene.globe.set_viewpoint(Viewpoint::nadir(ROTTERDAM));
 	assert!(scene.globe.place_requests().contains(&tile));
 }

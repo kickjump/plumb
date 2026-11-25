@@ -386,7 +386,10 @@ mod decoder_regressions {
 		full.push(1);
 		full.extend([0; 32]);
 		full.push(0);
-		assert!(FeatureTile::decode(&full).unwrap().shapes.is_empty());
+		assert_eq!(
+			FeatureTile::decode(&full).unwrap().shapes,
+			Vec::<Shape>::new()
+		);
 		assert!(FeatureTile::decode(&full[..full.len() - 1]).is_none());
 		full.resize(8 * 1024 * 1024, 0);
 		assert!(FeatureTile::decode(&full).is_none());

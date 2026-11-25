@@ -346,22 +346,7 @@ impl Mesh {
 					if !self.fits(8, 12) {
 						return false;
 					}
-					let mut p = position(at);
-					p.altitude = terrain.ground(p);
-					let center = p.to_ecef();
-					let up = direction(p.latitude, p.longitude);
-					let east = DVec3::Z.cross(up).normalize_or_zero();
-					let north = up.cross(east);
-					for offset in [east, north] {
-						let a = center - offset * 1.5;
-						let b = center + offset * 1.5;
-						self.quad([
-							vertex(a, 0.0),
-							vertex(b, 0.0),
-							vertex(b + up * 1.4, 1.0),
-							vertex(a + up * 1.4, 1.0),
-						]);
-					}
+					self.gate(position(at), terrain, vertex);
 				}
 
 				for pair in path.windows(2) {
@@ -374,6 +359,29 @@ impl Mesh {
 			}
 		}
 		true
+	}
+
+	fn gate(
+		&mut self,
+		mut p: Position,
+		terrain: &Terrain<'_>,
+		vertex: impl Fn(DVec3, f32) -> Vertex,
+	) {
+		p.altitude = terrain.ground(p);
+		let center = p.to_ecef();
+		let up = direction(p.latitude, p.longitude);
+		let east = DVec3::Z.cross(up).normalize_or_zero();
+		let north = up.cross(east);
+		for offset in [east, north] {
+			let a = center - offset * 1.5;
+			let b = center + offset * 1.5;
+			self.quad([
+				vertex(a, 0.0),
+				vertex(b, 0.0),
+				vertex(b + up * 1.4, 1.0),
+				vertex(a + up * 1.4, 1.0),
+			]);
+		}
 	}
 
 	fn segment(

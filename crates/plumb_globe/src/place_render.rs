@@ -79,18 +79,19 @@ impl PlaceRenderer {
 				concat!(include_str!("earth.wgsl"), "\n", include_str!("place.wgsl")).into(),
 			),
 		});
-		let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("place frame"),
-			size: size_of::<Uniform>() as u64,
-			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
-		let surveys = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("comparison survey rectangles"),
-			size: (COMPARISON_RECTS * size_of::<[f32; 4]>()) as u64,
-			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
+		let buffer = |label, size| {
+			device.create_buffer(&wgpu::BufferDescriptor {
+				label: Some(label),
+				size,
+				usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+				mapped_at_creation: false,
+			})
+		};
+		let uniform = buffer("place frame", size_of::<Uniform>() as u64);
+		let surveys = buffer(
+			"comparison survey rectangles",
+			(COMPARISON_RECTS * size_of::<[f32; 4]>()) as u64,
+		);
 		let shadow = depth(device, SHADOW_EDGE, SHADOW_EDGE, SHADOW_DEPTH, true);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("shadow comparison"),
