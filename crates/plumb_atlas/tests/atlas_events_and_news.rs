@@ -393,13 +393,14 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 async fn normal_startup_and_ingestion_can_be_rolled_back() {
 	const EVENTS: &str = "20261125T123041_events_and_news";
 	const GROUND: &str = "20261125T191443_add_ground_photos";
+	const NO_SCHEMA_ROWS: [Vec<leptoskit_db::Value>; 0] = [];
 
 	let temp = tempfile::tempdir().unwrap();
 	let (mock_addr, _) = start_mock_upstream().await;
 	let runtime = mock_context_runtime(mock_addr, temp.path());
 	let db = test_db().await;
 	let ground_schema = ground_photo_schema(&db).await;
-	assert!(!ground_schema.is_empty());
+	assert_ne!(ground_schema, NO_SCHEMA_ROWS);
 
 	let (from, to) = (news_day(0), news_day_end(0));
 	ingest_news_window(&db, &runtime, "Starship", from, to, true)
@@ -411,7 +412,7 @@ async fn normal_startup_and_ingestion_can_be_rolled_back() {
 	assert!(coverage_count > 0);
 
 	assert_eq!(db.rollback(MIGRATIONS, 1).await.unwrap(), [GROUND]);
-	assert!(ground_photo_schema(&db).await.is_empty());
+	assert_eq!(ground_photo_schema(&db).await, NO_SCHEMA_ROWS);
 	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), news_count);
 	assert_eq!(
 		AtlasCoverage::query().count(&db).await.unwrap(),
@@ -426,7 +427,7 @@ async fn normal_startup_and_ingestion_can_be_rolled_back() {
 		))
 		.await
 		.unwrap();
-	assert!(context_tables.is_empty());
+	assert_eq!(context_tables, NO_SCHEMA_ROWS);
 	assert_eq!(AtlasCoverage::query().count(&db).await.unwrap(), 0);
 
 	let source_slugs: Vec<_> = AtlasSource::query()
