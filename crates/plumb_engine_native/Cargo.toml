@@ -14,8 +14,8 @@ rust-factory = "host::from_config"
 rust-async = true
 
 [features]
-default = ["host"]
-host = ["leptoskit_bridge/async-host", "dep:tokio"]
+default = ["async-host"]
+async-host = ["leptoskit_bridge/async-host", "dep:tokio"]
 guest = ["leptoskit_bridge/guest"]
 
 [dependencies]

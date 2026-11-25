@@ -1,6 +1,6 @@
 //! Versioned bridge calls for the physics engine in Plumb's native hosts.
 
-#[cfg(feature = "host")]
+#[cfg(feature = "async-host")]
 pub mod host;
 
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
