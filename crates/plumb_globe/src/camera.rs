@@ -10,7 +10,9 @@ use crate::earth::Position;
 use crate::earth::SCALE;
 
 const MIN_ALTITUDE: f64 = 20.0;
-const MAX_ALTITUDE: f64 = 150_000_000.0;
+const MAX_ALTITUDE: f64 = 3_000_000_000.0;
+const MIN_FIELD_OF_VIEW: f64 = 0.1;
+const MAX_FIELD_OF_VIEW: f64 = 120.0;
 
 /// The orbit camera's position and orientation.
 #[derive(Clone, Copy, Debug)]
@@ -126,7 +128,9 @@ impl Camera {
 		self.orbit = orientation(viewpoint);
 		self.set_altitude(viewpoint.position.altitude);
 		self.tilt = viewpoint.tilt.clamp(0.0, 89.9);
-		self.field_of_view = viewpoint.field_of_view.clamp(1.0, 120.0);
+		self.field_of_view = viewpoint
+			.field_of_view
+			.clamp(MIN_FIELD_OF_VIEW, MAX_FIELD_OF_VIEW);
 		self.grab = None;
 		self.spin = DVec3::ZERO;
 		self.flight = None;
@@ -227,7 +231,9 @@ impl Camera {
 			tilts: [self.tilt, destination.tilt.clamp(0.0, 89.9)],
 			fields_of_view: [
 				self.field_of_view,
-				destination.field_of_view.clamp(1.0, 120.0),
+				destination
+					.field_of_view
+					.clamp(MIN_FIELD_OF_VIEW, MAX_FIELD_OF_VIEW),
 			],
 			elapsed: 0.0,
 			duration: seconds,
@@ -304,6 +310,10 @@ impl Camera {
 	/// Intersects a screen pixel with the WGS84 surface.
 	pub fn unproject(&self, pixel: DVec2) -> Option<Position> {
 		self.pick(pixel).map(surface_position)
+	}
+
+	pub(crate) const fn viewport(&self) -> DVec2 {
+		self.viewport
 	}
 
 	pub(crate) fn frame(&self) -> Frame {

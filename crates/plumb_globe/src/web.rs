@@ -183,6 +183,31 @@ impl WebGlobe {
 		Ok(())
 	}
 
+	/// Loads the generated bright-star catalogue and requests a new frame.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the request fails or the binary records are invalid.
+	pub async fn load_stars(&self, url: &str) -> Result<(), JsValue> {
+		let fetch = self.inner.borrow().window.fetch_with_str(url);
+		let response: Response = JsFuture::from(fetch).await?.dyn_into()?;
+
+		if !response.ok() {
+			return Err(error(format!(
+				"{} returned HTTP {}",
+				response.url(),
+				response.status()
+			)));
+		}
+
+		let buffer = JsFuture::from(response.array_buffer()?).await?;
+		let catalogue = js_sys::Uint8Array::new(&buffer).to_vec();
+		let mut state = self.inner.borrow_mut();
+		state.globe.set_star_catalogue(&catalogue).map_err(error)?;
+		state.request_frame();
+		Ok(())
+	}
+
 	fn update(&self, apply: impl FnOnce(&mut Globe)) {
 		let mut state = self.inner.borrow_mut();
 		apply(&mut state.globe);

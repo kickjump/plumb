@@ -6,6 +6,7 @@ mod support;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
 	use std::error::Error;
+	use std::fs;
 	use std::path::Path;
 	use std::time::Instant;
 
@@ -112,6 +113,9 @@ mod native {
 			unix_seconds,
 			&textures,
 		);
+		let catalogue =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated/globe/stars.bin");
+		globe.set_star_catalogue(&fs::read(catalogue)?)?;
 		globe.set_quality(quality);
 		println!(
 			"{} ({:?}), {width}x{height}, {quality:?}",
@@ -170,9 +174,7 @@ mod native {
 
 		gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
 		let milliseconds = start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES);
-		println!(
-			"{milliseconds:.3} ms/frame over {FRAMES} frames, 1 triangle and 1 draw per frame"
-		);
+		println!("{milliseconds:.3} ms/frame over {FRAMES} frames");
 		Ok(())
 	}
 }

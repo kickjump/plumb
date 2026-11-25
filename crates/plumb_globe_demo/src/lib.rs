@@ -135,6 +135,13 @@ mod browser {
 			});
 		});
 
+		let host_for_stars = Rc::clone(&host);
+		wasm_bindgen_futures::spawn_local(async move {
+			if let Err(failure) = host_for_stars.load_stars("globe/stars.bin").await {
+				web_sys::console::warn_1(&failure);
+			}
+		});
+
 		let status = status.clone();
 		wasm_bindgen_futures::spawn_local(async move {
 			match host.load_textures(STANDARD).await {
