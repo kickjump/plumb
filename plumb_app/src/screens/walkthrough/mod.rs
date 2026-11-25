@@ -312,7 +312,12 @@ fn duration_label(steps: &[PlaybackStep<'_>]) -> String {
 }
 
 #[component]
-fn StopHeader(stop: &PlaybackStep<'_>, index: usize, total: usize, offline: bool) -> Element {
+fn StopHeader<'a>(
+	stop: &'a PlaybackStep<'a>,
+	index: usize,
+	total: usize,
+	offline: bool,
+) -> Element {
 	let mut items = vec![
 		Caption(format!("{} of {total}", index + 1)).test_id("walkthrough-position"),
 		Title(stop_title(stop)),
@@ -333,9 +338,9 @@ fn StopHeader(stop: &PlaybackStep<'_>, index: usize, total: usize, offline: bool
 }
 
 #[component]
-fn StopDetails(
+fn StopDetails<'a>(
 	document: &CaseDocument,
-	stop: &PlaybackStep<'_>,
+	stop: &'a PlaybackStep<'a>,
 	navigation: &Navigation,
 ) -> Element {
 	let scope = (&document.slug, stop_id(stop));
