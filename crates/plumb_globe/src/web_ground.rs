@@ -13,6 +13,7 @@ use web_sys::Window;
 
 use crate::GroundCapture;
 use crate::GroundImage;
+use crate::GroundLighting;
 use crate::Position;
 use crate::RgbaImage;
 use crate::closest_ground_capture;
@@ -55,6 +56,8 @@ pub struct GroundReadout {
 	pub selected_seconds: i64,
 	/// Delivered metres per texel of the current detail/overview.
 	pub displayed_metres: Option<f32>,
+	/// Lighting mode actually used for the ground and its context.
+	pub lighting: GroundLighting,
 	/// A catalogue or image request is in flight.
 	pub loading: bool,
 	/// The request failed. Absence of a collection is reported separately.
@@ -126,6 +129,7 @@ impl GroundDownloads {
 		seconds: i64,
 		altitude: f64,
 		photo: Option<&GroundCapture>,
+		lighting: GroundLighting,
 	) -> GroundReadout {
 		if altitude >= MAX_GROUND_ALTITUDE {
 			return GroundReadout {
@@ -151,6 +155,7 @@ impl GroundDownloads {
 			photograph: photograph.cloned(),
 			selected_seconds: seconds,
 			displayed_metres,
+			lighting,
 			loading: self.running.is_some(),
 			failed: self.failed,
 			previous: self.neighbour(centre, current, false).is_some(),

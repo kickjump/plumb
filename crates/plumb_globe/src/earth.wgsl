@@ -281,6 +281,29 @@ fn display_photo(sample: vec3f) -> vec3f {
     return display_srgb(sample);
 }
 
+fn photo_context_weight() -> f32 {
+    let height = frame.eye.w * RADIUS_M / (sqrt(1.0 + frame.eye.w) + 1.0);
+    return 1.0 - smoothstep(95000.0, 160000.0, height);
+}
+
+fn photo_exposure(up: vec3f) -> f32 {
+    let elevation = dot(up, frame.sun.xyz);
+    let illumination = mix(0.025, 1.0, smoothstep(-0.06, 0.54, elevation));
+    return mix(1.0, illumination, frame.photo.w);
+}
+
+fn photograph_and_context(angles: vec2f, photo: vec4f) -> vec3f {
+    if photo.a >= 0.999 { return photo.rgb; }
+    let uv = vec2f(0.5 + angles.x / (2.0 * PI), 0.5 - angles.y / PI);
+    let base = textureSampleLevel(day_map, earth_sampler, uv, 0.0).rgb;
+    var context = base;
+    if frame.imagery.w > 0.0 {
+        let daily = daily_sample(uv);
+        context = mix(base, daily.rgb, daily.a);
+    }
+    return mix(context, photo.rgb, photo.a);
+}
+
 fn reflectance(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f) -> vec3f {
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let normal = normalize(point / scale);
@@ -424,13 +447,18 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     let far = select(shell, -sqrt(max(0.0, ground)), hit);
     if far <= near { return encode_display(halo, in.position.xy); }
     let point = tangent_offset + far * ray;
-    var photo = vec4f(0.0);
-    if hit && frame.photo.x > 0.0 {
+    var observed_display = vec3f(0.0);
+    var observed_weight = 0.0;
+    if hit && frame.photo.y >= 0.0 {
+        observed_weight = photo_context_weight();
+    }
+    if observed_weight > 0.0 {
         let normal = normalize(point / scale);
         let w = length(normal.xy);
         let angles = vec2f(atan2(normal.y, normal.x + select(0.0, 1e-8, w < 1e-8)), atan2(normal.z, w));
-        photo = ground_photograph(angles);
-        if photo.a >= 0.999 { return vec4f(display_photo(photo.rgb), 1.0); }
+        let photo = ground_photograph(angles);
+        observed_display = display_photo(photograph_and_context(angles, photo) * photo_exposure(normal));
+        if observed_weight >= 0.999 { return vec4f(observed_display, 1.0); }
     }
     let angle = clamp(dot(ray, sun), -1.0, 1.0);
     let g = 0.80;
@@ -480,5 +508,5 @@ fn glare(separation: f32, sun: vec3f, physical_ray: vec3f) -> vec3f {
     }
 
     let display = encode_display(night_exposure * (color + halo), in.position.xy);
-    return vec4f(mix(display.rgb, display_photo(photo.rgb), photo.a), display.a);
+    return vec4f(mix(display.rgb, observed_display, observed_weight), display.a);
 }

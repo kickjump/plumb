@@ -25,7 +25,8 @@ const SHADOW_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 
 const SHADOW_EDGE: u32 = 2048;
 const _: () = assert!(COMPARISON_RECTS == 864); // Mirrors the downlevel WGSL uniform array.
-const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Uint32x4, 2 => Uint32, 3 => Float32, 4 => Snorm8x4];
+const ATTRIBUTES: [wgpu::VertexAttribute; 5] =
+	wgpu::vertex_attr_array![0 => Float32x4, 1 => Uint32x4, 2 => Uint32, 3 => Float32, 4 => Uint32];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

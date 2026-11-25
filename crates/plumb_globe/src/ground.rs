@@ -9,10 +9,10 @@ pub(crate) const MAX_GROUND_ALTITUDE: f64 = 160_000.0;
 /// Ground lighting shown while a dated photograph is visible.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum GroundLighting {
-	/// Keep shadows and lighting from the acquisition.
+	/// Present local imagery in its acquisition light.
 	#[default]
 	Photograph,
-	/// Mark additional shadows computed for the globe's selected minute in cyan.
+	/// Show estimated exposure and cyan shadow hatching for the selected minute.
 	ComputedShadows,
 }
 
@@ -69,16 +69,20 @@ pub(crate) struct GroundPhoto {
 }
 
 impl GroundPhoto {
+	pub(crate) fn clearance(&self) -> f64 {
+		64.0 * f64::from(self.meta.detail.metres_per_pixel)
+	}
+
 	pub(crate) fn uniform(&self, altitude: f64, lighting: GroundLighting) -> [[f32; 4]; 3] {
 		let rect = |image: &GroundImage| image.bounds.map(|angle| angle.to_radians() as f32);
 		let overview = self.meta.overview.as_ref();
 		let detail_mix = overview.map_or(1.0, |_| 1.0 - smooth(7_000.0, 22_000.0, altitude));
-		let visibility = 1.0 - smooth(27_000.0, MAX_GROUND_ALTITUDE, altitude);
+		let visibility = 1.0 - smooth(25_000.0, 95_000.0, altitude);
 		[
 			rect(&self.meta.detail),
 			rect(overview.unwrap_or(&self.meta.detail)),
 			[
-				visibility * visibility * visibility,
+				visibility,
 				detail_mix,
 				f32::from(overview.is_some()),
 				f32::from(lighting == GroundLighting::ComputedShadows),

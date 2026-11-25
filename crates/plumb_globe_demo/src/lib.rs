@@ -579,8 +579,16 @@ mod browser {
 		} else {
 			""
 		};
+		let lighting = match report.lighting {
+			GroundLighting::Photograph => {
+				"As photographed · surrounding imagery uses its acquisition light"
+			}
+			GroundLighting::ComputedShadows => {
+				"Estimated light for selected UTC · cyan hatch marks predicted shadows · photograph retains its own shadows"
+			}
+		};
 		format!(
-			"Ground photo · {} · {date} · {delivered} · {} m native · {offset} · {} · Photo shadows are from its capture. Model light follows the selected UTC minute. Cyan marks its computed ground shadows.{pending}",
+			"Ground photo · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{pending}",
 			photo.source, photo.native_metres, photo.credit
 		)
 	}

@@ -32,8 +32,8 @@ pub(crate) struct Vertex {
 	meters_up: f32,
 	interval: [u32; 4],
 	material: u32,
-	opacity: f32,
-	normal: [i8; 4],
+	surface_x: f32,
+	surface_data: u32,
 }
 
 const _: () = assert!(size_of::<Vertex>() == VERTEX_BYTES);
@@ -246,11 +246,13 @@ impl Mesh {
 					meters_up: 0.0,
 					interval: [0; 4],
 					material: 0,
-					opacity: fade as f32,
-					normal: normal
-						.extend(0.0)
-						.to_array()
-						.map(|v| (v * 127.0).round() as i8),
+					surface_x: fade as f32,
+					surface_data: u32::from_le_bytes(
+						normal
+							.extend(0.0)
+							.to_array()
+							.map(|v| (v * 127.0).round() as i8 as u8),
+					),
 				});
 
 				if x < grid && y < grid {
@@ -275,8 +277,8 @@ impl Mesh {
 				meters_up: elevation,
 				interval,
 				material,
-				opacity: 1.0,
-				normal: [0; 4],
+				surface_x: 1.0,
+				surface_data: 0,
 			}
 		};
 		let position = |coordinate: &[i32; 2]| {
@@ -305,6 +307,14 @@ impl Mesh {
 				})
 				.collect::<Vec<_>>();
 			roof += f64::from(shape.height_cm) / 100.0;
+			let sample = roof_sample(&positions, &shape.roof);
+			let vertex = |ecef, elevation| {
+				// Buildings reuse the terrain opacity and normal slots for one roof sample.
+				let mut vertex = vertex(ecef, elevation);
+				vertex.surface_x = sample[0];
+				vertex.surface_data = sample[1].to_bits();
+				vertex
+			};
 
 			let top = |p: Position| {
 				Position {
@@ -465,6 +475,21 @@ impl Mesh {
 		self.indices
 			.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
 	}
+}
+
+fn roof_sample(positions: &[Position], indices: &[u16]) -> [f32; 2] {
+	let Some(first) = positions.first() else {
+		return [0.0; 2];
+	};
+	let sample = indices.first_chunk::<3>().and_then(|triangle| {
+		let [a, b, c] = triangle.map(|index| positions.get(usize::from(index)));
+		Some((a?.to_ecef() + b?.to_ecef() + c?.to_ecef()) / 3.0)
+	});
+	let position = sample.and_then(Position::from_ecef).unwrap_or(*first);
+	[
+		position.longitude.to_radians() as f32,
+		position.latitude.to_radians() as f32,
+	]
 }
 
 #[cfg(test)]

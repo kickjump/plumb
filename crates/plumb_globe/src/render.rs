@@ -413,6 +413,7 @@ impl Globe {
 			meta: capture,
 			views: [detailed, regional],
 		});
+		self.update_ground_zoom_limit();
 		self.rebind_textures();
 		Ok(())
 	}
@@ -420,6 +421,7 @@ impl Globe {
 	/// Removes the dated ground photograph and releases its two textures.
 	pub fn clear_ground_photo(&mut self) {
 		if self.ground.take().is_some() {
+			self.camera.set_minimum_altitude(0.0);
 			self.rebind_textures();
 		}
 	}
@@ -441,6 +443,33 @@ impl Globe {
 	pub fn set_ground_lighting(&mut self, lighting: GroundLighting) {
 		self.ground_lighting = lighting;
 		self.camera.invalidate();
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn ground_lighting(&self) -> GroundLighting {
+		self.ground_lighting
+	}
+
+	fn update_ground_zoom_limit(&mut self) {
+		let position = self.camera.position();
+		let floor = self
+			.ground
+			.as_ref()
+			.filter(|ground| {
+				self.place_style == crate::PlaceStyle::Plain
+					&& ground
+						.meta
+						.footprint()
+						.contains(position.latitude, crate::ground::wrap(position.longitude))
+			})
+			.map_or(0.0, |ground| {
+				let elevation = self
+					.places
+					.as_ref()
+					.map_or(0.0, |place| place.terrain_elevation(position));
+				elevation.max(0.0) + ground.clearance()
+			});
+		self.camera.set_minimum_altitude(floor);
 	}
 
 	/// Replaces the surface imagery and requests a new frame.
@@ -518,10 +547,19 @@ impl Globe {
 		let Some(date) = self.date else {
 			return ImageryRequests::default();
 		};
+		// The local context uses the day's imagery even when the modeled scene is dark.
+		let imagery_sun = if self.ground.is_some()
+			&& self.place_style == crate::PlaceStyle::Plain
+			&& self.camera.position().altitude < crate::ground::MAX_GROUND_ALTITUDE
+		{
+			self.camera.position().to_ecef().normalize()
+		} else {
+			self.sun
+		};
 		let (levels, requests) = stream.update(
 			&self.camera,
 			date,
-			self.sun,
+			imagery_sun,
 			imagery::capacity(self.quality).min(atlas.capacity()),
 			|tile| atlas.contains(tile),
 		);
@@ -637,6 +675,9 @@ impl Globe {
 
 	/// Draws a complete frame into the supplied view.
 	pub fn draw(&mut self, target: &wgpu::TextureView) -> wgpu::SubmissionIndex {
+		if self.ground.is_some() {
+			self.update_ground_zoom_limit();
+		}
 		let camera_frame = self.camera.frame();
 		let stars = self.stars.as_ref().filter(|stars| {
 			stars.prepare(
@@ -765,7 +806,7 @@ impl Globe {
 				.ground
 				.as_ref()
 				.filter(|_| self.place_style != crate::PlaceStyle::Sketch)
-				.map_or([[0.0; 4]; 3], |ground| {
+				.map_or([[0.0; 4], [0.0; 4], [0.0, -1.0, 0.0, 0.0]], |ground| {
 					ground.uniform(self.camera.position().altitude, self.ground_lighting)
 				}),
 		}

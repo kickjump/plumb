@@ -241,6 +241,7 @@ impl WebGlobe {
 			state.globe.selected_seconds(),
 			state.globe.camera().position().altitude,
 			state.globe.ground_photo(),
+			state.globe.ground_lighting(),
 		)
 	}
 

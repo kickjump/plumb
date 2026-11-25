@@ -100,6 +100,7 @@ pub struct Camera {
 	insets: Insets,
 	orbit: DQuat,
 	scaled_altitude: f64,
+	minimum_altitude: f64,
 	tilt: f64,
 	field_of_view: f64,
 	grab: Option<Grab>,
@@ -116,6 +117,7 @@ impl Camera {
 			insets: Insets::default(),
 			orbit: DQuat::IDENTITY,
 			scaled_altitude: MIN_ALTITUDE / EQUATORIAL_RADIUS,
+			minimum_altitude: MIN_ALTITUDE,
 			tilt: 0.0,
 			field_of_view: 42.0,
 			grab: None,
@@ -258,7 +260,7 @@ impl Camera {
 			end_altitude: destination
 				.position
 				.altitude
-				.clamp(MIN_ALTITUDE, MAX_ALTITUDE),
+				.clamp(self.minimum_altitude, MAX_ALTITUDE),
 			tilts: [self.tilt, destination.tilt.clamp(0.0, 89.9)],
 			fields_of_view: [
 				self.field_of_view,
@@ -379,7 +381,16 @@ impl Camera {
 	}
 
 	fn set_altitude(&mut self, altitude: f64) {
-		self.scaled_altitude = altitude.clamp(MIN_ALTITUDE, MAX_ALTITUDE) / self.altitude_scale();
+		self.scaled_altitude =
+			altitude.clamp(self.minimum_altitude, MAX_ALTITUDE) / self.altitude_scale();
+	}
+
+	pub(crate) fn set_minimum_altitude(&mut self, metres: f64) {
+		self.minimum_altitude = metres.clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+		if self.altitude() < self.minimum_altitude {
+			self.set_altitude(self.minimum_altitude);
+			self.invalidate();
+		}
 	}
 
 	fn drag(&mut self, pixel: DVec2, seconds: f64) {

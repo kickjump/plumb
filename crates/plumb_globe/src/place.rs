@@ -443,6 +443,17 @@ impl Place {
 		})
 	}
 
+	pub(crate) fn terrain_elevation(&self, position: Position) -> f64 {
+		let world = PlaceTile::world(position, TERRAIN_ZOOM);
+		let tile = PlaceTile::locate(world, TERRAIN_ZOOM);
+		let pixel = (world - world.floor()) * HEIGHT_EDGE as f64;
+		self.terrain()
+			.find(|(key, _)| *key == tile)
+			.map_or(0.0, |(_, heights)| {
+				f64::from(heights[pixel.y as usize * HEIGHT_EDGE + pixel.x as usize])
+			})
+	}
+
 	fn features(&self) -> impl Iterator<Item = (PlaceTile, &FeatureTile)> + '_ {
 		self.tiles.iter().filter_map(|(key, data)| {
 			match data {
