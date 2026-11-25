@@ -286,12 +286,81 @@ async fn discover(
 	controller: &AbortController,
 ) -> Result<Vec<GroundCapture>, JsValue> {
 	let bytes = fetch(window, url, controller, DISCOVERY_BYTES).await?;
-	let photos: Vec<GroundCapture> = serde_json::from_slice(&bytes)
-		.map_err(|_| JsValue::from_str("invalid ground photo catalogue"))?;
-	if photos.len() > MAX_CAPTURES as usize || photos.iter().any(|photo| !photo.valid()) {
+	let json = std::str::from_utf8(&bytes)
+		.map_err(|_| JsValue::from_str("invalid ground photo catalogue encoding"))?;
+	let photos: js_sys::Array = js_sys::JSON::parse(json)?.dyn_into()?;
+	if photos.length() > MAX_CAPTURES as u32 {
 		return Err(JsValue::from_str("invalid ground photo metadata"));
 	}
-	Ok(photos)
+	photos
+		.iter()
+		.map(|value| {
+			decode_capture(&value)
+				.filter(GroundCapture::valid)
+				.ok_or_else(|| JsValue::from_str("invalid ground photo metadata"))
+		})
+		.collect()
+}
+
+fn field(value: &JsValue, name: &str) -> Option<JsValue> {
+	js_sys::Reflect::get(value, &JsValue::from_str(name)).ok()
+}
+
+fn integer(value: &JsValue) -> Option<f64> {
+	value.as_f64().filter(|n| n.is_finite() && n.fract() == 0.0)
+}
+
+fn array<const N: usize>(value: JsValue) -> Option<[f64; N]> {
+	let array: js_sys::Array = value.dyn_into().ok()?;
+	if array.length() as usize != N {
+		return None;
+	}
+	let mut result = [0.0; N];
+	for (slot, value) in result.iter_mut().zip(array.iter()) {
+		*slot = value.as_f64()?;
+	}
+	Some(result)
+}
+
+fn decode_capture(value: &JsValue) -> Option<GroundCapture> {
+	let text = |name| field(value, name)?.as_string();
+	let cloud = |name| {
+		match field(value, name)? {
+			entry if entry.is_null() => Some(None),
+			entry => Some(Some(entry.as_f64()? as f32)),
+		}
+	};
+	let overview = field(value, "overview")?;
+	Some(GroundCapture {
+		scene: text("scene")?,
+		source: text("source")?,
+		licence: text("licence")?,
+		credit: text("credit")?,
+		captured: integer(&field(value, "captured")?)? as i64,
+		date_only: field(value, "date_only")?.as_bool()?,
+		native_metres: field(value, "native_metres")?.as_f64()? as f32,
+		cloud_percent: cloud("cloud_percent")?,
+		overview_cloud_percent: cloud("overview_cloud_percent")?,
+		detail: decode_image(&field(value, "detail")?)?,
+		overview: if overview.is_null() {
+			None
+		} else {
+			Some(decode_image(&overview)?)
+		},
+	})
+}
+
+fn decode_image(value: &JsValue) -> Option<GroundImage> {
+	let size = array::<2>(field(value, "size")?)?;
+	let unsigned =
+		|n: f64| (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u32);
+	Some(GroundImage {
+		digest: field(value, "digest")?.as_string()?,
+		bounds: array(field(value, "bounds")?)?,
+		size: [unsigned(size[0])?, unsigned(size[1])?],
+		bytes: unsigned(field(value, "bytes")?.as_f64()?)?,
+		metres_per_pixel: field(value, "metres_per_pixel")?.as_f64()? as f32,
+	})
 }
 
 async fn load_capture(
