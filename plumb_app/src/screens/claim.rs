@@ -1,0 +1,655 @@
+use std::sync::Arc;
+
+use leptoskit::prelude::*;
+use leptoskit::rpc::client::call;
+use leptoskit::rpc::client::use_rpc_query;
+use plumb_backend::rpc::breaks::CountBreaks;
+use plumb_backend::rpc::breaks::FindBreakPoint;
+use plumb_backend::rpc::breaks::SaveBreak;
+use plumb_engine::Crossing;
+use plumb_engine::Finding;
+use plumb_engine::Inputs;
+use plumb_engine::InstrumentId;
+use plumb_engine::describe;
+use plumb_shared::case::CaseDocument;
+use plumb_shared::case::Claim;
+use plumb_shared::case::PhysicsCheck;
+use plumb_shared::records::BreakInput;
+
+use super::case::Sources;
+use super::globe;
+use crate::globe::Scene;
+use crate::routes::Navigation;
+use crate::routes::Route;
+use crate::ui::bob::Lean;
+use crate::ui::controls::Divider;
+use crate::ui::controls::PillGroup;
+use crate::ui::controls::PillOption;
+use crate::ui::dial::DialActions;
+use crate::ui::dial::DialLegend;
+use crate::ui::dial::LiveDial;
+use crate::ui::dial_state::DialSpec;
+use crate::ui::dial_state::DialState;
+use crate::ui::dial_state::PresetKind;
+use crate::ui::dial_state::Zone;
+use crate::ui::investigation::Body;
+use crate::ui::investigation::Caption;
+use crate::ui::investigation::ClaimTitle;
+use crate::ui::investigation::CopyText;
+use crate::ui::investigation::Section;
+use crate::ui::readout::Goal;
+use crate::ui::readout::Readout;
+use crate::ui::readout::ReadoutModel;
+use crate::ui::readout::ReadoutState;
+
+type Evaluation = Result<Finding, String>;
+
+#[derive(Clone)]
+struct Run {
+	inputs: Inputs,
+	finding: Evaluation,
+	revision: u64,
+	updating: bool,
+}
+
+#[derive(Clone, Default)]
+struct Search {
+	serial: u64,
+	key: Option<String>,
+	message: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Save {
+	pending: bool,
+	message: Option<String>,
+}
+
+#[derive(Clone)]
+struct Play {
+	dials: Vec<RwSignal<DialState>>,
+	baseline: Inputs,
+	instrument: InstrumentId,
+	run: RwSignal<Run>,
+	search: RwSignal<Search>,
+}
+
+impl Play {
+	fn inputs(&self) -> Inputs {
+		let mut inputs = self.baseline.clone();
+		for dial in &self.dials {
+			dial.with_untracked(|dial| inputs.set(&dial.spec().key, dial.value()));
+		}
+		inputs
+	}
+
+	fn changed(&self) {
+		self.search.update(|search| {
+			search.serial += 1;
+			search.key = None;
+			search.message = None;
+		});
+		let inputs = self.inputs();
+		let revision = self.run.with_untracked(|run| run.revision) + 1;
+		self.run.update(|run| {
+			run.revision = revision;
+			run.updating = true;
+		});
+		let instrument = self.instrument;
+		let run = self.run;
+		let still_current = move || {
+			run.try_with_untracked(|current| current.revision == revision)
+				.unwrap_or(false)
+		};
+		let finish = move |inputs, finding| {
+			if still_current() {
+				run.try_set(Run {
+					inputs,
+					finding,
+					revision,
+					updating: false,
+				});
+			}
+		};
+		#[cfg(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		))]
+		spawn(async move {
+			let finding = super::compute::run(instrument, &inputs).await;
+			finish(inputs, finding);
+		});
+		#[cfg(not(all(
+			target_arch = "wasm32",
+			feature = "hydrate",
+			not(feature = "extension")
+		)))]
+		{
+			let finding =
+				plumb_engine::evaluate(instrument, &inputs).map_err(|error| error.to_string());
+			finish(inputs, finding);
+		}
+	}
+
+	fn reset(&self) {
+		for dial in &self.dials {
+			dial.update(|dial| {
+				dial.reset();
+			});
+		}
+		self.changed();
+	}
+
+	fn preset(
+		&self,
+		dial: RwSignal<DialState>,
+		kind: PresetKind,
+		case_slug: &str,
+		claim_id: &str,
+		goal: Goal,
+		offline: bool,
+	) {
+		if kind == PresetKind::Reported {
+			dial.update(|dial| {
+				dial.reset();
+			});
+			self.changed();
+			return;
+		}
+		if offline {
+			if kind == PresetKind::Limit {
+				dial.update(|dial| {
+					dial.apply(kind);
+				});
+				self.changed();
+			} else {
+				self.search.update(|search| {
+					search.message = Some("Reconnect to find the break point.".into())
+				});
+			}
+			return;
+		}
+		let dial_spec = dial.with_untracked(|dial| dial.spec().clone());
+		let already_target = self.run.with_untracked(|run| {
+			!run.updating
+				&& run
+					.finding
+					.as_ref()
+					.is_ok_and(|finding| finding.verdict == goal.target())
+		});
+		if already_target && kind == PresetKind::Flip {
+			self.search.update(|search| {
+				search.message = Some("These dials have already reached that verdict.".into())
+			});
+			return;
+		}
+		let serial = self.search.with_untracked(|search| search.serial) + 1;
+		self.search.set(Search {
+			serial,
+			key: Some(dial_spec.key.clone()),
+			message: None,
+		});
+		let mut inputs = self.inputs();
+		if already_target {
+			inputs.set(&dial_spec.key, dial_spec.reported);
+		}
+		let request = call(FindBreakPoint {
+			case_slug: case_slug.into(),
+			claim_id: claim_id.into(),
+			key: dial_spec.key.clone(),
+			inputs,
+		});
+		let play = self.clone();
+		spawn(async move {
+			let result = request.await;
+			if !play
+				.search
+				.try_with_untracked(|search| search.serial == serial)
+				.unwrap_or(false)
+			{
+				return;
+			}
+			play.finish_search(dial, kind, result.map_err(|_| ()));
+		});
+	}
+
+	fn finish_search(
+		&self,
+		dial: RwSignal<DialState>,
+		kind: PresetKind,
+		crossing: Result<Option<Crossing>, ()>,
+	) {
+		let crossing = match crossing {
+			Ok(crossing) => crossing,
+			Err(()) => {
+				self.search.update(|search| {
+					search.key = None;
+					search.message = Some("The break point couldn't be found. Try again.".into());
+				});
+				return;
+			}
+		};
+		let spec = dial.with_untracked(|dial| dial.spec().clone());
+		let value = if kind == PresetKind::Limit {
+			Some(
+				if crossing
+					.as_ref()
+					.is_some_and(|crossing| crossing.value < spec.reported)
+				{
+					spec.possible_low
+				} else {
+					spec.possible_high
+				},
+			)
+		} else {
+			crossing.map(|crossing| crossing.value)
+		};
+		if let Some(value) = value {
+			dial.update(|dial| dial.set_preset_value(value));
+			self.changed();
+		} else {
+			self.search.update(|search| {
+				search.key = None;
+				search.message = Some("Nothing on this dial reaches that verdict with the other dials where they are.".into());
+			});
+		}
+	}
+}
+
+fn dial_specs(check: &PhysicsCheck) -> Vec<DialSpec> {
+	let catalogue = describe(check.instrument);
+	check
+		.dials
+		.iter()
+		.filter_map(|key| {
+			let mut input = catalogue
+				.inputs
+				.iter()
+				.find(|input| &input.key == key)?
+				.clone();
+			let assumption = check.assumptions.get(key)?;
+			input.plausible = assumption.plausible;
+			let baseline = check.inputs.get(key)?;
+			input.reported = Some(baseline);
+			let width = (input.plausible.high - input.plausible.low)
+				.max(baseline.abs() * 0.05)
+				.max((input.hard.max - input.hard.min).min(1.0));
+			input.hard.min = input
+				.hard
+				.min
+				.max((baseline.min(input.plausible.low)) - width * 2.0);
+			input.hard.max = input
+				.hard
+				.max
+				.min((baseline.max(input.plausible.high)) + width * 2.0);
+			DialSpec::from_input(&input)
+				.ok()
+				.map(|spec| spec.with_edge("documented range"))
+		})
+		.collect()
+}
+
+pub(super) fn physics_claim(
+	navigation: &Navigation,
+	document: &CaseDocument,
+	claim: &Claim,
+	check: &PhysicsCheck,
+	baseline: &Finding,
+	offline: bool,
+	map: &mut Scene,
+) -> (Element, Element) {
+	let key = (&document.slug, &claim.id);
+	let specs = remember_keyed(&key, || dial_specs(check));
+	let dials = specs.with(|specs| {
+		specs
+			.iter()
+			.map(|spec| remember_keyed(&(&key, &spec.key), || DialState::new(spec.clone())))
+			.collect()
+	});
+	let play = Play {
+		dials,
+		baseline: check.inputs.clone(),
+		instrument: check.instrument,
+		run: remember_keyed(&key, || {
+			Run {
+				inputs: check.inputs.clone(),
+				finding: Ok(baseline.clone()),
+				revision: 0,
+				updating: false,
+			}
+		}),
+		search: remember_keyed(&key, Search::default),
+	};
+	let count = (!offline).then(|| {
+		use_rpc_query({
+			let case_slug = document.slug.clone();
+			let claim_id = claim.id.clone();
+			move || {
+				CountBreaks {
+					case_slug: case_slug.clone(),
+					claim_id: claim_id.clone(),
+				}
+			}
+		})
+	});
+	let save = remember_keyed(&key, Save::default);
+	let count_result = count.and_then(|count| count.data());
+	let save_state = save.get();
+	let run = play.run.get();
+	let search = play.search.get();
+	let goal = Goal::for_verdict(baseline.verdict);
+	let dials = play.dials.iter().map(Get::get).collect::<Vec<_>>();
+	let current = run.finding.as_ref().unwrap_or(baseline);
+	let mut headline = View()
+		.class("gap-2")
+		.child(ClaimTitle(claim.statement.clone()));
+	if globe::ready() && run.finding.is_ok() {
+		if run.inputs != check.inputs {
+			globe::add_reported_paths(map, baseline);
+		}
+		globe::add_finding(map, current);
+	}
+	if run.updating {
+		headline = headline.child(Status("Checking these settings…"));
+	}
+	if let Err(error) = &run.finding {
+		headline = headline.child(Alert(format!(
+			"This combination couldn't be checked. {error}"
+		)));
+	}
+	let play_reset = play.clone();
+	let on_save = {
+		let sign_in = crate::auth::current().map(|screens| screens.sign_in);
+		let client = sign_in.map(|_| leptoskit::query::use_query_client());
+		let input = BreakInput {
+			case_slug: document.slug.clone(),
+			claim_id: claim.id.clone(),
+			inputs: run.inputs.clone(),
+			note: None,
+		};
+		let navigation = navigation.clone();
+		let locked = run.updating || run.finding.is_err() || save_state.pending;
+		move || {
+			if locked || save.with_untracked(|save| save.pending) {
+				return;
+			}
+			if offline {
+				save.set(Save {
+					pending: false,
+					message: Some("Reconnect to save this result.".into()),
+				});
+				return;
+			}
+			if !sign_in.is_some_and(|sign_in| sign_in.is_signed_in()) {
+				navigation.navigate(Route::SignIn);
+				return;
+			}
+			save.set(Save {
+				pending: true,
+				message: None,
+			});
+			let client = client.clone();
+			let request = call(SaveBreak {
+				input: input.clone(),
+			});
+			spawn(async move {
+				let result = request.await;
+				if result.is_ok()
+					&& let Some(client) = client
+				{
+					client
+						.invalidate_scope(&leptoskit::rpc::client::query_scope::<CountBreaks>())
+						.await;
+				}
+				save.try_set(Save {
+					pending: false,
+					message: Some(if result.is_ok() {
+						"Saved to the case.".into()
+					} else {
+						"The result couldn't be saved. Try again.".into()
+					}),
+				});
+			});
+		}
+	};
+	if run.finding.is_ok() {
+		headline = headline.child(Readout(
+			readout(goal, current, &dials, document, claim),
+			on_save,
+			move || play_reset.reset(),
+		));
+	}
+	if save_state.pending {
+		headline = headline.child(Status("Saving…"));
+	}
+	if let Some(message) = save_state.message {
+		headline = headline.child(Status(message));
+	}
+	let mut body = View();
+	if !dials.is_empty() {
+		let selected = remember_keyed(&key, || 0_usize);
+		let active = selected.get().min(dials.len() - 1);
+		let options = dials
+			.iter()
+			.enumerate()
+			.map(|(index, dial)| {
+				PillOption::new(&index.to_string(), &dial.spec().label).marked(dial.is_moved())
+			})
+			.collect();
+		let picker = PillGroup("Dials".into(), options, active.to_string(), move |id| {
+			if let Ok(index) = id.parse() {
+				selected.set(index);
+			}
+		})
+		.class("min-[760px]:hidden");
+		body = body.child(Body(vec![
+			Section(
+				goal.heading().into(),
+				vec![CopyText(goal.instruction().into()), DialLegend()],
+			),
+			picker,
+		]));
+		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
+			let signal = *signal;
+			let case_slug = document.slug.clone();
+			let claim_id = claim.id.clone();
+			let changed = play.clone();
+			let set = play.clone();
+			let action = DialActions {
+				changed: Arc::new(move || changed.changed()),
+				preset: Arc::new(move |kind| {
+					set.preset(signal, kind, &case_slug, &claim_id, goal, offline)
+				}),
+				flip_label: if goal == Goal::Break {
+					"Breaks here"
+				} else {
+					"Holds here"
+				},
+				searching: search.key.as_deref() == Some(dial.spec().key.as_str()),
+			};
+			let visibility = if index == active {
+				""
+			} else {
+				"hidden min-[760px]:flex"
+			};
+			body = body.child(
+				View()
+					.class(visibility)
+					.child(LiveDial(
+						signal,
+						format!("dial-{}", dial.spec().key),
+						action,
+					))
+					.child(Divider(16)),
+			);
+		}
+	} else {
+		body = body.child(Body(vec![CopyText(
+			"This check has no adjustable inputs.".into(),
+		)]));
+	}
+	if let Some(message) = search.message {
+		body = body.child(Body(vec![Status(message)]));
+	}
+	let mut source_ids = claim.source_ids.clone();
+	for assumption in check.assumptions.values() {
+		for source in &assumption.source_ids {
+			if !source_ids.contains(source) {
+				source_ids.push(source.clone());
+			}
+		}
+	}
+	let difficulty = if current.difficulties.is_empty() {
+		vec![CopyText(current.summary.clone())]
+	} else {
+		current
+			.difficulties
+			.iter()
+			.map(|item| CopyText(item.explanation.clone()))
+			.collect()
+	};
+	let assumptions = current
+		.assumptions
+		.iter()
+		.map(|item| CopyText(format!("· {}", item.text)))
+		.collect();
+	let limits = current
+		.limits
+		.iter()
+		.map(|item| CopyText(item.clone()))
+		.collect();
+	let count = count_result.map_or_else(
+		|| {
+			if offline || count.is_some_and(|count| count.error().is_some()) {
+				"Saved breaks unavailable.".into()
+			} else {
+				"Counting saved breaks…".into()
+			}
+		},
+		|count| {
+			if count == 1 {
+				"1 saved break".into()
+			} else {
+				format!("{count} saved breaks")
+			}
+		},
+	);
+	body = body.child(Body(vec![
+		Section("Where the difficulty is".into(), difficulty),
+		Section("Under these assumptions".into(), assumptions),
+		Section("What the model leaves out".into(), limits),
+		Sources(document, source_ids),
+		Caption(count),
+	]));
+	(headline, body)
+}
+
+fn readout(
+	goal: Goal,
+	finding: &Finding,
+	dials: &[DialState],
+	document: &CaseDocument,
+	claim: &Claim,
+) -> ReadoutModel {
+	let (metric, unit, lean) = finding.margins.first().map_or_else(
+		|| ("—".into(), "".into(), Lean::resting(finding.verdict)),
+		|margin| {
+			(
+				format!("{}%", plumb_engine::unit::sig4(margin.utilisation * 100.0)),
+				format!("of available · {}", margin.label),
+				if margin.status == finding.verdict {
+					Lean::from_utilisation(margin.utilisation)
+				} else {
+					Lean::resting(finding.verdict)
+				},
+			)
+		},
+	);
+	let moved = dials
+		.iter()
+		.filter(|dial| dial.is_moved())
+		.collect::<Vec<_>>();
+	let outside = moved
+		.iter()
+		.filter(|dial| dial.zone() == Zone::Beyond)
+		.collect::<Vec<_>>();
+	let state = ReadoutState::classify(
+		goal,
+		finding.verdict,
+		!moved.is_empty(),
+		!outside.is_empty(),
+	);
+	match state {
+		ReadoutState::FlippedInside => {
+			let settle = document
+				.unknowns
+				.iter()
+				.find(|unknown| unknown.claim_ids.contains(&claim.id))
+				.map_or_else(
+					|| "a more precise measurement of the inputs you changed",
+					|unknown| unknown.would_settle.trim_end_matches('.'),
+				);
+			let changes = moved
+				.iter()
+				.map(|dial| {
+					format!(
+						"{} changed from {} to {}",
+						dial.spec().label,
+						dial.spec().format(dial.spec().reported),
+						dial.value_text()
+					)
+				})
+				.collect::<Vec<_>>()
+				.join(" and ");
+			ReadoutModel::flipped_inside(
+				goal,
+				finding.verdict,
+				lean,
+				&metric,
+				&unit,
+				&changes,
+				settle,
+			)
+		}
+		ReadoutState::FlippedPastEdge => {
+			let edges = outside
+				.iter()
+				.map(|dial| {
+					let spec = dial.spec();
+					let edge = if dial.value() < spec.possible_low {
+						spec.possible_low
+					} else {
+						spec.possible_high
+					};
+					format!(
+						"{} is at {}, past the documented limit of {}",
+						spec.label,
+						dial.value_text(),
+						spec.format(edge)
+					)
+				})
+				.collect::<Vec<_>>()
+				.join(" and ");
+			ReadoutModel::flipped_past_edge(goal, finding.verdict, lean, &metric, &unit, &edges)
+		}
+		ReadoutState::AtReported | ReadoutState::Pushed => {
+			ReadoutModel::pushing(
+				goal,
+				state,
+				finding.verdict,
+				lean,
+				&metric,
+				&unit,
+				&finding.summary,
+			)
+		}
+	}
+}
+
+fn spawn(task: impl Future<Output = ()> + 'static) {
+	#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+	leptoskit::guest::spawn(task);
+	#[cfg(not(all(target_arch = "wasm32", feature = "native", not(feature = "web"))))]
+	leptoskit::leptos::task::spawn_local(task);
+}

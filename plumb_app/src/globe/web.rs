@@ -8,13 +8,11 @@ use std::rc::Rc;
 use futures::future::AbortHandle;
 use futures::future::Abortable;
 use leptos::prelude::LocalStorage;
-use leptos::prelude::RwSignal;
 use leptos::prelude::Set;
 use leptos::prelude::StoredValue;
 use leptos::prelude::UpdateValue;
 use leptos::prelude::WithValue;
 use leptos::prelude::on_cleanup;
-use plumb_engine::Verdict;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
 use plumb_globe::Path;
@@ -40,6 +38,7 @@ use super::GlobeHandle;
 use super::Insets;
 use super::Overlay;
 use super::Position;
+use super::Scene;
 use super::Tap;
 use super::Tone;
 
@@ -62,8 +61,12 @@ pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
 
 struct Session {
 	_host_taps: TapListener,
+	_resize: Option<ResizeListener>,
 	host: Rc<WebGlobe>,
 	reveals: RefCell<BTreeMap<u32, Reveal>>,
+	presented: RefCell<Option<Scene>>,
+	queued: RefCell<Option<Scene>>,
+	frame_size: Cell<[f64; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -252,6 +255,105 @@ impl Renderer {
 	}
 }
 
+impl Renderer {
+	pub(super) fn present(self, globe: GlobeHandle, scene: Scene) {
+		self.with(|session| {
+			let queued = session.queued.replace(Some(scene));
+			if queued.is_none() {
+				let scheduled = leptos::prelude::request_animation_frame(move || {
+					self.with(|session| {
+						if let Some(scene) = session.queued.take() {
+							draw_scene(globe, session, scene);
+						}
+					});
+				});
+				if scheduled.is_err() {
+					session.queued.take();
+				}
+			}
+		});
+	}
+}
+
+fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
+	let mut last = session.presented.borrow_mut();
+	let old = last.as_ref();
+	if old.is_none_or(|old| old.time != scene.time) {
+		globe.set_time(scene.time.unwrap_or_else(|| js_sys::Date::now() / 1000.0));
+	}
+	for (index, overlay) in scene.overlays.iter().enumerate() {
+		if old.and_then(|old| old.overlays.get(index)) != Some(overlay) {
+			globe.set_overlay(index as u32, overlay);
+		}
+	}
+	if let Some(old) = old {
+		for index in scene.overlays.len()..old.overlays.len() {
+			globe.remove_overlay(index as u32);
+		}
+		for index in scene.pins.len()..old.pins.len() {
+			globe.remove_anchor(index as u32);
+		}
+	}
+	for (index, pin) in scene.pins.iter().enumerate() {
+		globe.set_anchor(
+			index as u32,
+			&format!("plumb-map-pin-{index}"),
+			pin.position,
+			Anchor {
+				above: true,
+				offset: pin.offset,
+			},
+		);
+	}
+
+	let size = web_sys::window().map_or([0.0; 2], |window| {
+		[
+			window
+				.inner_width()
+				.ok()
+				.and_then(|size| size.as_f64())
+				.unwrap_or_default(),
+			window
+				.inner_height()
+				.ok()
+				.and_then(|size| size.as_f64())
+				.unwrap_or_default(),
+		]
+	});
+	let resized = session.frame_size.replace(size) != size;
+	let reframe = resized
+		|| old.is_none_or(|old| {
+			old.key != scene.key
+				|| old.detent != scene.detent
+				|| old.wide_panel != scene.wide_panel
+				|| (scene.world && old.positions != scene.positions)
+		});
+	if reframe {
+		let padding = super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
+		if scene.world && scene.positions.len() <= 1 {
+			session.host.set_insets(plumb_globe::Insets {
+				left: padding.left,
+				top: padding.top,
+				right: padding.right,
+				bottom: padding.bottom,
+			});
+			let centre = scene
+				.positions
+				.first()
+				.copied()
+				.unwrap_or(Position::new(26.0, -90.0, 0.0));
+			globe.fly_to(
+				Position::new(centre.latitude, centre.longitude, 8_800_000.0),
+				0.5,
+			);
+		} else {
+			globe.frame(&scene.positions, padding, 0.5);
+		}
+	}
+
+	*last = Some(scene);
+}
+
 impl From<Position> for plumb_globe::Position {
 	fn from(position: Position) -> Self {
 		Self::new(position.latitude, position.longitude, position.altitude)
@@ -282,23 +384,22 @@ fn dash(length: f64) -> Dash {
 	}
 }
 
-pub(super) fn mount(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+pub(super) fn mount(globe: GlobeHandle) {
 	let (abort, registration) = AbortHandle::new_pair();
 	on_cleanup(move || {
 		abort.abort();
 		globe.renderer.0.try_update_value(|value| value.take());
 		globe.availability.try_set(Availability::Loading);
 		globe.tap.try_set(None);
-		verdict.try_set(None);
 	});
 
 	// spawn_local polls on a microtask after the shared tree has hydrated or mounted.
 	wasm_bindgen_futures::spawn_local(async move {
-		let _ = Abortable::new(start(globe, verdict), registration).await;
+		let _ = Abortable::new(start(globe), registration).await;
 	});
 }
 
-async fn start(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
+async fn start(globe: GlobeHandle) {
 	let renderer = globe.renderer;
 	let (canvas, host) = match attach(renderer).await {
 		Ok(viewport) => viewport,
@@ -319,11 +420,14 @@ async fn start(globe: GlobeHandle, verdict: RwSignal<Option<Verdict>>) {
 	renderer.0.update_value(|session| {
 		*session = Some(Session {
 			_host_taps: taps,
+			_resize: ResizeListener::new(renderer, globe),
 			host: Rc::clone(&host),
 			reveals: RefCell::default(),
+			presented: RefCell::default(),
+			queued: RefCell::default(),
+			frame_size: Cell::default(),
 		})
 	});
-	verdict.set(super::sample::show_starship(globe));
 	globe.availability.set(Availability::Ready);
 
 	let (textures, stars) = futures::join!(host.load_textures(STANDARD), host.load_stars(STARS));
@@ -444,5 +548,36 @@ impl Drop for TapListener {
 				.canvas
 				.remove_event_listener_with_callback(event, self.listener.as_ref().unchecked_ref());
 		}
+	}
+}
+
+struct ResizeListener {
+	window: web_sys::Window,
+	callback: Closure<dyn FnMut()>,
+}
+
+impl ResizeListener {
+	fn new(renderer: Renderer, globe: GlobeHandle) -> Option<Self> {
+		let window = web_sys::window()?;
+		let callback: Closure<dyn FnMut()> = Closure::new(move || {
+			renderer.with(|session| {
+				let scene = session.presented.borrow().clone();
+				if let Some(scene) = scene {
+					renderer.present(globe, scene);
+				}
+			});
+		});
+		window
+			.add_event_listener_with_callback("resize", callback.as_ref().unchecked_ref())
+			.ok()?;
+		Some(Self { window, callback })
+	}
+}
+
+impl Drop for ResizeListener {
+	fn drop(&mut self) {
+		let _ = self
+			.window
+			.remove_event_listener_with_callback("resize", self.callback.as_ref().unchecked_ref());
 	}
 }

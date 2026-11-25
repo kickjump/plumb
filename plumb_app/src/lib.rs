@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod globe;
+mod screens;
 pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
@@ -52,16 +53,27 @@ pub fn App() -> impl leptos::prelude::IntoView {
 	#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
 	globe::bind_viewport({
 		let navigation = navigation.clone();
-		move || navigation.current() == routes::Route::Home
+		move || {
+			matches!(
+				navigation.current(),
+				routes::Route::Home | routes::Route::CaseRoute(_) | routes::Route::ClaimRoute(_)
+			)
+		}
 	});
 
-	Suspense(
+	let screen = Suspense(
 		SuspenseProps::builder()
 			.children(TypedChildren::to_children(move || {
 				leptoskit::web::screen(move || navigation.render())
 			}))
 			.build(),
-	)
+	);
+	#[cfg(not(feature = "extension"))]
+	{
+		(leptoskit::web::render(globe::GlobeViewport()), screen)
+	}
+	#[cfg(feature = "extension")]
+	screen
 }
 
 /// The complete HTML document sent by the SSR server.

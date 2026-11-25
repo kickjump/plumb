@@ -40,6 +40,10 @@ pub enum OmniboxMode {
 		/// Offline: the field is disabled and says so.
 		offline: bool,
 	},
+	/// Searches existing cases, even when the catalogue is offline.
+	Filter { value: String, offline: bool },
+	/// A back button and a title.
+	BackOnly { title: String },
 	/// Inside a case. Shows the original question or link, in secondary ink.
 	InCase {
 		/// What was asked.
@@ -159,9 +163,13 @@ pub fn Omnibox(
 		]))
 		.test_id("omnibox");
 
+	let filter = matches!(&mode, OmniboxMode::Filter { .. });
 	match mode {
-		OmniboxMode::Input { value, offline } => {
-			let placeholder = if offline {
+		OmniboxMode::Input { value, offline } | OmniboxMode::Filter { value, offline } => {
+			let disabled = offline && !filter;
+			let placeholder = if filter {
+				"Find a case"
+			} else if offline {
 				PLACEHOLDER_OFFLINE
 			} else if narrow {
 				PLACEHOLDER_NARROW
@@ -174,8 +182,12 @@ pub fn Omnibox(
 			let field = TextInput()
 				.value(value)
 				.placeholder(placeholder)
-				.aria_label(PLACEHOLDER_WIDE)
-				.enabled(!offline)
+				.aria_label(if filter {
+					"Find a case"
+				} else {
+					PLACEHOLDER_WIDE
+				})
+				.enabled(!disabled)
 				.class(classes(&[
 					"flex-1 h-11 px-1 bg-transparent",
 					Step::Base.class(),
@@ -196,10 +208,10 @@ pub fn Omnibox(
 						.child(PlumbBob(Verdict::Holds, 28, None)),
 				)
 				.child(field)
-				.child(if typed && !offline {
+				.child(if typed && !disabled {
 					button(
 						Glyph::Go,
-						"Check it",
+						if filter { "Find a case" } else { "Check it" },
 						"omnibox-go",
 						send(OmniboxAction::Submit),
 					)
@@ -222,6 +234,16 @@ pub fn Omnibox(
 					"omnibox-share",
 					send(OmniboxAction::Share),
 				))
+		}
+		OmniboxMode::BackOnly { title: text } => {
+			frame
+				.child(button(
+					Glyph::Back,
+					"Back",
+					"omnibox-back",
+					send(OmniboxAction::Back),
+				))
+				.child(title(&text, true, "omnibox-title"))
 		}
 		OmniboxMode::Elsewhere { title: text } => {
 			frame
