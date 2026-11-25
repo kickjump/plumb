@@ -178,6 +178,7 @@ pub fn Omnibox(
 				PLACEHOLDER_WIDE
 			};
 			let typed = !value.trim().is_empty();
+			let empty = value.is_empty();
 			let draw_placeholder = cfg!(all(target_arch = "wasm32", feature = "macos"));
 			let change = Arc::clone(&on_action);
 			let submit = Arc::clone(&on_action);
@@ -201,7 +202,7 @@ pub fn Omnibox(
 					submit(OmniboxAction::Submit);
 					EventOutcome::Handled
 				});
-			let field = if draw_placeholder && !typed {
+			let field = if draw_placeholder {
 				View()
 					.class("relative flex-1 h-11")
 					.child(
@@ -210,6 +211,7 @@ pub fn Omnibox(
 								"absolute left-1 top-3",
 								Step::Base.class(),
 								Tone::Ink2.class(),
+								if empty { "" } else { "hidden" },
 							]))
 							.aria_hidden(true),
 					)

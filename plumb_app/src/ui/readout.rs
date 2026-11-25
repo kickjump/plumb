@@ -298,6 +298,10 @@ pub fn Readout(
 	}
 
 	let on_reset = Arc::new(on_reset);
+	let compact_reset = matches!(
+		model.state,
+		ReadoutState::Pushed | ReadoutState::FlippedPastEdge
+	);
 	let actions = match model.state {
 		ReadoutState::AtReported => None,
 		ReadoutState::FlippedInside => {
@@ -347,12 +351,12 @@ pub fn Readout(
 		} else {
 			ink::frame(390.0, 180.0, ink::NOTE, 739, None)
 		})
-		.children(
-			model
-				.state
-				.is_moved()
-				.then(|| Text("Your push").class(classes(&[Step::Xs.class(), Tone::Ink.class()]))),
-		)
+		.children(model.state.is_moved().then(|| {
+			View()
+				.class("flex-row items-center justify-between gap-2")
+				.child(Text("Your push").class(classes(&[Step::Xs.class(), Tone::Ink.class()])))
+				.children(compact_reset.then(|| actions.clone()).flatten())
+		}))
 		.child(
 			View()
 				.class("flex-row items-center gap-2")
@@ -368,7 +372,7 @@ pub fn Readout(
 				.child(text),
 		)
 		.child(explanation)
-		.children(actions)
+		.children((!compact_reset).then_some(actions).flatten())
 }
 
 #[cfg(test)]

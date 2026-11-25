@@ -573,13 +573,28 @@ pub(super) fn physics_claim(
 			}
 		})
 		.class("min-[760px]:hidden");
-		body = body.child(Body(vec![
-			Section(
-				goal.heading().into(),
-				vec![CopyText(goal.instruction().into()), DialLegend()],
-			),
-			picker,
-		]));
+		body = body
+			.child(
+				Body(vec![Section(
+					goal.heading().into(),
+					vec![CopyText(goal.instruction().into()), DialLegend()],
+				)])
+				.class("hidden min-[760px]:flex"),
+			)
+			.child(
+				View()
+					.class("gap-1 px-4 pt-2 min-[760px]:hidden")
+					.child(
+						View()
+							.class("flex-row flex-wrap items-center gap-2")
+							.child(Text(goal.heading()).class(format!(
+								"text-sm font-semibold {}",
+								crate::ui::theme::color::INK.text
+							)))
+							.child(DialLegend()),
+					)
+					.children((dials.len() > 1).then_some(picker)),
+			);
 		body = body.children(search.status().map(|status| Body(vec![status])));
 		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
 			let signal = *signal;
