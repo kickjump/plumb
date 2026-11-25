@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use leptoskit::prelude::*;
 use leptoskit::rpc::client::call;
-use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::breaks::CountBreaks;
 use plumb_backend::rpc::breaks::SaveBreak;
 use plumb_engine::BreakGoal;
@@ -22,6 +21,7 @@ use plumb_shared::records::BreakInput;
 
 use super::case::Sources;
 use super::compute;
+use super::data;
 use super::globe;
 use crate::globe::Scene;
 use crate::routes::Navigation;
@@ -404,7 +404,7 @@ pub(super) fn physics_claim(
 		work: remember_keyed(&key, Work::default),
 	};
 	let count = (!offline).then(|| {
-		use_rpc_query({
+		data::rpc_query(&key, {
 			let case_slug = document.slug.clone();
 			let claim_id = claim.id.clone();
 			move || {
@@ -526,6 +526,9 @@ pub(super) fn physics_claim(
 	}
 	let mut body = View();
 	if !dials.is_empty() {
+		// The interpreter builds hidden children too. Mount only the selected
+		// dial there so switching dials keeps each guest turn bounded.
+		let single_dial = cfg!(all(target_arch = "wasm32", feature = "native"));
 		let selected = remember_keyed(&key, || 0_usize);
 		let active = selected.get().min(dials.len() - 1);
 		let options = dials
@@ -544,19 +547,22 @@ pub(super) fn physics_claim(
 			if let Ok(index) = id.parse() {
 				selected.set(index);
 			}
-		})
-		.class("min-[760px]:hidden");
+		});
 		body = body
-			.child(
+			.children((!single_dial).then(|| {
 				Body(vec![Section(
 					goal.heading().into(),
 					vec![CopyText(goal.instruction().into()), DialLegend()],
 				)])
-				.class("hidden min-[760px]:flex"),
-			)
+				.class("hidden min-[760px]:flex")
+			}))
 			.child(
 				View()
-					.class("gap-1 px-4 pt-2 min-[760px]:hidden")
+					.class(if single_dial {
+						"gap-1 px-4 pt-2"
+					} else {
+						"gap-1 px-4 pt-2 min-[760px]:hidden"
+					})
 					.child(
 						View()
 							.class("flex-row flex-wrap items-center gap-2")
@@ -570,6 +576,9 @@ pub(super) fn physics_claim(
 			);
 		body = body.children(search.status().map(|status| Body(vec![status])));
 		for (index, (dial, signal)) in dials.iter().zip(&play.dials).enumerate() {
+			if single_dial && index != active {
+				continue;
+			}
 			let signal = *signal;
 			let plausible = check
 				.assumptions

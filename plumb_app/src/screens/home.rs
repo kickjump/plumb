@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use leptoskit::prelude::*;
-use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::cases::ListPublicCases;
 use plumb_engine::Verdict;
 use plumb_shared::records::CaseSummary;
@@ -34,7 +33,7 @@ use crate::ui::sheet::SurfaceContent;
 #[component]
 pub fn HomePage(navigation: Navigation) -> Element {
 	let offset = remember(|| 0);
-	let request = use_rpc_query(move || {
+	let request = data::rpc_query(&(), move || {
 		ListPublicCases {
 			page: PageRequest {
 				offset: offset.get(),

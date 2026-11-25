@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryHandle;
 use leptoskit::rpc::FnError;
+use leptoskit::rpc::Operation;
+use leptoskit::rpc::client::use_rpc_query;
 use plumb_engine::Verdict;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
@@ -20,6 +22,25 @@ pub(super) enum Load<T> {
 	Offline(T),
 	Error,
 	Missing,
+}
+
+#[track_caller]
+pub(super) fn rpc_query<Q: Operation>(
+	key: &impl std::hash::Hash,
+	args: impl Fn() -> Q + Send + Sync + 'static,
+) -> QueryHandle<Q::Output, FnError>
+where
+	Q::Output: Clone,
+{
+	// Native rebuilds the screen to apply each finding and ruler update.
+	// One observer per screen keeps those rebuilds from retrying failed HTTP calls.
+	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	return remember_keyed(key, || use_rpc_query(args)).get_untracked();
+	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
+	{
+		let _ = key;
+		use_rpc_query(args)
+	}
 }
 
 pub(super) fn load<T: Clone + Send + Sync + 'static>(

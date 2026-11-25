@@ -1,5 +1,4 @@
 use leptoskit::prelude::*;
-use leptoskit::rpc::client::use_rpc_query;
 use plumb_backend::rpc::cases::GetCase;
 use plumb_engine::Verdict;
 use plumb_shared::case::CaseDocument;
@@ -83,7 +82,7 @@ pub fn CasePage(
 	claim_id: Option<String>,
 	navigation: Navigation,
 ) -> Element {
-	let query = use_rpc_query({
+	let query = data::rpc_query(&slug, {
 		let slug = slug.clone();
 		move || GetCase { slug: slug.clone() }
 	});
