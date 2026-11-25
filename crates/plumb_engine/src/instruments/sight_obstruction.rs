@@ -8,7 +8,7 @@
 //! block the view, so there are two margins:
 //!
 //! 1. **The curve of the Earth**, exactly the margin of `sight.horizon` (the same function judges
-//!    both, [`crate::instruments::sight_horizon::distance_margin`]). With an obstruction of height
+//!    both, `distance_margin` in the `sight_horizon` module). With an obstruction of height
 //!    zero nothing else can block the view, so the two instruments return the same verdict.
 //! 2. **The obstruction**: the line of sight must pass above the top of it. The height of the line
 //!    above sea level at the obstruction's distance is worked out on a sphere of effective radius

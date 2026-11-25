@@ -11,6 +11,7 @@ use plumb_engine::InstrumentId as I;
 use plumb_engine::RobustnessRequest;
 use plumb_engine::Verdict;
 use plumb_engine::break_point;
+use plumb_engine::break_point_search;
 use plumb_engine::evaluate;
 use plumb_engine::instruments::flow_capacity::jam_density;
 use plumb_engine::instruments::flow_capacity::peak_density;
@@ -593,12 +594,9 @@ fn the_new_instruments_support_break_points_and_robustness() {
 			"instrument": id, "inputs": {}, "key": key, "goal": "any_change"
 		}))
 		.unwrap();
-		let bp = break_point(&req).unwrap();
+		let found = break_point_search(&req).unwrap();
 		// Scanned, so the answer says how coarse the scan was.
-		assert!(
-			bp.below_search.probes > 0 || bp.above_search.probes > 0,
-			"{id}"
-		);
+		assert!(found.below.probes > 0 || found.above.probes > 0, "{id}");
 		let rob: RobustnessRequest = serde_json::from_value(serde_json::json!({
 			"instrument": id, "samples": 200, "seed": 7
 		}))

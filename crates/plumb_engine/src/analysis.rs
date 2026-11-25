@@ -124,6 +124,17 @@ pub struct SearchCoverage {
 	pub resolution: f64,
 }
 
+/// A [`BreakPoint`] together with how each side of the range was searched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BreakSearch {
+	/// The answer.
+	pub break_point: BreakPoint,
+	/// How the side below the starting value was searched.
+	pub below: SearchCoverage,
+	/// How the side above the starting value was searched.
+	pub above: SearchCoverage,
+}
+
 /// The answer to a break-point request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BreakPoint {
@@ -150,10 +161,6 @@ pub struct BreakPoint {
 	pub below: Option<Crossing>,
 	/// The crossing above the starting value, if there is one in the physical range.
 	pub above: Option<Crossing>,
-	/// How the side below the starting value was searched.
-	pub below_search: SearchCoverage,
-	/// How the side above the starting value was searched.
-	pub above_search: SearchCoverage,
 	/// Which crossing is closer, measured in widths of the plausible range.
 	pub nearest: Option<Direction>,
 	/// One plain sentence.
@@ -178,6 +185,18 @@ const BISECT_STEPS: u32 = 80;
 /// Returns [`EngineError`] if the key is not an input of the instrument, the base inputs are
 /// invalid, or the reported value is not a finite number.
 pub fn break_point(req: &BreakPointRequest) -> Result<BreakPoint> {
+	break_point_search(req).map(|s| s.break_point)
+}
+
+/// Like [`break_point`], and also says how each side was searched ([`SearchCoverage`]): exactly,
+/// or by a scan whose widest gap between probes is the resolution. The sentence in
+/// [`BreakPoint::summary`] already says "at this resolution" when a scan found nothing; this gives
+/// the numbers behind it.
+///
+/// # Errors
+///
+/// As for [`break_point`].
+pub fn break_point_search(req: &BreakPointRequest) -> Result<BreakSearch> {
 	if req.reported.is_some_and(|r| !r.is_finite()) {
 		return Err(EngineError::NotFinite {
 			key: "reported".to_owned(),
@@ -346,13 +365,15 @@ pub fn break_point(req: &BreakPointRequest) -> Result<BreakPoint> {
 		already_met,
 		below,
 		above,
-		below_search,
-		above_search,
 		nearest,
 		summary: String::new(),
 	};
-	bp.summary = break_summary(&bp, input);
-	Ok(bp)
+	bp.summary = break_summary(&bp, input, (below_search, above_search));
+	Ok(BreakSearch {
+		break_point: bp,
+		below: below_search,
+		above: above_search,
+	})
 }
 
 /// Walk from `from` toward `toward` in ever larger steps (a billionth of the way first) until
@@ -450,7 +471,11 @@ fn goal_phrase(goal: BreakGoal, already: bool) -> &'static str {
 	}
 }
 
-fn break_summary(bp: &BreakPoint, input: &InputSpec) -> String {
+fn break_summary(
+	bp: &BreakPoint,
+	input: &InputSpec,
+	(below_search, above_search): (SearchCoverage, SearchCoverage),
+) -> String {
 	let label = &bp.label;
 	let phrase = goal_phrase(bp.goal, bp.already_met);
 	let Some(dir) = bp.nearest else {
@@ -459,12 +484,12 @@ fn break_summary(bp: &BreakPoint, input: &InputSpec) -> String {
 			input.show(input.hard.min),
 			input.show(input.hard.max)
 		);
-		if bp.below_search.exact && bp.above_search.exact {
+		if below_search.exact && above_search.exact {
 			return format!(
 				"No value of \"{label}\" anywhere in its physically possible range ({range}) makes the check {phrase}: the boundary was solved exactly, so this input alone cannot move the verdict that way."
 			);
 		}
-		let gap = bp.below_search.resolution.max(bp.above_search.resolution);
+		let gap = below_search.resolution.max(above_search.resolution);
 		return format!(
 			"No value of \"{label}\" was found, between {range}, that makes the check {phrase}, at this resolution: values were tried at most {} apart, so a change over a narrower stretch than that could have been missed.",
 			input.show(gap)

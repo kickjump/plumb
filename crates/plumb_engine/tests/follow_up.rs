@@ -18,6 +18,7 @@ use plumb_engine::InstrumentId as I;
 use plumb_engine::RobustnessRequest;
 use plumb_engine::Verdict;
 use plumb_engine::break_point;
+use plumb_engine::break_point_search;
 use plumb_engine::catalogue;
 use plumb_engine::evaluate;
 use plumb_engine::robustness;
@@ -236,7 +237,9 @@ fn a_band_narrower_than_the_scan_is_found_where_the_boundary_can_be_solved() {
 		.with("delay", 1_000.0)
 		.with("speed_uncertainty", 0.0)
 		.with("delay_timing_tolerance", 0.001);
-	let bp = break_point(&bp_request("sound.arrival", &start, "distance", "holds")).unwrap();
+	let found =
+		break_point_search(&bp_request("sound.arrival", &start, "distance", "holds")).unwrap();
+	let bp = found.break_point.clone();
 	let up = bp.above.as_ref().expect("the band is found");
 	let c = fact(
 		&evaluate(I::SoundArrival, &start).unwrap(),
@@ -248,9 +251,7 @@ fn a_band_narrower_than_the_scan_is_found_where_the_boundary_can_be_solved() {
 		up.value,
 		c * 1_000.0
 	);
-	assert!(
-		at(&bp, &["above_search", "exact"]) == true && at(&bp, &["below_search", "exact"]) == true
-	);
+	assert!(at(&found, &["above", "exact"]) == true && at(&found, &["below", "exact"]) == true);
 	// It is a real crossing: Holds at the value, not Holds a hair before it.
 	let at = evaluate(I::SoundArrival, &start.clone().with("distance", up.value)).unwrap();
 	let before = evaluate(
@@ -280,15 +281,16 @@ fn an_exact_crossing_is_the_boundary_for_every_goal_and_both_inputs() {
 			.with("delay", 30.0)
 			.with("speed_uncertainty", 0.0),
 	];
-	let mut found = 0;
+	let mut crossings = 0;
 	for start in &starts {
 		for key in ["distance", "delay"] {
 			for goal in ["breaks", "strained", "holds", "any_change"] {
 				let req = bp_request("sound.arrival", start, key, goal);
-				let bp = break_point(&req).unwrap();
+				let found = break_point_search(&req).unwrap();
+				let bp = found.break_point.clone();
 				assert!(
-					at(&bp, &["above_search", "exact"]) == true
-						&& at(&bp, &["below_search", "exact"]) == true
+					at(&found, &["above", "exact"]) == true
+						&& at(&found, &["below", "exact"]) == true
 				);
 				let base = evaluate(I::SoundArrival, start).unwrap().verdict;
 				for c in [bp.below.as_ref(), bp.above.as_ref()].into_iter().flatten() {
@@ -315,35 +317,36 @@ fn an_exact_crossing_is_the_boundary_for_every_goal_and_both_inputs() {
 						"{key} {goal}: {before:?} before {}",
 						c.value_before
 					);
-					found += 1;
+					crossings += 1;
 				}
 			}
 		}
 	}
-	assert!(found >= 20, "only {found} crossings were checked");
+	assert!(crossings >= 20, "only {crossings} crossings were checked");
 }
 
 #[test]
 fn no_crossing_found_by_a_scan_says_at_this_resolution_never_none_exists() {
 	// The bearing only places the source on the globe, so no value of it changes any verdict. It is
 	// scanned (there is no exact solution for it), so the answer must say how coarse the scan was.
-	let bp = break_point(&bp_request(
+	let found = break_point_search(&bp_request(
 		"sound.arrival",
 		&Inputs::new(),
 		"bearing_to_source",
 		"breaks",
 	))
 	.unwrap();
+	let bp = found.break_point.clone();
 	assert!(bp.below.is_none() && bp.above.is_none());
-	assert_eq!(at(&bp, &["above_search", "exact"]), json!(false));
-	assert!(at(&bp, &["above_search", "probes"]).as_u64().unwrap() > 0);
-	assert!(at(&bp, &["above_search", "resolution"]).as_f64().unwrap() > 0.0);
+	assert_eq!(at(&found, &["above", "exact"]), json!(false));
+	assert!(at(&found, &["above", "probes"]).as_u64().unwrap() > 0);
+	assert!(at(&found, &["above", "resolution"]).as_f64().unwrap() > 0.0);
 	assert!(bp.summary.contains("at this resolution"), "{}", bp.summary);
 	assert!(!bp.summary.contains("anywhere"), "{}", bp.summary);
 	assert!(!bp.summary.contains("cannot move"), "{}", bp.summary);
 
 	// Where the boundary is solved exactly, the absence of a crossing is a fact, and says so.
-	let bp = break_point(&bp_request(
+	let found = break_point_search(&bp_request(
 		"sound.arrival",
 		&Inputs::new()
 			.with("distance", 3_000.0)
@@ -353,9 +356,10 @@ fn no_crossing_found_by_a_scan_says_at_this_resolution_never_none_exists() {
 		"breaks",
 	))
 	.unwrap();
+	let bp = found.break_point.clone();
 	assert!(bp.below.is_some() || bp.above.is_some());
 	// A key that never matters for the verdict but can be solved: none for delay at distance zero.
-	let bp = break_point(&bp_request(
+	let found = break_point_search(&bp_request(
 		"sound.arrival",
 		&Inputs::new().with("distance", 0.0).with("delay", 8.7),
 		"delay",
@@ -363,7 +367,7 @@ fn no_crossing_found_by_a_scan_says_at_this_resolution_never_none_exists() {
 	))
 	.unwrap();
 	assert_eq!(
-		at(&bp, &["above_search", "exact"]),
+		at(&found, &["above", "exact"]),
 		json!(false),
 		"a delay with no distance has no solved boundary"
 	);
@@ -380,7 +384,8 @@ fn a_crossing_outside_the_plausible_range_on_the_far_side_is_called_outside() {
 		"breaks",
 	);
 	req.plausible = Some(plumb_engine::Span::new(100_000.0, 110_000.0, 120_000.0));
-	let bp = break_point(&req).unwrap();
+	let found = break_point_search(&req).unwrap();
+	let bp = found.break_point.clone();
 	let c = bp.above.as_ref().expect("a crossing above");
 	assert!(c.value < 100_000.0);
 	assert!(c.outside_plausible, "{}", bp.summary);
