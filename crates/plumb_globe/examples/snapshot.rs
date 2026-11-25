@@ -245,7 +245,9 @@ mod native {
 					"--imagery" => options.imagery = true,
 					"--sketch" => options.style = PlaceStyle::Sketch,
 					"--no-ground" => options.no_ground = true,
-					"--computed-shadows" => options.ground_lighting = GroundLighting::ComputedShadows,
+					"--computed-shadows" => {
+						options.ground_lighting = GroundLighting::ComputedShadows
+					}
 					_ => options.positional.push(arg),
 				}
 			}
