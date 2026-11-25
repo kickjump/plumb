@@ -260,7 +260,9 @@ Run `cargo xtask atlas collect-cases` before starting the web app with the
 bundled cases. It reads the dated places in `cases/`, prewarms daily NASA
 GIBS tiles, collects Copernicus terrain and OpenStreetMap history, and
 looks for Sentinel-2 cut-outs around the recorded dates. Sentinel-2
-cut-outs require GDAL. The command caps distinct places and days, skips
+cut-outs require GDAL. It considers up to 35 days before and 14 days
+after a recorded day so cloudy passes near the event can leave room
+for clearer captures. The command caps distinct places and days, skips
 undated claims, reports gaps by source, and reuses completed surveys,
 stored immutable photographs and the upstream response cache on a repeat
 run. Use `--db PATH` to prepare a separate Atlas database.

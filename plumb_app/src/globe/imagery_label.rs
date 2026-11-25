@@ -17,8 +17,9 @@ pub(super) fn format_imagery(
 		let acquired = iso_time(photo.captured);
 		let (date, offset) = if let Some(through) = photo.capture_through {
 			let end = iso_time(through);
-			let relative =
-				ground.selected_seconds - ground.selected_seconds.clamp(photo.captured, through);
+			let relative = ground
+				.selected_seconds
+				.saturating_sub(ground.selected_seconds.clamp(photo.captured, through));
 			let offset = if relative == 0 {
 				"selected moment within the date range".to_owned()
 			} else {
@@ -43,7 +44,7 @@ pub(super) fn format_imagery(
 					"{} UTC",
 					acquired.get(..19).unwrap_or(&acquired).replace('T', " ")
 				),
-				instant_offset(photo.captured - ground.selected_seconds),
+				instant_offset(photo.captured.saturating_sub(ground.selected_seconds)),
 			)
 		};
 		format!(
@@ -68,15 +69,24 @@ pub(super) fn format_imagery(
 				)
 			}
 			Some(ImagerySource::BlackMarble { observation, .. }) => {
+				let year = observation.date.year();
 				format!(
-					"NASA GIBS Black Marble · {} annual night composite",
-					observation.date.year()
+					"NASA GIBS Black Marble · {year} annual night composite{}",
+					year_offset(ground.selected_seconds, year),
 				)
 			}
 			Some(ImagerySource::NightComposite) => {
-				"Bundled NASA night imagery · 2016 composite".to_owned()
+				format!(
+					"Bundled NASA night imagery · 2016 composite{}",
+					year_offset(ground.selected_seconds, 2016)
+				)
 			}
-			_ => "Bundled NASA Blue Marble · July 2004".to_owned(),
+			_ => {
+				format!(
+					"Bundled NASA Blue Marble · July 2004{}",
+					year_offset(ground.selected_seconds, 2004)
+				)
+			}
 		}
 	};
 	if ground.loading {
@@ -132,4 +142,18 @@ fn instant_offset(seconds: i64) -> String {
 			duration(seconds.unsigned_abs())
 		)
 	}
+}
+
+fn year_offset(seconds: i64, year: i32) -> String {
+	let date = js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.0));
+	let selected = date.get_utc_full_year();
+	let difference = i64::from(year) - i64::from(selected);
+	if selected == 0 || difference == 0 {
+		return String::new();
+	}
+	let direction = if difference < 0 { "before" } else { "after" };
+	format!(
+		" · {} y {direction} selected year",
+		difference.unsigned_abs()
+	)
 }

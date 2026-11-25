@@ -503,6 +503,10 @@ impl Globe {
 		let Some(bundled_metres) = self.bundled_metres else {
 			return 0.0;
 		};
+		let fallback = (bundled_metres * 10.0).min(144_000.0);
+		if position.altitude >= crate::ground::MAX_GROUND_ALTITUDE {
+			return fallback;
+		}
 		let focus = Place::focus(&self.camera);
 		if let Some(place) = &self.places
 			&& let Some(elevation) = place.terrain_elevation(focus)
@@ -515,8 +519,7 @@ impl Globe {
 		}
 		// Leave room to request the one near-field probe while keeping the
 		// coarse fallback in view. A finer loaded GIBS level relaxes the limit.
-		let fallback = (bundled_metres * 10.0).min(144_000.0);
-		match self.imagery_at(position) {
+		match self.imagery_at(focus) {
 			ImagerySource::Daily { level, .. } | ImagerySource::BlackMarble { level, .. } => {
 				let metres = (0.8 * std::f64::consts::TAU * crate::EQUATORIAL_RADIUS)
 					/ (512.0 * f64::from(1_u32 << level));

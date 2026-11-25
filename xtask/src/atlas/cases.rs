@@ -19,8 +19,12 @@ use plumb_atlas::ingest::AtlasRuntime;
 use plumb_atlas::ingest::fetch_or_get_gibs_tile;
 use plumb_atlas::ingest::ingest_osm_history;
 use plumb_atlas::ingest::ingest_terrain_area;
+use plumb_atlas::ingest::tile_key;
 use plumb_atlas::schema::AtlasCoverage;
 use plumb_atlas::schema::AtlasGroundPhoto;
+use plumb_atlas::schema::AtlasTile;
+use plumb_atlas::terrain::COPERNICUS_TERRAIN_LAYER;
+use plumb_atlas::terrain::COPERNICUS_TERRAIN_TIME_KEY;
 use plumb_atlas::types::BBox;
 use serde_json::Value;
 
@@ -154,26 +158,46 @@ pub(super) async fn collect(path: &Path, flags: &BTreeMap<String, String>) -> Re
 
 async fn has_coverage(
 	db: &Db,
-	layer: &str,
 	bbox: BBox,
-	window: Option<(DateTime<Utc>, DateTime<Utc>)>,
+	from: DateTime<Utc>,
+	to: DateTime<Utc>,
 ) -> Result<bool, String> {
-	let mut query = AtlasCoverage::query().filter(|row| {
-		row.layer.eq(layer)
-			& row.status.eq("complete")
-			& row.west.lte(bbox.west)
-			& row.south.lte(bbox.south)
-			& row.east.gte(bbox.east)
-			& row.north.gte(bbox.north)
-	});
-	if let Some((from, to)) = window {
-		query = query.filter(|row| row.time_start.lte(from) & row.time_end.gte(to));
-	}
-	query
+	AtlasCoverage::query()
+		.filter(|row| {
+			row.layer.eq("osm_history")
+				& row.status.eq("complete")
+				& row.west.lte(bbox.west)
+				& row.south.lte(bbox.south)
+				& row.east.gte(bbox.east)
+				& row.north.gte(bbox.north)
+				& row.time_start.lte(from)
+				& row.time_end.gte(to)
+		})
 		.first(db)
 		.await
 		.map(|row| row.is_some())
 		.map_err(|error| error.to_string())
+}
+
+async fn terrain_complete(db: &Db, bounds: BBox) -> Result<bool, leptoskit_db::DbError> {
+	let keys: Vec<_> = xyz_tiles_for_bbox(bounds, DEFAULT_TERRAIN_ZOOM)
+		.into_iter()
+		.map(|tile| {
+			tile_key(
+				COPERNICUS_TERRAIN_LAYER,
+				COPERNICUS_TERRAIN_TIME_KEY,
+				i32::from(tile.z),
+				tile.x as i32,
+				tile.y as i32,
+			)
+		})
+		.collect();
+	let count = keys.len() as u64;
+	AtlasTile::query()
+		.filter(|row| row.tile_key.in_list(keys))
+		.count(db)
+		.await
+		.map(|stored| stored == count)
 }
 
 async fn collect_tiles(
@@ -183,7 +207,7 @@ async fn collect_tiles(
 	now: DateTime<Utc>,
 	seen: &mut BTreeSet<(NaiveDate, u8, u32, u32)>,
 ) {
-	match has_coverage(db, "copernicus-glo-30", site.terrain, None).await {
+	match terrain_complete(db, site.terrain).await {
 		Ok(true) => println!("  Terrain: already collected"),
 		Ok(false) => {
 			match ingest_terrain_area(db, runtime, site.terrain, DEFAULT_TERRAIN_ZOOM).await {
@@ -193,24 +217,31 @@ async fn collect_tiles(
 		}
 		Err(error) => println!("  Terrain coverage unavailable: {error}"),
 	}
-	for &day in &site.days {
-		let from = midnight(day);
-		let to = (from + chrono::Duration::days(1)).min(now);
-		match has_coverage(db, "osm_history", site.features, Some((from, to))).await {
-			Ok(true) => println!("  Features {day}: already collected"),
+	let mut days = site.days.iter().copied().peekable();
+	while let Some(first) = days.next() {
+		let mut last = first;
+		while days.peek().is_some_and(|day| last.succ_opt() == Some(*day)) {
+			last = days.next().expect("next day was present");
+		}
+		let from = midnight(first);
+		let to = (midnight(last) + chrono::Duration::days(1)).min(now);
+		match has_coverage(db, site.features, from, to).await {
+			Ok(true) => println!("  Features {first} to {last}: already collected"),
 			Ok(false) => {
-				match ingest_osm_history(db, runtime, site.features, from, to, 1).await {
+				match ingest_osm_history(db, runtime, site.features, from, to, 4).await {
 					Ok(result) => {
 						println!(
-							"  Features {day}: stored {} versions",
+							"  Features {first} to {last}: stored {} versions",
 							result.versions_written
 						)
 					}
-					Err(error) => println!("  Features {day} unavailable: {error}"),
+					Err(error) => println!("  Features {first} to {last} unavailable: {error}"),
 				}
 			}
-			Err(error) => println!("  Feature coverage {day} unavailable: {error}"),
+			Err(error) => println!("  Feature coverage {first} to {last} unavailable: {error}"),
 		}
+	}
+	for &day in &site.days {
 		collect_satellite(db, runtime, site, day, seen).await;
 	}
 	let mut ready = 0;
@@ -257,9 +288,9 @@ async fn collect_photos(db: &Db, runtime: &AtlasRuntime, site: &Site, now: DateT
 			day.checked_add_days(Days::new(1))
 				.expect("validated case day"),
 		);
-		for (from, to) in [
-			(start - chrono::Duration::days(6), end.min(now)),
-			(end, (end + chrono::Duration::days(6)).min(now)),
+		for (from, to, limit) in [
+			(start - chrono::Duration::days(35), end.min(now), 2),
+			(end, (end + chrono::Duration::days(14)).min(now), 1),
 		] {
 			if from > to {
 				continue;
@@ -270,8 +301,8 @@ async fn collect_photos(db: &Db, runtime: &AtlasRuntime, site: &Site, now: DateT
 				overview: Some(site.overview),
 				from,
 				to,
-				limit: 1,
-				max_scene_cloud: 100,
+				limit,
+				max_scene_cloud: 80,
 				scene: None,
 			};
 			match collect_ground(db, &runtime.http, &request).await {
