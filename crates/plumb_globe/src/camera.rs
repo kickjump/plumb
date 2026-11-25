@@ -5,9 +5,11 @@ use glam::DQuat;
 use glam::DVec2;
 use glam::DVec3;
 
+use crate::Insets;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::Position;
 use crate::earth::SCALE;
+use crate::framing;
 
 const MIN_ALTITUDE: f64 = 20.0;
 const MAX_ALTITUDE: f64 = 3_000_000_000.0;
@@ -95,6 +97,7 @@ struct Grab {
 /// Stateful orbit camera. All camera and picking operations use double precision.
 pub struct Camera {
 	viewport: DVec2,
+	insets: Insets,
 	orbit: DQuat,
 	scaled_altitude: f64,
 	tilt: f64,
@@ -110,6 +113,7 @@ impl Camera {
 	pub fn new(viewpoint: Viewpoint, width: u32, height: u32) -> Self {
 		let mut camera = Self {
 			viewport: viewport(width, height),
+			insets: Insets::default(),
 			orbit: DQuat::IDENTITY,
 			scaled_altitude: MIN_ALTITUDE / EQUATORIAL_RADIUS,
 			tilt: 0.0,
@@ -155,6 +159,33 @@ impl Camera {
 			}
 			self.dirty = true;
 		}
+	}
+
+	/// Sets the physical-pixel insets used by the camera projection and flights.
+	pub fn set_insets(&mut self, insets: Insets) {
+		if self.insets != insets {
+			self.insets = insets;
+			self.grab = None;
+			self.spin = DVec3::ZERO;
+			self.dirty = true;
+		}
+	}
+
+	/// Fits the given positions inside the uncovered viewport and flies there.
+	///
+	/// Points on the far side remain occluded. Returns false for an empty or
+	/// invalid set of positions.
+	pub fn frame_positions(&mut self, positions: &[Position], seconds: f64) -> bool {
+		let Some(mut destination) = framing::focus(positions, self.field_of_view) else {
+			return false;
+		};
+		let preview = Self::new(destination, self.viewport.x as u32, self.viewport.y as u32);
+		let frame = preview.frame();
+		let (start, end) = self.insets.bounds(self.viewport);
+		let tangent = frame.tangent * ((end - start) / self.viewport) * 0.85;
+		destination.position.altitude = framing::fit(&frame, positions, tangent);
+		self.fly_to(destination, seconds);
+		true
 	}
 
 	/// Returns whether the scene has changed or the camera is still moving.
@@ -289,7 +320,7 @@ impl Camera {
 	/// Projects a WGS84 position, returning `None` when occluded or outside the viewport.
 	pub fn project(&self, position: Position) -> Option<DVec2> {
 		let frame = self.frame();
-		let point = position.to_ecef() / (EQUATORIAL_RADIUS * SCALE);
+		let point = framing::scaled(position);
 		let relative = point - frame.eye;
 		let depth = relative.dot(frame.forward);
 
@@ -300,8 +331,8 @@ impl Camera {
 			return None;
 		}
 
-		let x = relative.dot(frame.right) / (depth * frame.tangent.x);
-		let y = relative.dot(frame.up) / (depth * frame.tangent.y);
+		let x = relative.dot(frame.right) / (depth * frame.tangent.x) + frame.offset.x;
+		let y = relative.dot(frame.up) / (depth * frame.tangent.y) + frame.offset.y;
 
 		(x.abs() <= 1.0 && y.abs() <= 1.0)
 			.then_some(DVec2::new(x + 1.0, 1.0 - y) * 0.5 * self.viewport)
@@ -320,7 +351,11 @@ impl Camera {
 		let normal = self.orbit * DVec3::Z;
 		let local = self.orbit * DQuat::from_rotation_x(self.tilt.to_radians());
 		let tangent = (0.5 * self.field_of_view.to_radians()).tan();
+		let (start, end) = self.insets.bounds(self.viewport);
+		let offset = ((start + end) / self.viewport - DVec2::ONE) * DVec2::new(1.0, -1.0);
 		Frame {
+			offset,
+			viewport: self.viewport,
 			eye: normal * (1.0 + self.scaled_altitude),
 			right: local * DVec3::X,
 			up: local * DVec3::Y,
@@ -398,7 +433,10 @@ impl Camera {
 	}
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Frame {
+	pub offset: DVec2,
+	pub viewport: DVec2,
 	pub eye: DVec3,
 	pub right: DVec3,
 	pub up: DVec3,
@@ -408,8 +446,9 @@ pub(crate) struct Frame {
 
 impl Frame {
 	fn ray(&self, pixel: DVec2, viewport: DVec2) -> DVec3 {
-		let ndc = (2.0 * pixel / viewport - DVec2::ONE) * self.tangent;
-		(self.forward + ndc.x * self.right - ndc.y * self.up).normalize()
+		let ndc = (2.0 * pixel / viewport - DVec2::ONE) * DVec2::new(1.0, -1.0);
+		let angle = (ndc - self.offset) * self.tangent;
+		(self.forward + angle.x * self.right + angle.y * self.up).normalize()
 	}
 }
 

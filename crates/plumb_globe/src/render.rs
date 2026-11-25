@@ -8,6 +8,7 @@ use crate::atmosphere::optical_columns;
 use crate::camera::Frame;
 use crate::earth::EQUATORIAL_RADIUS;
 use crate::earth::SCALE;
+use crate::overlay_render::OverlayRenderer;
 use crate::stars::Stars;
 use crate::stars::earth_rotation;
 use crate::sun_direction;
@@ -83,8 +84,7 @@ impl TextureSet {
 	}
 }
 
-/// Earth renderer on a host-owned device. The globe uses one full-screen triangle.
-/// An optional star catalogue adds billboards at night.
+/// Earth and overlay renderer on a host-owned device.
 pub struct Globe {
 	device: wgpu::Device,
 	queue: wgpu::Queue,
@@ -94,7 +94,8 @@ pub struct Globe {
 	earth_sampler: wgpu::Sampler,
 	column_sampler: wgpu::Sampler,
 	columns: wgpu::TextureView,
-	camera: Camera,
+	pub(crate) camera: Camera,
+	pub(crate) overlays: OverlayRenderer,
 	quality: Quality,
 	sun: glam::DVec3,
 	format: wgpu::TextureFormat,
@@ -165,6 +166,7 @@ impl Globe {
 			column_sampler,
 			columns,
 			camera,
+			overlays: OverlayRenderer::new(device, format),
 			quality: Quality::default(),
 			sun: sun_direction(unix_seconds),
 			format,
@@ -245,11 +247,11 @@ impl Globe {
 
 	/// Draws a complete frame into the supplied view.
 	pub fn draw(&mut self, target: &wgpu::TextureView) -> wgpu::SubmissionIndex {
-		let camera = self.camera.frame();
+		let camera_frame = self.camera.frame();
 		let stars = self.stars.as_ref().filter(|stars| {
 			stars.prepare(
 				&self.queue,
-				&camera,
+				&camera_frame,
 				self.camera.viewport(),
 				self.sun,
 				self.sky_rotation,
@@ -262,7 +264,10 @@ impl Globe {
 			up,
 			forward,
 			tangent,
-		} = camera;
+			offset,
+			..
+		} = camera_frame;
+		let forward = forward - offset.x * tangent.x * right - offset.y * tangent.y * up;
 		let frame = Uniform {
 			eye: eye.extend(eye.length_squared() - 1.0).as_vec4().to_array(),
 			sun: self
@@ -286,6 +291,8 @@ impl Globe {
 		};
 		self.queue
 			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
+		self.overlays
+			.prepare(&self.device, &self.queue, camera_frame);
 		let mut encoder = self
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -309,10 +316,11 @@ impl Globe {
 			pass.set_pipeline(&self.pipeline);
 			pass.set_bind_group(0, &self.bindings, &[]);
 			pass.draw(0..3, 0..1);
-
 			if let Some(stars) = stars {
 				stars.draw(&mut pass);
 			}
+
+			self.overlays.draw(&mut pass);
 		}
 
 		let submitted = self.queue.submit([encoder.finish()]);

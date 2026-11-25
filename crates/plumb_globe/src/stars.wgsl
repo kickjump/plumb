@@ -5,6 +5,7 @@ struct Sky {
     up: vec4f,
     rotation: vec4f,
     pixel: vec4f,
+    offset: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> sky: Sky;
@@ -35,12 +36,13 @@ struct Star {
     ) / depth;
     let corner = vec2f(f32((0x32u >> index) & 1u), f32((0x2cu >> index) & 1u)) * 2.0 - 1.0;
     let offset = corner * 2.25;
-    let ndc = centre + offset * sky.pixel.xy;
+    let ndc = centre + sky.offset.xy + offset * sky.pixel.xy;
     return Star(vec4f(ndc, 0.0, 1.0), ndc, offset, light * sky.forward.w);
 }
 
 @fragment fn fragment(star: Star) -> @location(0) vec4f {
-    let ray = normalize(sky.forward.xyz + star.ndc.x * sky.right.xyz + star.ndc.y * sky.up.xyz);
+    let ndc = star.ndc - sky.offset.xy;
+    let ray = normalize(sky.forward.xyz + ndc.x * sky.right.xyz + ndc.y * sky.up.xyz);
     let side = cross(sky.eye.xyz, ray);
     let visibility = select(1.0, smoothstep(1.0, 1.006, dot(side, side)), dot(ray, sky.eye.xyz) < 0.0);
     let falloff = exp(-1.75 * dot(star.offset, star.offset));

@@ -2,6 +2,11 @@
 
 mod camera;
 mod earth;
+mod framing;
+mod overlay;
+mod overlay_geometry;
+mod overlay_render;
+mod overlay_screen;
 
 pub use camera::Camera;
 pub use camera::Input;
@@ -10,6 +15,16 @@ pub use earth::EQUATORIAL_RADIUS;
 pub use earth::POLAR_RADIUS;
 pub use earth::Position;
 pub use earth::sun_direction;
+pub use framing::Insets;
+pub use overlay::Dash;
+pub use overlay::Dot;
+pub use overlay::OverlayHit;
+pub use overlay::OverlayId;
+pub use overlay::OverlayKind;
+pub use overlay::Path;
+pub use overlay::PathPoint;
+pub use overlay::Ring;
+pub use overlay::StrokeStyle;
 
 mod atmosphere;
 mod render;
@@ -22,3 +37,6 @@ pub use render::TextureSet;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web_anchors;

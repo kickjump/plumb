@@ -1,13 +1,21 @@
 //! Browser demo for the Plumb globe.
 
 #[cfg(target_arch = "wasm32")]
+#[path = "../../plumb_globe/examples/support/overlays.rs"]
+mod sample;
+
+#[cfg(target_arch = "wasm32")]
 mod browser {
+	use std::cell::Cell;
 	use std::cell::RefCell;
 	use std::rc::Rc;
 
+	use plumb_globe::Insets;
 	use plumb_globe::Position;
 	use plumb_globe::Quality;
 	use plumb_globe::Viewpoint;
+	use plumb_globe::web::AnchorAlignment;
+	use plumb_globe::web::AnchorOptions;
 	use plumb_globe::web::FrameTiming;
 	use plumb_globe::web::TextureUrls;
 	use plumb_globe::web::WebGlobe;
@@ -16,8 +24,11 @@ mod browser {
 	use web_sys::Element;
 	use web_sys::Event;
 	use web_sys::HtmlCanvasElement;
+	use web_sys::HtmlElement;
 	use web_sys::HtmlInputElement;
 	use web_sys::HtmlSelectElement;
+
+	use crate::sample;
 
 	const INSTANT: TextureUrls<'static> = TextureUrls {
 		day: "globe/instant/day.jpg",
@@ -29,15 +40,20 @@ mod browser {
 		night: "globe/standard/night.jpg",
 		surface: "globe/standard/surface.png",
 	};
+	const ASCENT_ID: u32 = 10;
+	const REVEAL_MILLISECONDS: f64 = 3600.0;
 	const MIDNIGHT: f64 = 1_710_892_800.0;
 
 	thread_local! {
 		static APP: RefCell<Option<Demo>> = const { RefCell::new(None) };
 	}
 
+	type EventHandler = Closure<dyn FnMut(Event)>;
+
 	struct Demo {
-		_host: Rc<WebGlobe>,
-		_controls: [Closure<dyn FnMut(Event)>; 2],
+		host: Rc<WebGlobe>,
+		playing_since: Cell<Option<f64>>,
+		_controls: [EventHandler; 4],
 	}
 
 	#[wasm_bindgen(start)]
@@ -72,8 +88,8 @@ mod browser {
 		let utc = element(document, "utc")?;
 		let width = f64::from(canvas.client_width());
 		let height = f64::from(canvas.client_height().max(1));
-		let altitude = 15_500_000.0 * (height / width.max(1.0)).max(1.0);
-		let initial = Viewpoint::nadir(Position::new(18.0, -35.0, altitude));
+		let altitude = 2_850_000.0 * (height / width.max(1.0)).max(1.0);
+		let initial = Viewpoint::nadir(Position::new(26.8, -93.0, altitude));
 
 		let host = Rc::new(
 			WebGlobe::attach(
@@ -83,6 +99,7 @@ mod browser {
 				MIDNIGHT + time.value_as_number(),
 				move |stats| {
 					timing.set_text_content(Some(&timing_text(stats)));
+					advance_ascent();
 				},
 			)
 			.await?,
@@ -128,10 +145,13 @@ mod browser {
 			.ok_or("document root unavailable")?
 			.set_attribute("data-backend", backend)?;
 
+		let [fly, play] = install_overlays(document, &host)?;
+
 		APP.with(|app| {
 			*app.borrow_mut() = Some(Demo {
-				_host: Rc::clone(&host),
-				_controls: [update_time, update_quality],
+				host: Rc::clone(&host),
+				playing_since: Cell::new(Some(js_sys::Date::now())),
+				_controls: [update_time, update_quality, fly, play],
 			});
 		});
 
@@ -153,6 +173,77 @@ mod browser {
 		});
 
 		Ok(())
+	}
+
+	fn install_overlays(
+		document: &Document,
+		host: &Rc<WebGlobe>,
+	) -> Result<[EventHandler; 2], JsValue> {
+		host.set_insets(Insets {
+			top: 74.0,
+			bottom: 120.0,
+			..Insets::default()
+		});
+		host.set_path(ASCENT_ID, sample::ascent(0.0));
+		host.set_path(1, sample::ground_track(&sample::orbit(0.0)));
+		host.set_ring(2, sample::range(sample::STARBASE));
+		for (i, (position, id)) in sample::ANCHORS
+			.into_iter()
+			.zip(["label-starbase", "label-downrange", "label-reference"])
+			.enumerate()
+		{
+			let id_number = 3 + i as u32;
+			host.set_dot(id_number, sample::mark(position));
+			let label = element(document, id)?.dyn_into::<HtmlElement>()?;
+			host.set_anchor(
+				id_number,
+				&label,
+				position,
+				AnchorOptions {
+					alignment: AnchorAlignment::Above,
+					offset: [0.0, -9.0],
+				},
+			);
+		}
+
+		let frame = element(document, "frame")?;
+		let host_for_frame = Rc::clone(host);
+		let fly = Closure::<dyn FnMut(Event)>::new(move |_| {
+			let [start, downrange, reference] = sample::ANCHORS;
+			let mut end = sample::ASCENT[sample::ASCENT.len() - 1].position;
+			end.altitude *= sample::ASCENT_EXAGGERATION;
+			let _ = host_for_frame.frame_positions(&[start, downrange, reference, end], 0.9);
+		});
+		frame.add_event_listener_with_callback("click", fly.as_ref().unchecked_ref())?;
+		frame.remove_attribute("disabled")?;
+
+		let replay = element(document, "replay")?;
+		let play = Closure::<dyn FnMut(Event)>::new(move |_| {
+			APP.with(|app| {
+				if let Some(demo) = app.borrow().as_ref() {
+					demo.playing_since.set(Some(js_sys::Date::now()));
+					demo.host.set_path_reveal(ASCENT_ID, 0.0);
+				}
+			});
+		});
+		replay.add_event_listener_with_callback("click", play.as_ref().unchecked_ref())?;
+		replay.remove_attribute("disabled")?;
+
+		Ok([fly, play])
+	}
+
+	fn advance_ascent() {
+		APP.with(|app| {
+			let app = app.borrow();
+			let Some(demo) = app.as_ref() else { return };
+			if let Some(start) = demo.playing_since.get() {
+				let reveal = ((js_sys::Date::now() - start) / REVEAL_MILLISECONDS).max(0.0001);
+				demo.host.set_path_reveal(ASCENT_ID, reveal);
+				if reveal >= 1.0 {
+					demo.playing_since.set(None);
+				}
+			}
+		});
 	}
 
 	fn element(document: &Document, id: &str) -> Result<Element, JsValue> {

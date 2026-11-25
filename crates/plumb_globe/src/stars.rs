@@ -25,6 +25,7 @@ struct Sky {
 	up: [f32; 4],
 	rotation: [f32; 4],
 	pixel: [f32; 4],
+	offset: [f32; 4],
 }
 
 pub(crate) struct Stars {
@@ -171,6 +172,7 @@ impl Stars {
 				.extend(0.0)
 				.as_vec4()
 				.to_array(),
+			offset: frame.offset.extend(0.0).extend(0.0).as_vec4().to_array(),
 		};
 		queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&sky));
 		true
