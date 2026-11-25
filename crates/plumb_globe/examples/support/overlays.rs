@@ -12,6 +12,7 @@ pub const ANCHORS: [Position; 3] = [
 	Position::new(25.50, -88.70, 0.0),
 	Position::new(29.20, -93.25, 0.0),
 ];
+pub const ASCENT_EXAGGERATION: f64 = 1.4;
 pub const ASCENT: [PathPoint; 7] = [
 	vertex(STARBASE, 0.0),
 	vertex(Position::new(26.02, -97.08, 5_000.0), 28.0),
@@ -43,7 +44,7 @@ pub fn ascent(reveal: f64) -> Path<'static> {
 		style: stroke([121, 235, 205, 255], 4.0, 1.5),
 		reveal,
 		head: Some(stroke([217, 255, 241, 255], 8.0, 1.75)),
-		altitude_exaggeration: 1.4,
+		altitude_exaggeration: ASCENT_EXAGGERATION,
 		..Path::new(&ASCENT)
 	}
 }

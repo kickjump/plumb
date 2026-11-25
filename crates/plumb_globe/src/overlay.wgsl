@@ -91,15 +91,18 @@ fn target_colour(rgb: vec3f) -> vec3f {
     // drawing order so casing and edge coverage blend exactly once.
     let prev = in.neighbours.xy;
     let next = in.neighbours.zw;
-    let period = max(dash.y, 1e-12);
     if any(prev != a) {
-        let phase = dash_offset(in.metrics.x - in.adjacent.x, period);
-        let metrics = vec4f(phase, in.adjacent.xy, 0.0);
+        var metrics = vec4f(0.0);
+        if dash.y > 0.0 {
+            metrics = vec4f(dash_offset(in.metrics.x - in.adjacent.x, dash.y), in.adjacent.xy, 0.0);
+        }
         if distance_sq(pixel, prev, a, metrics, dash) <= d2 { discard; }
     }
     if any(next != b) {
-        let phase = dash_offset(in.metrics.x + in.metrics.y, period);
-        let metrics = vec4f(phase, in.adjacent.zw, 0.0);
+        var metrics = vec4f(0.0);
+        if dash.y > 0.0 {
+            metrics = vec4f(dash_offset(in.metrics.x + in.metrics.y, dash.y), in.adjacent.zw, 0.0);
+        }
         if distance_sq(pixel, b, next, metrics, dash) < d2 { discard; }
     }
 

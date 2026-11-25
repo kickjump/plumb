@@ -203,7 +203,8 @@ mod browser {
 		let host_for_frame = Rc::clone(host);
 		let fly = Closure::<dyn FnMut(Event)>::new(move |_| {
 			let [start, downrange, reference] = sample::ANCHORS;
-			let end = sample::ASCENT[sample::ASCENT.len() - 1].position;
+			let mut end = sample::ASCENT[sample::ASCENT.len() - 1].position;
+			end.altitude *= sample::ASCENT_EXAGGERATION;
 			let _ = host_for_frame.frame_positions(&[start, downrange, reference, end], 0.9);
 		});
 		frame.add_event_listener_with_callback("click", fly.as_ref().unchecked_ref())?;
