@@ -11,6 +11,14 @@
 //! for dates within a century of 2000; atmospheric refraction (under 0.6° at the horizon, about
 //! 0.02° at 40° elevation) is not included. Checked against NREL's Solar Position Algorithm
 //! worked example (Reda & Andreas, 2004).
+//!
+//! # Low sun
+//!
+//! [`LOW_SUN_ELEVATION`] is the one threshold for whether a shadow can be judged. The verdict, the
+//! summary and the search for times of day all use it. Within it of the horizon, on either side,
+//! the check says "can't tell": the bending of light by the air, which is not modelled, moves the
+//! sun by about half a degree there, and a shadow that long changes greatly with a small change in
+//! the sun's angle.
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -45,6 +53,16 @@ use crate::math::tan;
 use crate::math::wrap_pi;
 use crate::math::wrap_tau;
 use crate::unit::Unit;
+
+/// The least height of the sun above the horizon at which this model will judge a shadow, radians
+/// (one degree). It is the one threshold that the verdict, the summary and the search for times of
+/// day share.
+///
+/// Below it a vertical object's shadow is longer than about 57 times its height, and how far the
+/// air bends the sun's light near the horizon, which is not modelled, changes the length by more
+/// than a measurement allowance. For the same reason the sun may still be in view up to the same
+/// distance below the horizon. The check says "can't tell" throughout that band.
+pub const LOW_SUN_ELEVATION: f64 = core::f64::consts::PI / 180.0;
 
 /// Where the sun is, all angles in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -158,7 +176,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Atmospheric refraction is ignored, so the sun appears up to half a degree higher near the horizon than computed.".to_owned(),
 			"Shadows are those of a vertical object on level ground; sloped ground, tilted objects and the sun's size (which blurs shadow edges) are ignored.".to_owned(),
 			"Accuracy of the sun's position is about 0.01° within a century of the year 2000.".to_owned(),
-			"Shadows longer than about 50 times the object's height (sun under about 1°) are too sensitive to terrain to be used.".to_owned(),
+			"With the sun lower than 1° above the horizon this check does not judge shadows: they are longer than about 57 times the object's height, and how air bends light near the horizon, which is not worked out here, changes them by more than the measurement allowance. It says \"can't tell\" there, and down to 1° below the horizon, rather than that no shadow was cast.".to_owned(),
 			"Time zones and daylight saving must be converted to UTC by the caller; a clock error shifts the answer at 15° of sun direction per hour.".to_owned(),
 		],
 		formulas: vec![
@@ -184,8 +202,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	}
 	let sp = spec();
 	let sun = sun_position(t, lat, lon);
-	let up = sun.elevation > rad(0.5);
-	let shadow_len = if up {
+	let up = sun.elevation >= LOW_SUN_ELEVATION;
+	let sun_up = sun.elevation > 0.0;
+	// Within the threshold of the horizon on either side, nothing here can be tested.
+	let near_horizon = !up && sun.elevation > -LOW_SUN_ELEVATION;
+	let shadow_len = if sun_up {
 		height / tan(sun.elevation)
 	} else {
 		f64::NAN
@@ -234,25 +255,33 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		));
 	}
 
-	if (claims_length || claims_bearing) && !up {
-		b.margin(Margin::new(
-			"Sunlight needed to cast a shadow against sunlight available",
-			1.0,
-			0.0,
-			Unit::Ratio,
-		));
-	} else {
-		if claims_length {
-			b.margin(Margin::new(
-				"Gap between the observed shadow length and the computed one, against the measurement allowance",
-				(shadow_len - obs_len).abs(),
-				len_tol * obs_len,
-				Unit::Metre,
-			));
-		}
-		if claims_bearing {
-			let gap = wrap_pi(shadow_dir - obs_bearing).abs();
-			b.margin(Margin::new("Gap between the observed shadow direction and the computed one, against the measurement allowance", gap, bearing_tol, Unit::Radian));
+	if claims_length || claims_bearing {
+		match (up, near_horizon) {
+			// No margin is added, so the verdict is "can't tell" and the summary says why.
+			(false, true) => {}
+			// Clearly below the horizon: there is no sun shadow.
+			(false, false) => {
+				b.margin(Margin::new(
+					"Sunlight needed to cast a shadow against sunlight available",
+					1.0,
+					0.0,
+					Unit::Ratio,
+				));
+			}
+			(true, _) => {
+				if claims_length {
+					b.margin(Margin::new(
+						"Gap between the observed shadow length and the computed one, against the measurement allowance",
+						(shadow_len - obs_len).abs(),
+						len_tol * obs_len,
+						Unit::Metre,
+					));
+				}
+				if claims_bearing {
+					let gap = wrap_pi(shadow_dir - obs_bearing).abs();
+					b.margin(Margin::new("Gap between the observed shadow direction and the computed one, against the measurement allowance", gap, bearing_tol, Unit::Radian));
+				}
+			}
 		}
 	}
 
@@ -268,7 +297,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		for i in 0..=n {
 			let ts = day_start + step * i as f64;
 			let s = sun_position(ts, lat, lon);
-			let mut ok = s.elevation > rad(1.0);
+			let mut ok = s.elevation >= LOW_SUN_ELEVATION;
 			if ok && claims_bearing {
 				ok = wrap_pi(wrap_tau(s.azimuth + PI) - obs_bearing).abs() <= bearing_tol;
 			}
@@ -347,6 +376,32 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 
 	let n_windows = b.windows.len();
 	let summary = move |verdict: Verdict, _m: &[Margin]| {
+		if near_horizon {
+			let claimed = claims_length || claims_bearing;
+			return if sun_up {
+				format!(
+					"The sun was only {} above the horizon at that time and place. Shadows with the sun that low depend on how air bends its light, which this check does not work out, so {}. By straight lines alone a vertical object would cast a shadow {} long, pointing {}.",
+					Unit::Radian.show(sun.elevation),
+					if claimed {
+						"it cannot say whether the observed shadow fits"
+					} else {
+						"no shadow length can be relied on"
+					},
+					Unit::Metre.show(shadow_len),
+					Unit::Radian.show(shadow_dir)
+				)
+			} else {
+				format!(
+					"The sun was {} below the horizon at that time and place, close enough to it that the bending of light by the air, which this check does not work out, may still have kept it in view. {}",
+					Unit::Radian.show(-sun.elevation),
+					if claimed {
+						"It cannot say whether a shadow would have been cast."
+					} else {
+						"It cannot say whether there was a sun shadow."
+					}
+				)
+			};
+		}
 		if !(claims_length || claims_bearing) {
 			return if up {
 				format!(

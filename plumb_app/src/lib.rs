@@ -1,6 +1,7 @@
 //! One application shared by the browser, server, and native runners.
 
 pub mod auth;
+pub mod globe;
 pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
@@ -18,6 +19,7 @@ pub fn provide() {
 	ui::theme::init();
 	leptoskit::query::QueryClient::new().provide();
 	auth::provide();
+	globe::provide();
 }
 
 /// The browser and server adapter for the same application tree.
@@ -46,6 +48,12 @@ pub fn App() -> impl leptos::prelude::IntoView {
 			}
 		}
 	};
+
+	#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
+	globe::bind_viewport({
+		let navigation = navigation.clone();
+		move || navigation.current() == routes::Route::Home
+	});
 
 	Suspense(
 		SuspenseProps::builder()

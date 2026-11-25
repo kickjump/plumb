@@ -4503,14 +4503,18 @@ version = "0.1.0"
 dependencies = [
  "any_spawner",
  "futures",
+ "js-sys",
  "leptos",
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
  "leptoskit_testing",
  "plumb_engine",
+ "plumb_globe",
  "reactive_graph",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

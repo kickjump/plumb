@@ -12,7 +12,10 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-web = ["leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen"]
+web = [
+  "leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen",
+  "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:wasm-bindgen-futures", "dep:web-sys",
+]
 native = ["leptoskit/guest", "dep:any_spawner", "dep:futures"]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]
@@ -37,6 +40,12 @@ wasm-bindgen = { version = "=0.2.129", optional = true }
 # The native build's executor for query and sign-in requests.
 any_spawner = { version = "0.3", optional = true }
 futures = { version = "0.3", default-features = false, features = ["executor"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3", optional = true }
+plumb_globe = { path = "../crates/plumb_globe", features = ["web"], optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = ["Navigator"], optional = true }
 
 [build-dependencies]
 leptoskit_build = { workspace = true }
