@@ -260,7 +260,7 @@ impl Camera {
 			end_altitude: destination
 				.position
 				.altitude
-				.clamp(self.minimum_altitude, MAX_ALTITUDE),
+				.clamp(MIN_ALTITUDE, MAX_ALTITUDE),
 			tilts: [self.tilt, destination.tilt.clamp(0.0, 89.9)],
 			fields_of_view: [
 				self.field_of_view,
@@ -513,4 +513,24 @@ fn reframe(frame: DQuat, scale: DVec3) -> DQuat {
 fn relative_roll(start: DQuat, end: DQuat) -> f64 {
 	let right = start.conjugate() * end * DVec3::X;
 	right.y.atan2(right.x)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn flight_keeps_the_destination_height_after_local_clearance_ends() {
+		let mut camera = Camera::new(
+			Viewpoint::nadir(Position::new(56.797, -5.004, 4_000.0)),
+			800,
+			600,
+		);
+		camera.set_minimum_altitude(3_790.0);
+		camera.fly_to(Viewpoint::nadir(Position::new(51.92, 4.48, 1_800.0)), 2.0);
+		camera.advance(1.0);
+		camera.set_minimum_altitude(0.0);
+		camera.advance(1.0);
+		assert!((camera.position().altitude - 1_800.0).abs() < 1.0);
+	}
 }
