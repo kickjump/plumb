@@ -361,18 +361,21 @@ fn every_source_is_used_pinned_and_states_how_it_was_read() {
 		"EXPECTED_HOSTS must match the outside sources in the case"
 	);
 
-	for id in ["wiki-f15", "wiki-f14"] {
-		let encyclopedia = document
+	for id in [
+		"wiki-f15",
+		"wiki-f14",
+		"wiki-f13",
+		"wiki-raptor",
+		"keeptrack",
+		"spaceinfo",
+	] {
+		let relay = document
 			.sources
 			.iter()
 			.find(|source| source.id == id)
 			.unwrap_or_else(|| panic!("missing source {id}"));
 		assert!(
-			encyclopedia
-				.excerpt
-				.as_deref()
-				.unwrap()
-				.contains("SECOND-HAND"),
+			relay.excerpt.as_deref().unwrap().contains("SECOND-HAND"),
 			"{id} must be marked second-hand"
 		);
 	}
