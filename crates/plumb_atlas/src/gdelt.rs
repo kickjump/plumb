@@ -207,7 +207,7 @@ struct GdeltArticleRaw {
 ///
 /// # Errors
 ///
-/// Returns an error if the payload lacks a valid ArtList, including an explicit
+/// Returns an error if the payload lacks a valid `ArtList`, including an explicit
 /// `articles` array for an empty result.
 pub fn parse_gdelt_artlist_json(body: &[u8]) -> Result<Vec<ParsedGdeltArticle>, String> {
 	let text = std::str::from_utf8(body)
