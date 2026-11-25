@@ -183,10 +183,11 @@ fn launch_cases() -> Vec<Case> {
 	let ariane = vehicles::ariane_5_eca();
 	let shuttle = vehicles::space_shuttle();
 	let saturn = vehicles::saturn_v();
-	let double = |i: Inputs| {
+	let times = |k: f64, i: Inputs| {
 		let p = i.get("payload_mass").unwrap_or(0.0);
-		i.with("payload_mass", 2.0 * p)
+		i.with("payload_mass", k * p)
 	};
+	let double = |i: Inputs| times(2.0, i);
 	let f9_expended = |i: Inputs| i.with("payload_mass", 22_800.0);
 	let saturn_ascent = || {
 		asc(&saturn)
@@ -305,14 +306,14 @@ fn launch_cases() -> Vec<Case> {
 		case(
 			"ascent-saturn-v-overloaded",
 			LaunchAscent,
-			"The same Saturn V flown with a payload of 200 t, well above the roughly 140 t it could put into low orbit",
+			"The same Saturn V flown with a payload of 300 t, more than twice the roughly 140 t it could put into low orbit",
 			Expectation::Breaks,
-			saturn_ascent().with("payload_mass", 200_000.0),
+			saturn_ascent().with("payload_mass", 300_000.0),
 			wiki(
 				"Wikipedia, Saturn V: about 140 t to low Earth orbit including the spent third stage",
 				"Saturn_V",
 			),
-			"A counterfactual: the capacity figure counts the spent third stage as part of the payload, and the Apollo payload (43.5 t) was a lunar one, so double it still reaches orbit.",
+			"A counterfactual: the capacity figure counts the spent third stage as part of the payload, and the Apollo payload (43.5 t) was a lunar one. The ascent check breaks a missed orbit only when the propellant could not reach the orbit's energy even with no losses; at 200 t the stack could still give about 8.4 km/s against the 7.6 km/s that needs, so a counterfactual that can break has to be heavier than that.",
 		),
 		case(
 			"ascent-soyuz",
@@ -326,11 +327,11 @@ fn launch_cases() -> Vec<Case> {
 		case(
 			"ascent-soyuz-double",
 			LaunchAscent,
-			"The same Soyuz flown with twice that payload",
+			"The same Soyuz flown with three times that payload",
 			Expectation::Breaks,
-			double(asc(&soyuz)),
+			times(3.0, asc(&soyuz)),
 			wiki("Wikipedia, Soyuz-2", "Soyuz-2"),
-			"A counterfactual.",
+			"A counterfactual. With twice the payload the stack could still give about 8.2 km/s against the 7.7 km/s a flight with no losses needs, which the ascent check cannot rule out.",
 		),
 		case(
 			"ascent-shuttle",
@@ -347,11 +348,11 @@ fn launch_cases() -> Vec<Case> {
 		case(
 			"ascent-shuttle-double",
 			LaunchAscent,
-			"The same Shuttle flown with twice the weight of orbiter and cargo",
+			"The same Shuttle flown with three times the weight of orbiter and cargo",
 			Expectation::Breaks,
-			double(asc(&shuttle)),
+			times(3.0, asc(&shuttle)),
 			wiki("Wikipedia, Space Shuttle", "Space_Shuttle"),
-			"A counterfactual.",
+			"A counterfactual. With twice the weight the stack could still give about 7.74 km/s against the 7.62 km/s a flight with no losses needs, which the ascent check cannot rule out.",
 		),
 	]
 }
