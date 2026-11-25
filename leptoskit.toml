@@ -40,6 +40,7 @@ precompress = true
 [native]
 update_contract = "mobile-v1"
 plugins = [
+    "engine",
     "http",
     "secure-store",
     "passkeys",
@@ -48,6 +49,8 @@ plugins = [
 package_id = "io.github.ifiokjr.plumb"
 viewport_width = 390.0
 viewport_height = 844.0
+
+[native.plugin-options.engine]
 
 [native.plugin-options.http]
 origins = [

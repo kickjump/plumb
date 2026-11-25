@@ -17,5 +17,6 @@ leptoskit_plugin_http = { workspace = true }
 leptoskit_plugin_secure_store = { workspace = true }
 leptoskit_plugin_passkeys = { workspace = true }
 leptoskit_plugin_web_auth = { workspace = true }
+plumb_engine_native = { path = "../crates/plumb_engine_native" }
 
 [lints]

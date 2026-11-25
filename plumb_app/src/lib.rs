@@ -131,7 +131,7 @@ pub fn start() {
 }
 
 /// The native guest's executor for requests the query client starts itself.
-#[cfg(all(target_arch = "wasm32", feature = "native"))]
+#[cfg(any(test, all(target_arch = "wasm32", feature = "native")))]
 mod tasks;
 
 /// Mounts the same application in the native Wasm runtime.

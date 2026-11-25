@@ -111,7 +111,7 @@ fn claims() -> [ClaimRowModel; 5] {
 			difficulty: difficulty.into(),
 			place: place.into(),
 			sources,
-			verdict,
+			verdict: Some(verdict),
 		}
 	};
 	[
