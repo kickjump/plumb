@@ -12,6 +12,7 @@ webgl = ["web", "wgpu/webgl"]
 
 [dependencies]
 glam = "0.34"
+serde = { workspace = true }
 time = { version = "0.3", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
@@ -29,11 +30,12 @@ wgpu = { version = "30", default-features = false, features = ["vulkan", "gles"]
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "Element", "DomRect", "HtmlCanvasElement", "PointerEvent", "WheelEvent", "EventTarget", "AddEventListenerOptions", "ResizeObserver", "ResizeObserverOptions", "ResizeObserverBoxOptions", "Response", "ImageBitmap", "Blob", "MediaQueryList", "Performance", "ImageBitmapOptions", "ColorSpaceConversion", "PremultiplyAlpha", "ResizeQuality", "Event", "CssStyleDeclaration", "HtmlElement", "console", "AbortController", "AbortSignal", "RequestInit", "RequestCache", "RequestCredentials", "ReferrerPolicy", "Headers", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "ImageData", "ReadableStream", "ReadableStreamDefaultReader"] }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "Element", "DomRect", "HtmlCanvasElement", "PointerEvent", "WheelEvent", "EventTarget", "AddEventListenerOptions", "ResizeObserver", "ResizeObserverOptions", "ResizeObserverBoxOptions", "Response", "ImageBitmap", "Blob", "MediaQueryList", "Performance", "ImageBitmapOptions", "ColorSpaceConversion", "PremultiplyAlpha", "ResizeQuality", "Event", "CssStyleDeclaration", "HtmlElement", "console", "AbortController", "AbortSignal", "RequestInit", "RequestCache", "RequestRedirect", "RequestCredentials", "ReferrerPolicy", "Headers", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "ImageData", "ReadableStream", "ReadableStreamDefaultReader"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 pollster = "0.4"
+serde_json = { workspace = true }
 time = { version = "0.3", default-features = false, features = ["parsing"] }
 
 

@@ -26,7 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 flate2 = { version = "1", optional = true }
 geo = { version = "0.33", default-features = false, features = ["earcut"], optional = true }
 hex = { version = "0.4", optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 leptoskit_db = { workspace = true, features = ["geo"] }
 leptoskit_rpc = { workspace = true, features = ["client"] }
@@ -37,6 +37,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { version = "0.10", optional = true }
 thiserror = { workspace = true }
+tempfile = { version = "3", optional = true }
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"], optional = true }
 uuid = { version = "1", features = ["serde", "v4"] }
 
@@ -56,6 +57,7 @@ service = [
 	"dep:roxmltree",
 	"dep:sha2",
 	"dep:tokio",
+	"dep:tempfile",
 	"leptoskit_db/sqlite",
 	"leptoskit_rpc/server",
 	"leptoskit_rpc/sqlite",

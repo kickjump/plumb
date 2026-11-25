@@ -18,8 +18,8 @@ struct PlaceVertex {
     @location(0) local_up: vec4f,
     @location(1) interval: vec4u,
     @location(2) material: u32,
-    @location(3) opacity: f32,
-    @location(4) normal: vec4f,
+    @location(3) surface_x: f32,
+    @location(4) surface_data: u32,
 }
 
 struct PlaceFragment {
@@ -29,16 +29,21 @@ struct PlaceFragment {
     @location(2) opacity: f32,
     @location(3) @interpolate(flat) interval: vec4u,
     @location(4) normal: vec3f,
+    @location(5) @interpolate(flat) roof_sample: vec2f,
 }
 
 @vertex fn place_vertex(in: PlaceVertex) -> PlaceFragment {
     let clip = place.clip * vec4f(in.local_up.xyz, 1.0);
-    return PlaceFragment(clip, in.local_up, in.material, in.opacity, in.interval, in.normal.xyz);
+    let building = in.material == 1u || in.material == 2u;
+    let normal = unpack4x8snorm(in.surface_data).xyz;
+    let roof_sample = vec2f(in.surface_x, bitcast<f32>(in.surface_data));
+    return PlaceFragment(clip, in.local_up, in.material, select(in.surface_x, 1.0, building),
+        in.interval, normal, roof_sample);
 }
 
 @vertex fn shadow_vertex(in: PlaceVertex) -> PlaceFragment {
     let clip = place.shadow_clip * vec4f(in.local_up.xyz, 1.0);
-    return PlaceFragment(clip, in.local_up, in.material, in.opacity, in.interval, vec3f(0.0));
+    return PlaceFragment(clip, in.local_up, in.material, 1.0, in.interval, vec3f(0.0), vec2f(0.0));
 }
 
 fn earlier(a: vec2u, b: vec2u) -> bool {
@@ -53,9 +58,9 @@ fn geographic_angles(physical: vec3f) -> vec2f {
     let polar = frame.right.w;
     let eccentricity = 1.0 - polar * polar;
     let p = length(physical.xy);
-    let auxiliary = atan2(physical.z, polar * p);
-    let s = sin(auxiliary);
-    let c = cos(auxiliary);
+    let auxiliary = normalize(vec2f(polar * p, physical.z));
+    let c = auxiliary.x;
+    let s = auxiliary.y;
     let latitude = atan2(physical.z + eccentricity * RADIUS_M / polar * s * s * s,
         p - eccentricity * RADIUS_M * c * c * c);
     return vec2f(atan2(physical.y, physical.x), latitude);
@@ -103,8 +108,7 @@ fn light_at(local: vec3f, scale: f32) -> f32 {
     );
 }
 
-fn surface_normal(local: vec3f, up: vec3f, material: u32, height_ratio: f32, eye: vec3f) -> vec3f {
-    let gradient = cross(dpdy(local), dpdx(local));
+fn surface_normal(gradient: vec3f, up: vec3f, material: u32, height_ratio: f32, eye: vec3f) -> vec3f {
     let flat = gradient * inverseSqrt(max(dot(gradient, gradient), 1e-14));
     let horizontal = material == 1u || material == 2u;
     let reference = select(up, eye, material >= 7u || (horizontal && height_ratio < 1.5));
@@ -125,13 +129,10 @@ fn model_color(material: u32) -> vec3f {
     }
 }
 
-fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
+fn paper(pencil: f32, width: f32, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let stock = vec3f(0.94, 0.87, 0.71);
     let ink = vec3f(0.14, 0.13, 0.10);
-    let direction = vec3f(0.3, -0.7, 0.5);
-    let pencil = dot(local, direction) * 0.26;
     let stroke = (0.5 - abs(fract(pencil) - 0.5));
-    let width = fwidth(pencil);
     let hatch = (1.0 - smoothstep(0.06, 0.15 + width, stroke)) * (1.0 - smoothstep(0.45, 1.0, width));
     let body_ink = select(select(0.38, 0.27, material == 1u), 0.34, material == 2u);
     let material_ink = select(0.0, body_ink, material > 0u);
@@ -140,14 +141,38 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
 
 @fragment fn place_fragment(in: PlaceFragment) -> @location(0) vec4f {
     let local = in.local_up.xyz;
+    let gradient = cross(dpdy(local), dpdx(local));
+    let edge = fwidth(in.local_up.w);
     let physical = place.origin.xyz + local;
+    let ground = in.material == 0u;
+    let building = in.material == 1u || in.material == 2u;
+    let sketch = place.parameters.z > 0.5;
+    let observed_context = !sketch && frame.photo.x > 0.0 && frame.photo.w < 0.5;
+    var pencil = 0.0;
+    var pencil_width = 0.0;
+    if sketch {
+        // Fragment derivatives stay in uniform control flow before an opaque photo can return.
+        pencil = dot(local, vec3f(0.3, -0.7, 0.5)) * 0.26;
+        pencil_width = fwidth(pencil);
+    }
+    let photo_ground = ground && !sketch && frame.photo.y >= 0.0;
+    var photo = vec4f(0.0);
+    var photo_angles = vec2f(0.0);
+    if photo_ground {
+        photo_angles = geographic_angles(physical);
+        photo = ground_photograph(photo_angles);
+        // Opaque photo pixels need no modeled reflectance, horizon light or shadow lookup.
+        if photo.a >= 0.999 && place.parameters.x >= 0.58 && in.opacity >= 0.999
+            && frame.photo.w < 0.5 && place.comparison.z == 0u {
+            return vec4f(display_photo(photo.rgb), 1.0);
+        }
+    }
     let scale = vec3f(1.0, 1.0, frame.right.w);
     let at = normalize(physical / scale);
     let up = normalize(at / scale);
     let eye = normalize(place.local_eye.xyz - local);
-    let ground = in.material == 0u;
     let normal = select(
-        surface_normal(local, up, in.material, in.local_up.w, eye),
+        surface_normal(gradient, up, in.material, in.local_up.w, eye),
         in.normal * inverseSqrt(max(1e-6, dot(in.normal, in.normal))),
         ground
     );
@@ -157,7 +182,10 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     // Offset steep ground by up to one shadow texel to suppress self-shadow
     // stripes from the coarse DEM. Keep flat-ground shadow measurements unbiased.
     let relief_bias = select(0.0, place.origin.w * smoothstep(0.025, 0.24, 1.0 - dot(normal, up)), ground);
-    let shadow = light_at(local + normal * relief_bias, direct);
+    var shadow = 1.0;
+    if frame.photo.y < 0.0 || frame.photo.w > 0.5 {
+        shadow = light_at(local + normal * relief_bias, direct);
+    }
     let old = ground || present(in.interval, place.times.zw);
     let now = ground || present(in.interval, place.times.xy);
     let before = present(in.interval, place.comparison.xy);
@@ -171,10 +199,12 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     let removed = comparing && before && !now;
     let added = comparing && !before && now;
     let visibility = mix(f32(old || (comparing && before)), f32(now || removed), place.parameters.y);
-    let sketch = place.parameters.z > 0.5;
-    let boundary = select(1.0, max(in.opacity, 1.0 - shadow), ground && !sketch);
-    let alpha = place.parameters.x * visibility * boundary;
-    let edge = fwidth(in.local_up.w);
+    // A computed shadow cannot extend the terrain patch beyond its feathered edge.
+    let ground_boundary = select(max(in.opacity, 1.0 - shadow), in.opacity, photo_ground);
+    let boundary = select(1.0, ground_boundary, ground && !sketch);
+    let ground_blend = smoothstep(0.0, 0.58, place.parameters.x);
+    let opacity = select(place.parameters.x, ground_blend, photo_ground);
+    let alpha = opacity * visibility * boundary;
     let inked = select(0.0, 1.0 - smoothstep(edge * 0.25, edge * 1.35 + 0.0001, 1.0 - in.local_up.w),
         in.material > 0u && in.local_up.w > 0.0 && in.local_up.w <= 1.0);
     let distance = length(place.local_eye.xyz - local);
@@ -183,17 +213,48 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
 
     if sketch {
         let shaded = min(1.0, (max(0.1, direct) * shadow + 0.1) / max(0.3, altitude + 0.1));
-        color = paper(local, shaded, in.material, inked);
+        color = paper(pencil, pencil_width, shaded, in.material, inked);
+    } else if photo_ground {
+        color = photograph_and_context(photo_angles, photo) * photo_exposure(up);
+        let phase = fract((in.pixel.x + in.pixel.y) / 9.0);
+        let strokes = 1.0 - smoothstep(0.045, 0.16, abs(phase - 0.5));
+        let prediction = frame.photo.w * smoothstep(0.38, 0.78, 1.0 - shadow) * strokes * 0.32;
+        color = mix(color, vec3f(0.035, 0.67, 0.94), prediction);
     } else if ground {
         let radius = length(physical / scale) / RADIUS_M;
         let transmission = transmit(densities(0.5 * (radius + length(frame.eye.xyz))) * distance);
-        color = reflectance_lit(at, eye, sun, transmission, vec4f(normal, in.opacity), shadow);
+        color = vec3f(0.0);
+        if photo.a < 0.999 {
+            color = reflectance_lit(at, eye, sun, transmission, vec4f(normal, in.opacity), shadow);
+        }
         let haze = vec3f(0.12, 0.20, 0.32) * (vec3f(1.0) - transmission) * smoothstep(0.0, 0.3, altitude);
         color += haze;
+    } else if observed_context {
+        // Undraped geometry shares the surrounding image's daylight context.
+        let daylight = 0.46 + 0.38 * max(0.0, dot(normal, up));
+        color = model_color(in.material) * daylight * air;
     } else {
         let beam = sunlight(dot(at, sun), 1.0, 0.0);
         let diffuse = mix(vec3f(0.018, 0.022, 0.032), vec3f(0.24, 0.27, 0.31), smoothstep(0.0, 0.22, altitude));
-        color = model_color(in.material) * (diffuse + beam * direct * shadow) * air;
+        let fill = mix(0.0, 0.22, frame.photo.x);
+        color = model_color(in.material) * (diffuse + vec3f(fill) + beam * direct * shadow) * air;
+    }
+
+    var building_photo = vec4f(0.0);
+    if building && !sketch && frame.photo.x > 0.0 && !comparing {
+        let roof = in.local_up.w > 1.5;
+        var angles = in.roof_sample;
+        if roof { angles = geographic_angles(physical); }
+        building_photo = ground_photograph(angles);
+        let face = 0.49 + 0.23 * abs(dot(normal, normalize(vec3f(0.8, -0.4, 0.3))));
+        building_photo = vec4f(building_photo.rgb * select(face, 1.0, roof) * photo_exposure(up),
+            building_photo.a);
+        if in.material == 2u {
+            let spacing = abs(fract((in.pixel.x + in.pixel.y) / 14.0) - 0.5);
+            let stroke = 1.0 - smoothstep(0.04, 0.13, spacing);
+            building_photo = vec4f(mix(building_photo.rgb, vec3f(0.78, 0.48, 0.14), stroke * 0.34),
+                building_photo.a);
+        }
     }
 
     if ground && !comparison_surveyed {
@@ -208,8 +269,10 @@ fn paper(local: vec3f, light: f32, material: u32, roof_edge: f32) -> vec3f {
     if alpha <= 0.001 { discard; }
     let observer_sun = dot(frame.eye.xyz, sun) * inverseSqrt(frame.eye.w + 1.0);
     let exposure = 1.0 + 0.38 * (1.0 - smoothstep(-0.45, 0.10, observer_sun));
-    let encoded = encode_display(color * select(exposure, 1.0, sketch), in.pixel.xy);
-    return vec4f(encoded.rgb, alpha * select(1.0, 0.61, removed));
+    let encoded = encode_display(color * select(exposure, 1.0, sketch || observed_context), in.pixel.xy);
+    let display = select(mix(encoded.rgb, display_photo(building_photo.rgb), building_photo.a),
+        display_photo(color), photo_ground);
+    return vec4f(display, alpha * select(1.0, 0.61, removed));
 }
 
 // Local relief and shadow visibility affect this material pass. The Earth pass
@@ -256,7 +319,7 @@ fn reflectance_lit(point: vec3f, eye: vec3f, sun: vec3f, transmission: vec3f, re
         let light = max(0.0, dot(terrain, frame.sun.xyz));
         let beam = sunlight(dot(point, sun), 1.0, 0.0) * transmission;
         direct = beam * surface * light;
-        if water > 0.0 && sun_cosine > 0.0 {
+        if water > 0.0 && sun_cosine > 0.0 && frame.up.w > 4.0 {
             let specular = water * (1.0 - cloud) * glitter(normal, eye, frame.sun.xyz, view_cosine, sun_cosine, ocean_wind(point));
             // Adapt the camera white balance for the sunlit reflection.
             let neutral = dot(beam, vec3f(0.2126, 0.7152, 0.0722));

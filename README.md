@@ -233,6 +233,7 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
 - **Terrain & imagery tiles:** `atlas_tiles` stores Copernicus GLO-30 DEM tiles on the Web Mercator Slippy Map XYZ grid (`EPSG:3857`, 256 × 256 lossless Terrarium RGB PNGs where `elevation_m = (R * 256 + G + B / 256) - 32768`) and caches NASA GIBS EPSG:4326 WMTS tiles (`250m` JPEG / `500m` PNG, 512 × 512) on first request.
+- **Dated ground photos:** `atlas_ground_photos` indexes complete cut-outs by footprint and acquisition time or range. JPEG detail and overview bytes live in `atlas_tiles` under their SHA-256 addresses.
 - **Dated world events:** `events_nearby` and `event_counts_by_day` report coverage for each catalogue and the requested scope. USGS supplies earthquake origin times and epicentres. NASA EONET supplies dated observations and representative hazard points. Wikipedia supplies UTC listing dates and, where unambiguous, linked-article points as place hints. Adapted Wikipedia listing text carries daily-page attribution and a [CC BY-SA 4.0 licence](https://creativecommons.org/licenses/by-sa/4.0/).
 - **Indexed news:** `stored_news_for_query` and `news_summary` report links returned by GDELT DOC 2.0, distinct indexed domains, and heuristic headline clusters. Days use GDELT's first-seen timestamp. Publication totals, publication times and source independence are unknown. Summaries expose coverage gaps, say when the fuzzy match limit was reached, and identify the last included UTC day when breakdowns are capped.
 - **Collection:** Collect a window deliberately with the atlas CLI before querying its events or indexed news. The public event and news operations read stored data. Atlas requests use `map-data-client/1.0`, and each source publishes rows with its coverage in one transaction. USGS and EONET coverage stops at the elapsed part of the window available in the fetched response. Use `--force true` to refresh a collection or `--offline true` to replay recorded responses without network access.
@@ -267,6 +268,69 @@ tag are estimated from levels or building type and carry an estimate flag.
 The resolver coalesces concurrent builds and records an HTTP 422 result for a
 survey revision that exceeds the tile budget. The client validates counts, roof
 indices, and expanded geometry as it reads each payload.
+
+Collect a ground photograph deliberately. Sentinel-2 and NAIP require GDAL 3
+on the operator’s PATH. PDOK serves JPEG cut-outs directly.
+The rectangle is west, south, east, north in WGS84 degrees. The optional
+overview covers a wider rectangle from the same acquisition.
+
+```bash
+cargo xtask atlas ingest-ground --source sentinel-2 --bbox 34.43,31.37,34.51,31.44 \
+  --overview 34.34,31.31,34.60,31.49 --from 2023-10-07 --to 2023-10-08 \
+  --scene S2A_36RXV_20231007_0_L2A --limit 1 --max-scene-cloud 100
+cargo xtask atlas ingest-ground --source pdok --bbox 4.450,51.903,4.513,51.938 \
+  --overview 4.32,51.81,4.66,52.03 --from 2026-01-01 --to 2026-11-25 \
+  --scene 2026 --limit 1
+```
+
+Sentinel-2 uses Earth Search and the public COG bucket. The 7 October 2023
+capture was acquired at 08:31:32 UTC, with 0.23% cloud over the detail cut-out
+and 1.29% over the overview. The displayed cloud
+percentage counts Sentinel classification codes 8–10 over the published
+rectangle. The NAIP option accepts one to four public Source Cooperative
+quarter-quad IDs such as `tx_m_2509707_ne_14_060_20241014` via `--scene`. Each
+quad must have the same flight day and pixel size. NAIP time of day and cloud
+percentage are left unknown. PDOK is a Dutch yearly aerial mosaic provided
+by Samenwerkingsverband Beeldmateriaal under CC BY 4.0. Its open WMS layer
+publishes the mosaic year. The National Georegister records linked by the
+2021–2026 layers give 1 January–1 June for each national mosaic. The 2026
+product was flown in early spring. The record gives an acquisition window
+for the dataset and the exact flight dates for the cut-out are unknown.
+Uncertain dates are shown as uncertain and never rounded to a day. Choose
+the sharper mosaic or the dated photograph in the demo. The source catalogue
+stores the licences and the readout supplies the dataset credit.
+
+Collection accepts up to 370 days and a 0.5° detail box or 1.2° overview box.
+Earth Search filters for cloud coverage across the requested window. Atlas
+reads up to 16 pages of 24 entries and 600 KB per page and rechecks the
+filter locally. An incomplete catalogue walk returns an error. For
+each Sentinel acquisition the shortlist keeps the highest qualifying processing
+version. NAIP quarter-quads are sorted and deduplicated. The command prints
+the exact retained scene IDs and reports when eligible scenes remained after
+the result limit or the six raster attempts.
+
+GDAL reads TIFF ranges through a private loopback relay. The relay allows
+the two configured asset hosts, rejects redirects and uses no ambient proxy
+or credentials. Each scene gets at most 256 upstream requests and 96 MiB
+of reserved byte ranges, with a 16 MiB limit per range and a 90-second
+deadline per GDAL subprocess. PDOK accepts one allowlisted yearly layer per
+invocation. It fully decodes the two bounded JPEG responses before publishing.
+A uniformly white JPEG records an unavailable cut-out with zero images.
+The stored JPEG budget is 2.4 MB per capture. Publication atomically commits
+the JPEGs, manifest and coverage, and rollback removes them together.
+Coverage ends at the earlier of the acquisition interval's end and fetch time.
+
+Atlas RPC operations are read-only. Operators can register a custom source
+with `cargo xtask atlas register-source --file SOURCE.json`. The dated
+ground readout marks where photograph edges blend into satellite context
+from other acquisitions.
+
+`GET /ground/{latitude}/{longitude}/{unix_seconds}` accepts signed integer
+coordinates in units of 0.0001° and returns at most 32 nearby acquisitions.
+An empty array means no photo is collected at the point.
+`GET /ground-image/{sha256}` only serves existing content-addressed JPEGs.
+Both endpoints validate addresses before querying and hold no upstream
+fetch or write path.
 
 Terrain and GIBS URLs revalidate with an ETag after five minutes. GIBS requests
 accept the layer's published date range through today. The pull-through cache

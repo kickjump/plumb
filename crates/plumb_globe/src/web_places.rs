@@ -15,7 +15,7 @@ use web_sys::Window;
 
 use crate::PlaceTile;
 use crate::PlaceTileData;
-use crate::feature_wire::fits_tile_bytes;
+use crate::feature_wire::MAX_TILE_BYTES;
 use crate::place::HEIGHT_EDGE;
 use crate::web::State;
 
@@ -120,12 +120,22 @@ async fn fetch(
 			.map(Some)
 			.ok_or_else(|| JsValue::from_str("invalid Terrarium image"));
 	}
-	let oversized = || JsValue::from_str("atlas feature tile exceeds the byte limit");
+	limited_body(response, controller, MAX_TILE_BYTES)
+		.await
+		.map(Some)
+}
+
+pub(crate) async fn limited_body(
+	response: Response,
+	controller: &AbortController,
+	limit: usize,
+) -> Result<Vec<u8>, JsValue> {
+	let oversized = || JsValue::from_str("atlas response exceeds the byte limit");
 	if response
 		.headers()
 		.get("content-length")?
 		.and_then(|value| value.parse::<usize>().ok())
-		.is_some_and(|len| !fits_tile_bytes(0, len))
+		.is_some_and(|len| len > limit)
 	{
 		controller.abort();
 		return Err(oversized());
@@ -139,12 +149,12 @@ async fn fetch(
 		let chunk = JsFuture::from(reader.read()).await?;
 		let done = js_sys::Reflect::get(&chunk, &JsValue::from_str("done"))?;
 		if done.as_bool() == Some(true) {
-			return Ok(Some(bytes));
+			return Ok(bytes);
 		}
 		let value: js_sys::Uint8Array =
 			js_sys::Reflect::get(&chunk, &JsValue::from_str("value"))?.dyn_into()?;
 		let len = value.length() as usize;
-		if !fits_tile_bytes(bytes.len(), len) {
+		if len > limit - bytes.len() {
 			controller.abort();
 			return Err(oversized());
 		}

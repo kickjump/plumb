@@ -28,16 +28,22 @@ pub(crate) struct Atlas {
 	page: wgpu::Texture,
 	pub tiles_view: wgpu::TextureView,
 	pub page_view: wgpu::TextureView,
-	residents: [Option<Resident>; SLOTS],
-	visible: [bool; SLOTS],
+	residents: Vec<Option<Resident>>,
+	visible: Vec<bool>,
 	frame: u64,
 	pages_dirty: bool,
 	pub levels: ViewLevels,
 }
 
 impl Atlas {
-	pub fn new(device: &wgpu::Device) -> Self {
-		let pixels = texture(device, COLUMNS * EDGE, COLUMNS * EDGE, true);
+	pub fn new(device: &wgpu::Device, compact: bool) -> Self {
+		let slots = if compact { 16 } else { SLOTS };
+		let pixels = texture(
+			device,
+			COLUMNS * EDGE,
+			(slots as u32 / COLUMNS) * EDGE,
+			true,
+		);
 		let page = texture(device, PAGE_WIDTH, PAGE_HEIGHT, false);
 		let tiles_view = pixels.create_view(&wgpu::TextureViewDescriptor::default());
 		let page_view = page.create_view(&wgpu::TextureViewDescriptor::default());
@@ -47,12 +53,16 @@ impl Atlas {
 			page,
 			tiles_view,
 			page_view,
-			residents: std::array::from_fn(|_| None),
-			visible: [false; SLOTS],
+			residents: (0..slots).map(|_| None).collect(),
+			visible: vec![false; slots],
 			frame: 0,
 			pages_dirty: false,
 			levels: ViewLevels::default(),
 		}
+	}
+
+	pub fn capacity(&self) -> usize {
+		self.residents.len()
 	}
 
 	pub fn contains(&self, tile: Tile) -> bool {
@@ -185,7 +195,7 @@ impl Atlas {
 			self.residents
 				.iter()
 				.map(|slot| slot.as_ref().map(|resident| resident.last_use))
-				.zip(self.visible),
+				.zip(self.visible.iter().copied()),
 		)
 	}
 }

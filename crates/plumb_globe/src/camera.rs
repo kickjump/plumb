@@ -100,6 +100,7 @@ pub struct Camera {
 	insets: Insets,
 	orbit: DQuat,
 	scaled_altitude: f64,
+	minimum_altitude: f64,
 	tilt: f64,
 	field_of_view: f64,
 	grab: Option<Grab>,
@@ -116,6 +117,7 @@ impl Camera {
 			insets: Insets::default(),
 			orbit: DQuat::IDENTITY,
 			scaled_altitude: MIN_ALTITUDE / EQUATORIAL_RADIUS,
+			minimum_altitude: MIN_ALTITUDE,
 			tilt: 0.0,
 			field_of_view: 42.0,
 			grab: None,
@@ -379,7 +381,16 @@ impl Camera {
 	}
 
 	fn set_altitude(&mut self, altitude: f64) {
-		self.scaled_altitude = altitude.clamp(MIN_ALTITUDE, MAX_ALTITUDE) / self.altitude_scale();
+		self.scaled_altitude =
+			altitude.clamp(self.minimum_altitude, MAX_ALTITUDE) / self.altitude_scale();
+	}
+
+	pub(crate) fn set_minimum_altitude(&mut self, metres: f64) {
+		self.minimum_altitude = metres.clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+		if self.altitude() < self.minimum_altitude {
+			self.set_altitude(self.minimum_altitude);
+			self.invalidate();
+		}
 	}
 
 	fn drag(&mut self, pixel: DVec2, seconds: f64) {
@@ -502,4 +513,24 @@ fn reframe(frame: DQuat, scale: DVec3) -> DQuat {
 fn relative_roll(start: DQuat, end: DQuat) -> f64 {
 	let right = start.conjugate() * end * DVec3::X;
 	right.y.atan2(right.x)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn flight_keeps_the_destination_height_after_local_clearance_ends() {
+		let mut camera = Camera::new(
+			Viewpoint::nadir(Position::new(56.797, -5.004, 4_000.0)),
+			800,
+			600,
+		);
+		camera.set_minimum_altitude(3_790.0);
+		camera.fly_to(Viewpoint::nadir(Position::new(51.92, 4.48, 1_800.0)), 2.0);
+		camera.advance(1.0);
+		camera.set_minimum_altitude(0.0);
+		camera.advance(1.0);
+		assert!((camera.position().altitude - 1_800.0).abs() < 1.0);
+	}
 }

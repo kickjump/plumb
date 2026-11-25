@@ -11,8 +11,11 @@ mod browser {
 	use std::rc::Rc;
 
 	use plumb_globe::FeatureCoverage;
+	use plumb_globe::GroundLighting;
 	use plumb_globe::ImagerySource;
 	use plumb_globe::Insets;
+	use plumb_globe::Path;
+	use plumb_globe::PathPoint;
 	use plumb_globe::PlaceCoverage;
 	use plumb_globe::PlaceStyle;
 	use plumb_globe::Position;
@@ -21,6 +24,7 @@ mod browser {
 	use plumb_globe::web::AnchorAlignment;
 	use plumb_globe::web::AnchorOptions;
 	use plumb_globe::web::FrameTiming;
+	use plumb_globe::web::GroundReadout;
 	use plumb_globe::web::TextureUrls;
 	use plumb_globe::web::WebGlobe;
 	use wasm_bindgen::prelude::*;
@@ -45,6 +49,7 @@ mod browser {
 		surface: "globe/standard/surface.png",
 	};
 	const ASCENT_ID: u32 = 10;
+	const GROUND_EXTENT_ID: u32 = 11;
 	const REVEAL_MILLISECONDS: f64 = 3600.0;
 
 	thread_local! {
@@ -92,6 +97,15 @@ mod browser {
 		let utc = element(document, "utc")?;
 		let imagery = element(document, "imagery")?;
 		let coverage = element(document, "coverage")?;
+		let ground = element(document, "ground")?;
+		let earlier = element(document, "previous-capture")?;
+		let later = element(document, "next-capture")?;
+		let light: HtmlSelectElement = element(document, "ground-light")?.dyn_into()?;
+		let source: HtmlSelectElement = element(document, "ground-source")?.dyn_into()?;
+		let boundary: HtmlInputElement = element(document, "photo-boundary")?.dyn_into()?;
+		let show_boundary = boundary.clone();
+		let photo_controls = [earlier.clone(), later.clone()];
+		let last_ground = RefCell::new(None);
 		let last_source = RefCell::new(None);
 		let last_coverage = Cell::new(None);
 		let width = f64::from(canvas.client_width());
@@ -100,11 +114,29 @@ mod browser {
 		let location = web_sys::window().ok_or("window unavailable")?.location();
 		let search = location.search()?;
 		let params = web_sys::UrlSearchParams::new_with_str(&search)?;
+		if params.get("ground").as_deref() == Some("mosaic") {
+			source.set_value("mosaic");
+		}
 		let preset = params.get("place");
-		let initial = preset
+		let mut initial = preset
 			.as_deref()
 			.and_then(preset_view)
 			.unwrap_or_else(|| Viewpoint::nadir(Position::new(26.8, -93.0, altitude)));
+		let camera_input = |key, min, max| {
+			params
+				.get(key)
+				.and_then(|value| value.parse::<f64>().ok())
+				.filter(|value| (min..=max).contains(value))
+		};
+		if let Some(km) = camera_input("altitude", 0.025, 40_000.0) {
+			initial.position.altitude = km * 1000.0;
+		}
+		if let Some(tilt) = camera_input("tilt", 0.0, 65.0) {
+			initial.tilt = tilt;
+		}
+		if let Some(heading) = camera_input("heading", -360.0, 360.0) {
+			initial.heading = heading;
+		}
 		if let Some(value) = params.get("date") {
 			date.set_value(&value);
 		}
@@ -123,6 +155,9 @@ mod browser {
 					timing.set_text_content(Some(&timing_text(stats)));
 					update_imagery_readout(&imagery, &last_source);
 					update_place_readout(&coverage, &last_coverage);
+					if update_ground_readout(&ground, &photo_controls, &last_ground) {
+						show_photo_extent(show_boundary.checked());
+					}
 					advance_ascent();
 				},
 			)
@@ -159,6 +194,13 @@ mod browser {
 			.set_attribute("data-backend", backend)?;
 
 		let mut controls = vec![update_time, update_quality];
+		controls.extend(install_ground_controls(
+			&host,
+			[earlier, later],
+			light,
+			source,
+			boundary,
+		)?);
 		controls.extend(install_place_controls(document, &host, &params)?);
 		if preset.is_none() {
 			controls.extend(install_overlays(document, &host)?);
@@ -176,7 +218,7 @@ mod browser {
 			});
 		});
 
-		load_assets(host, status);
+		load_assets(host, status, initial.position.altitude > 160_000.0);
 
 		Ok(())
 	}
@@ -221,7 +263,7 @@ mod browser {
 		Ok([update_time, update_quality])
 	}
 
-	fn load_assets(host: Rc<WebGlobe>, status: &Element) {
+	fn load_assets(host: Rc<WebGlobe>, status: &Element, load_standard: bool) {
 		let host_for_stars = Rc::clone(&host);
 		wasm_bindgen_futures::spawn_local(async move {
 			if let Err(failure) = host_for_stars.load_stars("globe/stars.bin").await {
@@ -229,9 +271,12 @@ mod browser {
 			}
 		});
 
+		if !load_standard {
+			return;
+		}
 		let status = status.clone();
 		wasm_bindgen_futures::spawn_local(async move {
-			match host.load_textures(STANDARD).await {
+			match host.load_textures_bounded(STANDARD, 1024).await {
 				Ok(()) => {
 					let _ = status.set_attribute("data-textures", "standard");
 				}
@@ -245,6 +290,7 @@ mod browser {
 			"starbase" => (25.981, -97.176, 3_600.0, 0.0, 24.0),
 			"rotterdam" => (51.908, 4.480, 1_800.0, 0.0, 36.0),
 			"ben-nevis" => (56.780, -5.004, 3_000.0, 0.0, 28.0),
+			"reim" => (31.40, 34.47, 2_000.0, 0.0, 0.0),
 			"gulf" => (26.0, -97.0, 1_500_000.0, 0.0, 0.0),
 			_ => return None,
 		};
@@ -390,6 +436,211 @@ mod browser {
 		output.set_text_content(Some(&message));
 	}
 
+	fn install_ground_controls(
+		host: &Rc<WebGlobe>,
+		buttons: [Element; 2],
+		light: HtmlSelectElement,
+		source: HtmlSelectElement,
+		boundary: HtmlInputElement,
+	) -> Result<Vec<EventHandler>, JsValue> {
+		let mut controls = Vec::new();
+		for (button, later) in buttons.into_iter().zip([false, true]) {
+			let host = Rc::clone(host);
+			let step = Closure::<dyn FnMut(Event)>::new(move |_| {
+				host.step_ground_photo(later);
+			});
+			button.add_event_listener_with_callback("click", step.as_ref().unchecked_ref())?;
+			controls.push(step);
+		}
+		light.set_disabled(false);
+		let control = light.clone();
+		let lighting_host = Rc::clone(host);
+		let lighting = Closure::<dyn FnMut(Event)>::new(move |_| {
+			lighting_host.set_ground_lighting(if control.value() == "computed" {
+				GroundLighting::ComputedShadows
+			} else {
+				GroundLighting::Photograph
+			});
+		});
+		light.add_event_listener_with_callback("change", lighting.as_ref().unchecked_ref())?;
+		controls.push(lighting);
+		source.set_disabled(false);
+		host.prefer_ground_mosaic(source.value() == "mosaic");
+		let control = source.clone();
+		let source_host = Rc::clone(host);
+		let choose = Closure::<dyn FnMut(Event)>::new(move |_| {
+			source_host.prefer_ground_mosaic(control.value() == "mosaic");
+		});
+		source.add_event_listener_with_callback("change", choose.as_ref().unchecked_ref())?;
+		controls.push(choose);
+		let checkbox = boundary.clone();
+		let show = Closure::<dyn FnMut(Event)>::new(move |_| show_photo_extent(checkbox.checked()));
+		boundary.add_event_listener_with_callback("change", show.as_ref().unchecked_ref())?;
+		controls.push(show);
+		Ok(controls)
+	}
+
+	fn show_photo_extent(visible: bool) {
+		APP.with(|app| {
+			let value = app.borrow();
+			let Some(demo) = value.as_ref() else {
+				return;
+			};
+			let report = demo.host.ground_readout();
+			let Some(photo) = report.photograph.filter(|_| visible) else {
+				demo.host.remove_overlay(GROUND_EXTENT_ID);
+				return;
+			};
+			let [w, s, e, n] = photo.footprint().bounds;
+			let points = [[w, s], [e, s], [e, n], [w, n], [w, s]]
+				.map(|[lon, lat]| PathPoint::from(Position::new(lat, lon, 0.0)));
+			let mut extent = Path::new(&points);
+			extent.style.core = [250, 197, 105, 255];
+			extent.style.width = 1.5;
+			demo.host.set_path(GROUND_EXTENT_ID, extent);
+		});
+	}
+
+	fn update_ground_readout(
+		output: &Element,
+		buttons: &[Element; 2],
+		previous: &RefCell<Option<GroundReadout>>,
+	) -> bool {
+		let report = APP.with(|app| app.borrow().as_ref().map(|demo| demo.host.ground_readout()));
+		if *previous.borrow() == report {
+			return false;
+		}
+		let Some(report) = report else {
+			return false;
+		};
+		let changed = previous
+			.borrow()
+			.as_ref()
+			.and_then(|old| old.photograph.as_ref())
+			!= report.photograph.as_ref();
+		for (button, enabled) in buttons.iter().zip([report.previous, report.next]) {
+			if enabled {
+				let _ = button.remove_attribute("disabled");
+			} else {
+				let _ = button.set_attribute("disabled", "");
+			}
+		}
+		let message = ground_label(&report);
+		output.set_text_content(Some(&message));
+		previous.replace(Some(report));
+		changed
+	}
+
+	fn ground_label(report: &GroundReadout) -> String {
+		let Some(photo) = report.photograph.as_ref() else {
+			return if report.loading {
+				"Loading dated ground photograph…"
+			} else if report.failed {
+				"Ground photograph request failed"
+			} else {
+				"No collected ground photograph at this centre and scale"
+			}
+			.to_owned();
+		};
+		let iso = iso_time(photo.captured);
+		let date = if let Some(end) = photo.capture_through {
+			let through = iso_time(end);
+			format!(
+				"{} mosaic · published window {} to {} · exact flight dates unknown",
+				iso.get(..4).unwrap_or(&iso),
+				iso.get(..10).unwrap_or(&iso),
+				through.get(..10).unwrap_or(&through),
+			)
+		} else if photo.date_only {
+			format!(
+				"{} · time of day unavailable",
+				iso.get(..10).unwrap_or(&iso)
+			)
+		} else {
+			format!("{} UTC", iso.get(..19).unwrap_or(&iso).replace('T', " "))
+		};
+		let elapsed = photo.captured - report.selected_seconds;
+		let minutes = elapsed.abs() / 60;
+		let offset = if let Some(end) = photo.capture_through {
+			let seconds = report.selected_seconds;
+			let nearest = seconds.clamp(photo.captured, end);
+			if nearest == seconds {
+				"Selected date lies in the published window".to_owned()
+			} else {
+				format!(
+					"{} days from the published window",
+					seconds.abs_diff(nearest).div_ceil(86_400)
+				)
+			}
+		} else if photo.date_only {
+			format!(
+				"{} days from selected date",
+				(photo.captured.div_euclid(86_400) - report.selected_seconds.div_euclid(86_400))
+					.abs()
+			)
+		} else if elapsed == 0 {
+			"At selected second".to_owned()
+		} else {
+			let direction = if elapsed < 0 { "before" } else { "after" };
+			format!(
+				"{}d {}h {}m {direction} selected moment",
+				minutes / 1440,
+				minutes % 1440 / 60,
+				minutes % 60
+			)
+		};
+		let cutout = |metres: f32, cloud: Option<f32>| {
+			let cloud = cloud.map_or_else(
+				|| "cloud unknown".to_owned(),
+				|value| format!("{value:.1}% cloud"),
+			);
+			format!("{metres:.1} m/px, {cloud}")
+		};
+		let detail = cutout(photo.detail.metres_per_pixel, photo.cloud_percent);
+		let delivered = photo.overview.as_ref().map_or(detail.clone(), |overview| {
+			format!(
+				"detail {detail} · overview {}",
+				cutout(overview.metres_per_pixel, photo.overview_cloud_percent)
+			)
+		});
+		let pending = if report.loading {
+			" · loading another capture"
+		} else if report.failed {
+			" · requested capture unavailable"
+		} else {
+			""
+		};
+		let lighting = match report.lighting {
+			GroundLighting::Photograph => {
+				"As photographed · surrounding imagery uses its acquisition light"
+			}
+			GroundLighting::ComputedShadows => {
+				"Estimated light for selected UTC · cyan hatch marks predicted shadows · photograph retains its own shadows"
+			}
+		};
+		let label = if report.displayed_metres.is_some() {
+			"Ground photo"
+		} else {
+			"Collected photo below 95 km"
+		};
+		let context = if report.displayed_metres.is_some() {
+			" · edges blend into separately acquired satellite imagery (see imagery date)"
+		} else {
+			""
+		};
+		format!(
+			"{label} · {} · {date} · {delivered} · {} m native · {offset} · {} · {lighting}{context}{pending}",
+			photo.source, photo.native_metres, photo.credit
+		)
+	}
+
+	fn iso_time(seconds: i64) -> String {
+		js_sys::Date::new(&JsValue::from_f64(seconds as f64 * 1000.0))
+			.to_iso_string()
+			.as_string()
+			.unwrap_or_default()
+	}
+
 	fn update_imagery_readout(output: &Element, previous: &RefCell<Option<ImagerySource>>) {
 		let source = APP.with(|app| {
 			app.borrow()
@@ -423,19 +674,21 @@ mod browser {
 					""
 				};
 				format!(
-					"At centre · {instrument} {} · local satellite overpasses{fallback}",
+					"Globe context · {instrument} {} · local satellite overpasses{fallback}",
 					observation.date
 				)
 			}
-			Some(ImagerySource::BlueMarble) => "At centre · Blue Marble cloud-free fallback".into(),
+			Some(ImagerySource::BlueMarble) => {
+				"Globe context · Blue Marble cloud-free fallback".into()
+			}
 			Some(ImagerySource::BlackMarble { observation, .. }) => {
 				format!(
-					"At centre · Black Marble {} night-light composite",
+					"Globe context · Black Marble {} night-light composite",
 					observation.date.year()
 				)
 			}
 			Some(ImagerySource::NightComposite) => {
-				"At centre · 2016 VIIRS night-light composite".into()
+				"Globe context · 2016 VIIRS night-light composite".into()
 			}
 			None => String::new(),
 		}

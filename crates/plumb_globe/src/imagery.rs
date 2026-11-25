@@ -315,6 +315,34 @@ fn desired_level(camera: &Camera) -> u8 {
 	(62_617.0 / metres.max(1.0)).log2().round().clamp(2.0, 8.0) as u8
 }
 
+// The compact cache keeps only the coarse cells that touch the visible ground.
+fn coarse_candidates(
+	camera: &Camera,
+	capacity: usize,
+	is_day: impl Fn(TileAddress) -> bool,
+) -> Vec<TileAddress> {
+	let mut tiles = Vec::new();
+	for level in [0, 2] {
+		if capacity <= 16 {
+			tiles.extend(
+				candidates(camera, level)
+					.into_iter()
+					.filter(|&address| is_day(address))
+					.take(if level == 0 { 2 } else { 5 }),
+			);
+			continue;
+		}
+		let width = WIDTHS[usize::from(level)];
+		let height = HEIGHTS[usize::from(level)];
+		tiles.extend(
+			(0..height)
+				.flat_map(|row| (0..width).map(move |column| TileAddress { level, column, row }))
+				.filter(|&address| is_day(address)),
+		);
+	}
+	tiles
+}
+
 fn plan(camera: &Camera, day: Date, sun: glam::DVec3, capacity: usize) -> (ViewLevels, Vec<Tile>) {
 	let is_day = |address: TileAddress| {
 		let span = 288.0 / f64::from(1_u32 << address.level);
@@ -333,22 +361,11 @@ fn plan(camera: &Camera, day: Date, sun: glam::DVec3, capacity: usize) -> (ViewL
 	let mut list = Vec::new();
 
 	if daily_layer(day).is_some() {
-		// Global levels 0 and 2 form the immediate coarse-to-sharp view.
-		for base in [0, 2] {
-			for row in 0..HEIGHTS[usize::from(base)] {
-				for column in 0..WIDTHS[usize::from(base)] {
-					let address = TileAddress {
-						level: base,
-						row,
-						column,
-					};
-
-					if is_day(address) {
-						list.push(tile(address));
-					}
-				}
-			}
-		}
+		list.extend(
+			coarse_candidates(camera, capacity, is_day)
+				.into_iter()
+				.map(tile),
+		);
 	}
 
 	let has_night = camera

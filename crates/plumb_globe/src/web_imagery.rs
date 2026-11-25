@@ -134,32 +134,40 @@ pub(super) async fn decode_image(
 	edge: u32,
 ) -> Result<Option<Vec<u8>>, JsValue> {
 	let blob = JsFuture::from(response.blob()?).await?.dyn_into()?;
+	decode_blob(window, &blob, [edge; 2]).await
+}
+
+pub(crate) async fn decode_blob(
+	window: &Window,
+	blob: &web_sys::Blob,
+	size: [u32; 2],
+) -> Result<Option<Vec<u8>>, JsValue> {
 	let options = web_sys::ImageBitmapOptions::new();
 	options.set_color_space_conversion(web_sys::ColorSpaceConversion::None);
 	options.set_premultiply_alpha(web_sys::PremultiplyAlpha::None);
 	let image: ImageBitmap = JsFuture::from(
-		window.create_image_bitmap_with_blob_and_image_bitmap_options(&blob, &options)?,
+		window.create_image_bitmap_with_blob_and_image_bitmap_options(blob, &options)?,
 	)
 	.await?
 	.dyn_into()?;
-	let pixels = read_bitmap(&image, edge);
+	let pixels = read_bitmap(&image, size);
 	image.close();
 	pixels
 }
 
-fn read_bitmap(image: &ImageBitmap, edge: u32) -> Result<Option<Vec<u8>>, JsValue> {
-	if image.width() != edge || image.height() != edge {
+fn read_bitmap(image: &ImageBitmap, [width, height]: [u32; 2]) -> Result<Option<Vec<u8>>, JsValue> {
+	if image.width() != width || image.height() != height {
 		return Ok(None);
 	}
 
-	let canvas = OffscreenCanvas::new(edge, edge)?;
+	let canvas = OffscreenCanvas::new(width, height)?;
 	let Some(context) = canvas.get_context("2d")? else {
 		return Ok(None);
 	};
 	let context: OffscreenCanvasRenderingContext2d = context.dyn_into()?;
 	context.draw_image_with_image_bitmap(image, 0.0, 0.0)?;
 	let pixels = context
-		.get_image_data(0.0, 0.0, f64::from(edge), f64::from(edge))?
+		.get_image_data(0.0, 0.0, f64::from(width), f64::from(height))?
 		.data();
 	Ok(Some(pixels.0))
 }
