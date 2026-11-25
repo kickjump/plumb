@@ -446,6 +446,21 @@
           "description": "How fast must someone move to get from A to B in time?",
           "type": "string",
           "const": "motion.travel"
+        },
+        {
+          "description": "Could a body survive coming back from space?",
+          "type": "string",
+          "const": "reentry.heating"
+        },
+        {
+          "description": "How long would something take to fall, and how far could it land?",
+          "type": "string",
+          "const": "fall.ballistic"
+        },
+        {
+          "description": "What does an explosion do at a distance?",
+          "type": "string",
+          "const": "blast.effects"
         }
       ]
     },
