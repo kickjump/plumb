@@ -13,36 +13,36 @@
    - system font only, no letter-spacing, no text-overflow tricks
    - flexbox only, position:absolute only, no z-index (tree order layers)
    - transforms are decoration only (bob swing), never layout
+   The globe is the exception: #globe stands in for the GPU globe, so it sits
+   OUTSIDE #app, behind it, and may use gradients and per-pixel shading.
    The review bar (#review) is prototype chrome, not product.
    ===================================================================== */
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #d9d4c8; color: #1B1A17; overflow: hidden; }
+body { font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #4a4740; color: #1B1A17; overflow: hidden; }
 
 /* ---------- tokens ---------- */
 #app {
-  --paper: #ECE8DE; --surface: #FBFAF6; --surface-2: #F2EEE5; --line: #CFC8B8; --edge: #8A8374;
+  --paper: #ECE8DE; --surface: #FBFAF6; --surface-2: #F2EEE5; --line: #CFC8B8; --edge: #8A8374; --rim: #8A8374;
   --ink: #1B1A17; --ink-2: #57534A; --ink-3: #6B665C;
   --holds: #1D5A77; --holds-wash: #DDE9EF;
   --strained: #7D5200; --strained-wash: #F4E5C6;
   --breaks: #AE3410; --breaks-wash: #F7DED4;
   --unknown: #5A574F; --unknown-wash: #E7E4DD;
   --zone-possible: #E2DCCD; --zone-beyond: #F1CDBF;
-  --ocean: #C3D0D2; --land: #E6DFCD; --grat: #B1C0C3; --limb: #93A5A9;
-  --on-ink: #FBFAF6;
+  --on-ink: #FBFAF6; --on-globe: #F4F1E8;
   --safe-top: 0px; --safe-bottom: 0px;
 }
 #app[data-theme="night"] {
   color-scheme: dark;
-  --paper: #101213; --surface: #1A1C1E; --surface-2: #24272A; --line: #3A3E41; --edge: #7C8186;
+  --paper: #101213; --surface: #1A1C1E; --surface-2: #24272A; --line: #3A3E41; --edge: #7C8186; --rim: #6E7479;
   --ink: #EEEAE0; --ink-2: #B5B0A5; --ink-3: #9C978C;
   --holds: #86BDD9; --holds-wash: #1F3440;
   --strained: #E3B35C; --strained-wash: #3A2E17;
   --breaks: #F28F69; --breaks-wash: #40241A;
   --unknown: #ADA99F; --unknown-wash: #2E2F30;
   --zone-possible: #34383B; --zone-beyond: #4A2A1F;
-  --ocean: #1B2A30; --land: #33393A; --grat: #26383F; --limb: #46585E;
   --on-ink: #1A1C1E;
 }
 #app[data-device="phone"] { --safe-top: 47px; --safe-bottom: 34px; }
@@ -54,11 +54,14 @@ body { font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 #review .tag { color: #e9c38a; }
 #review .grow { flex: 1; }
 #stage { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-#frame { position: relative; flex: none; }
+#frame { position: relative; flex: none; background: #000; overflow: hidden; }
 #stage.fit #frame { width: 100%; height: 100%; }
 
-/* ---------- app root ---------- */
-#app { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+/* ---------- app root ----------
+   #app is transparent over the globe. Screens with no globe (HarmonyOS, the extension page, the specimens)
+   set data-bg="paper" and get the paper ground back. */
+#app { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; color: var(--ink); font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; pointer-events: none; }
+#app[data-bg="paper"] { background: var(--paper); pointer-events: auto; }
 #globe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 #overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; }
 #overlay > * { pointer-events: auto; }
@@ -102,13 +105,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .chip.unknown { background: var(--unknown-wash); color: var(--unknown); }
 
 /* floating surfaces: phone */
-.omni { position: absolute; left: 12px; right: 12px; top: calc(var(--safe-top) + 8px); min-height: 56px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; display: flex; align-items: center; padding: 0 4px; gap: 4px; }
+.omni { position: absolute; left: 12px; right: 12px; top: calc(var(--safe-top) + 8px); min-height: 56px; background: var(--surface); border: 1px solid var(--rim); border-radius: 16px; display: flex; align-items: center; padding: 0 4px; gap: 4px; }
 .omni input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); padding: 0 4px; }
 .omni input::placeholder { color: var(--ink-3); }
 .omni .title { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; padding: 0 4px; }
 .omni .title.q { font-weight: 400; color: var(--ink-2); }
 .hscroll > .hit { flex: none; }
-.sheet { position: absolute; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 8px); background: var(--surface); border: 1px solid var(--line); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; transition: height 320ms cubic-bezier(.2,.8,.2,1); }
+.sheet { position: absolute; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 8px); background: var(--surface); border: 1px solid var(--rim); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; transition: height 320ms cubic-bezier(.2,.8,.2,1); }
 .sheet[data-detent="peek"] { height: 196px; }
 .sheet[data-detent="half"] { height: 54%; }
 .sheet[data-detent="tall"] { height: 64%; }
@@ -119,12 +122,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .sheet-head { flex: none; padding: 0 16px 12px; }
 .sheet-body { flex: 1 1 auto; min-height: 0; }
 /* floating surfaces: wide */
-.panel { position: absolute; left: 16px; top: 16px; bottom: 16px; width: 440px; background: var(--surface); border: 1px solid var(--line); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; }
+.panel { position: absolute; left: 16px; top: 16px; bottom: 16px; width: 440px; background: var(--surface); border: 1px solid var(--rim); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; }
 .panel.widepanel { width: 620px; }
-.panel .omni { position: relative; left: 0; right: 0; top: 0; margin: 12px; }
+.panel .omni { position: relative; left: 0; right: 0; top: 0; margin: 12px;  border-color: var(--line); }
 .panel .sheet-head { padding-top: 4px; }
 .mapctl { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
-.mapctl button { background: var(--surface); border: 1px solid var(--line); }
+.mapctl button { background: var(--surface); border: 1px solid var(--rim); }
 
 /* claim card */
 .claim { display: flex; gap: 12px; padding: 12px 16px; min-height: 64px; align-items: flex-start; width: 100%; }
@@ -151,7 +154,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .dim { opacity: 0.55; }
 
 /* toast */
-.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--safe-top) + 76px); background: var(--ink); color: var(--on-ink); border-radius: 14px; padding: 12px 16px; font-weight: 600; transition: opacity 200ms; }
+.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--safe-top) + 76px); background: var(--ink); color: var(--on-ink); border-radius: 14px; border: 1px solid var(--rim); padding: 12px 16px; font-weight: 600; transition: opacity 200ms; }
 [data-layout="wide"] .toast { left: auto; right: 24px; top: 24px; width: 360px; }
 
 /* bob swing: decoration only. Native uses a Rive state machine; on Windows/Linux the arc carries the meaning. */
@@ -166,8 +169,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .bigtap { min-height: 160px; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 20px; font-weight: 700; width: 100%; text-align: center; }
 
 /* status bar mock for phone frame */
-.statusbar { position: absolute; left: 0; right: 0; top: 0; height: 47px; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; font-weight: 600; font-size: 15px; pointer-events: none; }
-.homebar { position: absolute; left: 50%; bottom: 8px; width: 134px; margin-left: -67px; height: 5px; border-radius: 3px; background: var(--ink); pointer-events: none; }
+.statusbar { position: absolute; left: 0; right: 0; top: 0; height: 47px; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; font-weight: 600; font-size: 15px; pointer-events: none; color: var(--on-globe); }
+#app[data-bg="paper"] .statusbar { color: var(--ink); }
+#app[data-bg="paper"] .homebar { background: var(--ink); }
+.homebar { position: absolute; left: 50%; bottom: 8px; width: 134px; margin-left: -67px; height: 5px; border-radius: 3px; background: var(--on-globe); pointer-events: none; }
 </style>
 </head>
 <body>
@@ -180,13 +185,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
   <button data-size="fit" aria-pressed="true">Fit</button>
   <button data-size="phone">390×844</button>
   <button data-size="desktop">1440×900</button>
+  <button id="sun" title="The sun is computed from the date and time. Flight = 14 May, 7:25 am solar time at Starbase (stable for review). Now = this moment.">Sun: flight</button>
   <button id="theme">Night</button>
   <button id="motion">Reduce motion</button>
 </div>
-<div id="stage" class="fit"><div id="frame"><div id="app" data-theme="paper" data-layout="phone">
+<div id="stage" class="fit"><div id="frame">
   <canvas id="globe" aria-label="Globe (stand-in for the 3D view)"></canvas>
-  <div id="overlay"></div>
-</div></div></div>
+  <div id="app" data-theme="paper" data-layout="phone" data-bg="globe"><div id="overlay"></div></div>
+</div></div>
 
 <script>
 "use strict";
@@ -309,9 +315,9 @@ const CLIPS = [
 ];
 
 const NEARBY = [
-  { id: "q1", q: "How tall is the crane by the river?", d: "300 m", answers: 4, pin: [0.62, 0.38] },
-  { id: "q2", q: "Was the bright streak last night a meteor or a satellite coming down?", d: "1.2 km", answers: 2, pin: [0.3, 0.3] },
-  { id: "q3", q: "How long does the crossing light on King St stay green?", d: "120 m", answers: 0, pin: [0.45, 0.6] },
+  { id: "q1", q: "How tall is the crane by the river?", d: "300 m", answers: 4, pin: [0.76, 0.28] },
+  { id: "q2", q: "Was the bright streak last night a meteor or a satellite coming down?", d: "1.2 km", answers: 2, pin: [0.22, 0.24] },
+  { id: "q3", q: "How long does the crossing light on King St stay green?", d: "120 m", answers: 0, pin: [0.24, 0.8] },
 ];
 
 /* ===================================================================
@@ -467,9 +473,9 @@ const SCREENS = [
   ["around", "Field — around me", "Field"], ["flash", "Field — flash to bang", "Field"], ["height", "Field — tilt to measure height", "Field"], ["nearby", "Field — a nearby question", "Field"],
   ["profile", "Profile", "You"], ["signin", "Sign in", "You"],
   ["extension", "Browser extension popup (360 px)", "Elsewhere"], ["harmony", "HarmonyOS text-first case", "Elsewhere"],
-  ["specimen", "System — plumb bob at every size", "System"],
+  ["specimen", "System — plumb bob at every size", "System"], ["overlays", "System — globe overlays on any imagery", "System"],
 ];
-const PARENT = { case: "home", caseLoading: "home", asking: "home", askError: "home", explain: "case", unknowns: "case", clips: "home", clipsEmpty: "home", clip: "clips", around: "home", flash: "around", height: "around", nearby: "around", profile: "home", signin: "profile", specimen: "home", claim: "case" };
+const PARENT = { case: "home", caseLoading: "home", asking: "home", askError: "home", explain: "case", unknowns: "case", clips: "home", clipsEmpty: "home", clip: "clips", around: "home", flash: "around", height: "around", nearby: "around", profile: "home", signin: "profile", specimen: "home", overlays: "home", claim: "case" };
 
 function go(id, opts = {}) {
   if (id.startsWith("claim:")) { S.claim = id.slice(6); id = "claim"; }
@@ -685,7 +691,7 @@ function fieldTabs(cur) {
 function screenDef() {
   const id = S.screen;
   if (id === "first") return {
-    hideOmni: true, detent: "half", globe: { lon: -40, lat: 20, z: 1, hang: true },
+    hideOmni: true, detent: "half", globe: { lon: -80, lat: 18, z: 1, hang: true },
     head: "",
     body: `<div class="col gap4 p4" style="align-items:flex-start">
       <h1 class="t-2xl">Hang any story on the world and see if it hangs true.</h1>
@@ -695,7 +701,7 @@ function screenDef() {
     </div>`,
   };
   if (id === "home") return {
-    omni: omni("input"), detent: "half", globe: { lon: -60, lat: 22, z: 1, pins: true },
+    omni: omni("input"), detent: "half", globe: { lon: -92, lat: 20, z: 1, pins: true },
     head: `<div class="row gap2"><span class="grow t-sm w7">Continue</span><button class="hit t-sm c2" data-go="clips">Clips 4</button></div>`,
     body: `<div class="col gap4 px4 pb4">
       <button class="card p4 col gap2" data-go="case" style="width:100%">
@@ -715,25 +721,25 @@ function screenDef() {
     body: `<div id="askbody">${askingBody()}</div>`,
   };
   if (id === "askError") return {
-    omni: omni("input"), detent: "half", globe: { lon: -60, lat: 22, z: 1 },
+    omni: omni("input"), detent: "half", globe: { lon: -92, lat: 20, z: 1 },
     head: `<div class="row gap3">${bob("unknown", 40, { sw: 0 })}<div class="col"><span class="t-base w6">Plumb couldn't read that page</span><span class="t-sm c2">paywalled.example asks for a sign-in</span></div></div>`,
     body: `<div class="col gap3 p4" style="padding-top:0"><p class="t-sm">Nothing was checked yet. You can paste the text of the article instead, or clip it with the browser extension while you're signed in to the site.</p>
       <button class="btn primary" data-action="paste">Paste the text instead</button><button class="btn" data-go="asking">Try the link again</button><button class="btn quiet" data-go="extension">How the extension works</button></div>`,
   };
   if (id === "caseLoading") return {
-    omni: omni("case", ASKED), detent: "half", globe: { lon: -60, lat: 15, z: 1 },
+    omni: omni("case", ASKED), detent: "half", globe: { lon: -92, lat: 18, z: 1 },
     head: `<div class="col gap2"><div class="inset" style="height:24px;width:60%"></div><div class="inset" style="height:16px;width:85%"></div></div>`,
     body: `<div class="col">${[0, 1, 2, 3, 4].map(i => `<div class="row gap3" style="padding:12px 16px;min-height:64px">${bob("unknown", 24)}<div class="grow col gap1"><div class="inset" style="height:16px;width:${80 - i * 9}%"></div><div class="inset" style="height:12px;width:40%"></div></div></div>`).join("")}<p class="t-xs c3 px4">Opening your case…</p></div>`,
   };
   if (id === "case") return {
-    omni: omni("case", ASKED), detent: "half", globe: { lon: -40, lat: 12, z: 1, pins: true, path: "full" },
+    omni: omni("case", ASKED), detent: "half", globe: { lon: -30, lat: 14, z: 1, pins: true, path: "full" },
     head: caseHeader("case"),
     body: `<div class="col">${CLAIMS.map(claimRow).join("")}<p class="t-xs c3 p4">Each verdict means “under these assumptions”. Open a claim to see them, and to push them.</p></div>`,
   };
   if (id === "claim") return claimScreen();
   if (id === "explain") return { omni: omni("case", ASKED), detent: "full", wide: true, globe: { claim: "c5" }, head: caseHeader("explain"), body: matrixHTML() };
   if (id === "unknowns") return {
-    omni: omni("case", ASKED), detent: "full", globe: { lon: -40, lat: 12, z: 1, pins: true, path: "full" },
+    omni: omni("case", ASKED), detent: "full", globe: { lon: -30, lat: 14, z: 1, pins: true, path: "full" },
     head: caseHeader("unknowns"),
     body: `<div class="col gap3 px4 pb4"><p class="t-sm c2">What can't be verified from what's public, and what would settle each one.</p>${UNKNOWNS.map(u => `<div class="card p4 col gap2">
       <span class="t-base w6">${u.q}</span>
@@ -743,7 +749,7 @@ function screenDef() {
       <button class="btn small" data-action="evidence">I have this</button></div>`).join("")}</div>`,
   };
   if (id === "clips" || id === "clipsEmpty") return {
-    omni: omni("back", "Clips"), detent: "full", globe: { lon: -60, lat: 22, z: 1 },
+    omni: omni("back", "Clips"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
     head: `<div class="row gap2"><span class="grow t-sm c2">${id === "clips" ? "4 waiting to become cases" : "Nothing waiting"}</span><button class="hit t-sm w6" data-action="paste">Paste a link</button></div>`,
     body: id === "clipsEmpty" ? `<div class="col gap3 p4" style="align-items:flex-start">${bob("holds", 64)}<h2 class="t-lg">Save things to check later</h2><p class="t-sm c2">Share any article, post or video to Plumb from your phone, or use the browser extension. Each clip waits here until you turn it into a case.</p><button class="btn primary" data-go="extension">Get the browser extension</button></div>`
       : `<div class="col">${CLIPS.map((k, i) => `${i ? '<div class="hr" style="margin-left:16px"></div>' : ""}<button class="claim" data-go="clip">
@@ -814,7 +820,7 @@ function screenDef() {
       <button class="btn quiet" data-action="evidence">Answer with a document or photo</button></div>`,
   };
   if (id === "profile") return {
-    omni: omni("back", "You"), detent: "full", globe: { lon: -60, lat: 22, z: 1 },
+    omni: omni("back", "You"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
     head: S.signedIn ? `<div class="row gap3"><span style="width:56px;height:56px;border-radius:28px;background:var(--ink);color:var(--on-ink);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:24px">A</span><div class="grow col"><span class="t-lg w7">Ada</span><span class="t-sm c2">12 cases · 3 breaks found · 7 answers nearby</span></div></div>` : `<div class="t-sm c2">Not signed in</div>`,
     body: `<div class="col">${[
       ["Units", ["Metric", "Imperial"], S.units === "metric" ? 0 : 1, "units"],
@@ -825,7 +831,7 @@ function screenDef() {
       <div class="p4 col gap2"><button class="btn" data-go="clips">Clips</button>${S.signedIn ? `<button class="btn quiet" data-action="signout">Sign out</button>` : `<button class="btn primary" data-go="signin">Sign in</button>`}</div></div>`,
   };
   if (id === "signin") return {
-    omni: omni("back", "Sign in"), detent: "full", globe: { lon: -60, lat: 22, z: 1 },
+    omni: omni("back", "Sign in"), detent: "full", globe: { lon: -92, lat: 20, z: 1 },
     head: "",
     body: `<div class="col gap4 p4" style="align-items:stretch">${bob("holds", 64)}
       <h1 class="t-xl">Keep your cases and measurements</h1>
@@ -897,10 +903,50 @@ function specimenScreen() {
     <div class="row gap6 wrap pt4" style="align-items:flex-end">${[96, 48, 32, 24, 16].map(s => `<div class="col gap2"><span class="t-xs c3">${s} px</span><div class="row gap2">${vs.map(v => bob(v, s)).join("")}</div></div>`).join("")}</div>
     <div class="pt4 col gap2"><span class="t-sm w7">In a sentence at 24 px</span><div class="row gap2 wrap">${vs.map(chip).join("")}</div></div>
     <div class="pt4 col gap2"><span class="t-sm w7">Colour tokens (current theme)</span><div class="row gap3 wrap">
-      ${sw("paper", "--paper", "#ECE8DE / #101213")}${sw("surface", "--surface", "#FBFAF6 / #1A1C1E")}${sw("surface-2", "--surface-2", "#F2EEE5 / #24272A")}${sw("line", "--line", "#CFC8B8 / #3A3E41")}${sw("edge", "--edge", "#8A8374 / #7C8186")}${sw("ink", "--ink", "#1B1A17 / #EEEAE0")}${sw("ink-2", "--ink-2", "#57534A / #B5B0A5")}${sw("ink-3", "--ink-3", "#6B665C / #9C978C")}
+      ${sw("paper", "--paper", "#ECE8DE / #101213")}${sw("rim", "--rim", "#8A8374 / #6E7479")}${sw("surface", "--surface", "#FBFAF6 / #1A1C1E")}${sw("surface-2", "--surface-2", "#F2EEE5 / #24272A")}${sw("line", "--line", "#CFC8B8 / #3A3E41")}${sw("edge", "--edge", "#8A8374 / #7C8186")}${sw("ink", "--ink", "#1B1A17 / #EEEAE0")}${sw("ink-2", "--ink-2", "#57534A / #B5B0A5")}${sw("ink-3", "--ink-3", "#6B665C / #9C978C")}
       ${sw("holds", "--holds", "#1D5A77 / #86BDD9")}${sw("strained", "--strained", "#7D5200 / #E3B35C")}${sw("breaks", "--breaks", "#AE3410 / #F28F69")}${sw("unknown", "--unknown", "#5A574F / #ADA99F")}
-      ${sw("zone-possible", "--zone-possible", "#E2DCCD / #34383B")}${sw("zone-beyond", "--zone-beyond", "#F1CDBF / #4A2A1F")}${sw("ocean", "--ocean", "#C3D0D2 / #1B2A30")}${sw("land", "--land", "#E6DFCD / #33393A")}
+      ${sw("zone-possible", "--zone-possible", "#E2DCCD / #34383B")}${sw("zone-beyond", "--zone-beyond", "#F1CDBF / #4A2A1F")}
     </div></div></div>`;
+}
+
+/* ---------- overlay specimen: the globe overlay language drawn over every kind of imagery, with live contrast ratios ---------- */
+const lum = hex => { const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const IMAGERY = [
+  ["Sun glint", "#A9C2D8"], ["Snow and ice", "#E8EEF2"], ["Desert", "#C2A27A"], ["Forest", "#2F4A2E"], ["Night ocean", "#050B16"], ["Space", "#000000"], ["Dusk asphalt (worst case)", "#5F646C"], ["Busy aerial (worst tile #6E7F8C)", null],
+];
+function svgCased(d, color, w, dash) {
+  const cw = 1.75, cap = dash ? "butt" : "round";
+  return `<path d="${d}" fill="none" stroke="${OV.casing}" stroke-width="${w + 2 * cw}" stroke-linecap="${cap}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash[0] + 2 * cw} ${Math.max(1, dash[1] - 2 * cw)}" stroke-dashoffset="${cw}"` : ""}/>`
+    + `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="${cap}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash[0]} ${dash[1]}"` : ""}/>`;
+}
+function svgPin(x, y, col, t) { return `<circle cx="${x}" cy="${y}" r="17" fill="${OV.casing}"/><circle cx="${x}" cy="${y}" r="14.5" fill="${col}"/><circle cx="${x}" cy="${y}" r="11.5" fill="${OV.label}"/><text x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="13" font-weight="700" fill="${col}" font-family="system-ui,sans-serif">${t}</text>`; }
+const weakest = bg => Math.min(...["holds", "strained", "breaks", "unknown", "reported", "context"].map(k => Math.max(ratio(OV[k], bg), ratio(OV.casing, bg))));
+function overlaySwatch(name, bg) {
+  const aerial = bg === null;
+  const back = aerial ? [["#8F8A7E", 0, 0, 60, 46], ["#3E5538", 60, 0, 60, 46], ["#C9C4B8", 120, 0, 80, 46], ["#56575A", 0, 46, 90, 40], ["#B07E64", 90, 46, 50, 40], ["#6E7F8C", 140, 46, 60, 40], ["#D8D4CA", 0, 86, 70, 46], ["#34383C", 70, 86, 70, 46], ["#6F8A5A", 140, 86, 60, 46]].map(([c, x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join("") : `<rect width="200" height="132" fill="${bg}"/>`;
+  const lines = [["reported", 0, "M10 14 L88 14", null, 2], ["holds", 0, "M10 27 L88 27", null, 3.5], ["strained", 0, "M10 40 L88 40", null, 3.5], ["breaks", 0, "M10 53 L88 53", null, 3.5], ["unknown", 0, "M10 66 L88 66", [6, 6], 2.5], ["context", 0, "M10 79 L88 79", [3, 7], 2]];
+  return `<div class="col gap2" style="width:200px;flex:none"><svg width="200" height="132" viewBox="0 0 200 132" role="img" aria-label="Overlay language over ${name}" style="border-radius:8px;display:block">${back}
+    ${lines.map(([k, , d, dash, w]) => svgCased(d, OV[k], w, dash)).join("")}
+    ${svgCased("M150 42 m-25 0 a25 25 0 1 0 50 0 a25 25 0 1 0 -50 0", OV.breaks, 3, [6, 6])}
+    <rect x="112" y="96" width="64" height="24" rx="6" fill="${OV.label}" stroke="${OV.rim}"/><text x="119" y="112" font-size="12" font-weight="600" fill="${OV.ink}" font-family="system-ui,sans-serif">Label</text>
+    ${svgPin(26, 108, OV.holds, "1")}${svgPin(66, 108, OV.strained, "2")}${svgPin(150, 42, OV.breaks, "3")}
+  </svg><span class="t-sm w6">${name}</span><span class="t-xs c3">${aerial ? "mixed roofs, trees, asphalt" : bg} · weakest line ${fmt(weakest(bg || "#6E7F8C"), 1)}:1</span></div>`;
+}
+function overlaysScreen() {
+  const VK = ["holds", "strained", "breaks", "unknown", "reported", "context"];
+  const NAMES = { holds: "Holds", strained: "Strained", breaks: "Breaks", unknown: "Can't tell", reported: "As reported", context: "Context" };
+  const row = k => `<tr><td style="padding:6px 8px 6px 0"><span class="row gap2"><span class="sw" style="background:${OV[k]};border:1px solid #0000"></span>${NAMES[k]}</span></td><td class="tnum">${OV[k]}</td><td class="tnum">${fmt(ratio(OV[k], OV.casing), 1)}</td><td class="tnum">${fmt(ratio(OV[k], "#050B16"), 1)}</td><td class="tnum">${fmt(ratio(OV[k], "#000000"), 1)}</td><td class="tnum">${fmt(ratio(OV[k], OV.label), 1)}</td></tr>`;
+  const mid = "#5F646C", worstCore = Math.min(...VK.map(k => Math.max(ratio(OV[k], mid), ratio(OV.casing, mid))));
+  return `<div class="scroll" style="position:absolute;left:0;top:0;right:0;bottom:0;background:var(--surface);padding:calc(var(--safe-top) + 16px) 16px 48px">
+    <div class="row gap2 pb4"><button class="btn small" data-go="home">Back</button><h1 class="t-xl grow">Globe overlays, on any imagery</h1></div>
+    <p class="t-sm c2 pb4" style="max-width:680px">The globe layer draws everything lit-on-dark: a bright core inside a near-black casing, as cartographers case roads. The casing carries the line over snow, glint and sand. The core carries it over night ocean and space. The colours are the same in both app themes because the imagery behind them is.</p>
+    <div class="row gap4 wrap" style="align-items:flex-start">${IMAGERY.map(([n, b]) => overlaySwatch(n, b)).join("")}</div>
+    <div class="pt4 col gap2" style="max-width:680px"><span class="t-sm w7">Contrast ratios (WCAG 2.x)</span>
+      <div class="hscroll"><table class="t-sm" style="border-collapse:collapse;min-width:520px"><thead><tr class="t-xs c3" style="text-align:left"><th style="font-weight:600;padding-right:8px">Core</th><th style="font-weight:600">Hex</th><th style="font-weight:600">on casing</th><th style="font-weight:600">on night ocean</th><th style="font-weight:600">on space</th><th style="font-weight:600">on label</th></tr></thead><tbody>${VK.map(row).join("")}</tbody></table></div>
+      <p class="t-sm c2">Casing ${OV.casing} against the bright backgrounds: snow ${fmt(ratio(OV.casing, "#E8EEF2"), 1)}:1, glint ${fmt(ratio(OV.casing, "#A9C2D8"), 1)}:1, desert ${fmt(ratio(OV.casing, "#C2A27A"), 1)}:1. Label text ${OV.ink} on ${OV.label}: ${fmt(ratio(OV.ink, OV.label), 1)}:1.</p>
+      <p class="t-sm c2"><b>Worst case.</b> A cased line is only weakest where the background is neither bright nor dark. Over dusk asphalt (${mid}) the weakest line still has ${fmt(worstCore, 1)}:1, at the floor of the 3:1 non-text requirement. Pins carry a number inside, so they never rely on the ring alone.</p>
+    </div></div>`;
 }
 
 /* ===================================================================
@@ -913,10 +959,12 @@ function render() {
   const id = S.screen;
   const phoneChrome = app.dataset.device === "phone" && id !== "extension" ? `<div class="statusbar"><span>9:41</span><span>●●● ▮</span></div><div class="homebar"></div>` : "";
   let html = "";
-  GLOBE.visible = !["extension", "harmony", "specimen"].includes(id);
+  GLOBE.visible = !["extension", "harmony", "specimen", "overlays"].includes(id);
+  app.dataset.bg = GLOBE.visible ? "globe" : "paper";
   if (id === "extension") html = extensionScreen();
   else if (id === "harmony") html = harmonyScreen();
   else if (id === "specimen") html = specimenScreen();
+  else if (id === "overlays") html = overlaysScreen();
   else {
     const d = screenDef();
     const detent = S.detent || d.detent || "half";
@@ -968,30 +1016,376 @@ function setDial(cid, k, x) {
    The real globe is a 3D view; this only shows the overlay language.
    =================================================================== */
 const LAND = [
-  [[-166,68],[-156,71],[-140,70],[-128,70],[-115,68],[-95,70],[-82,69],[-80,63],[-90,57],[-82,53],[-78,58],[-73,61],[-64,60],[-60,55],[-56,51],[-60,47],[-66,44],[-70,42],[-74,40],[-76,36],[-81,31],[-80,26],[-82,26],[-83,29],[-89,30],[-94,29],[-97,27],[-97,22],[-95,19],[-91,19],[-87,21],[-88,16],[-84,15],[-83,11],[-80,9],[-78,8],[-83,8],[-86,11],[-91,14],[-96,16],[-105,20],[-106,23],[-112,29],[-115,30],[-117,33],[-121,35],[-124,40],[-124,46],[-125,49],[-130,54],[-135,58],[-142,60],[-150,60],[-154,58],[-160,56],[-165,55],[-158,58],[-162,60],[-165,62],[-166,65]],
+  [[-166,68],[-156,71],[-140,70],[-128,70],[-115,68],[-95,70],[-82,69],[-80,63],[-90,57],[-82,53],[-78,58],[-73,61],[-64,60],[-60,55],[-56,51],[-60,47],[-66,44],[-70,42],[-74,40],[-76,36],[-81,31],[-80,26],[-82,26],[-83,29],[-89,30],[-94,29.4],[-96.5,28.2],[-97.0,27.0],[-96.95,26.0],[-97.4,24.5],[-97.8,22.5],[-95,19],[-91,19],[-87,21],[-88,16],[-84,15],[-83,11],[-80,9],[-78,8],[-83,8],[-86,11],[-91,14],[-96,16],[-105,20],[-106,23],[-112,29],[-115,30],[-117,33],[-121,35],[-124,40],[-124,46],[-125,49],[-130,54],[-135,58],[-142,60],[-150,60],[-154,58],[-160,56],[-165,55],[-158,58],[-162,60],[-165,62],[-166,65]],
   [[-50,60],[-43,60],[-38,65],[-22,70],[-20,77],[-30,83],[-55,82],[-68,77],[-58,75],[-53,70]],
   [[-77,8],[-72,12],[-63,11],[-60,8],[-52,5],[-50,0],[-44,-2],[-35,-6],[-35,-9],[-39,-14],[-40,-21],[-48,-26],[-53,-34],[-58,-38],[-62,-41],[-65,-45],[-68,-51],[-70,-55],[-74,-52],[-75,-46],[-73,-38],[-71,-30],[-70,-18],[-76,-14],[-81,-6],[-80,-1],[-78,3]],
   [[-10,36],[-9,43],[-2,44],[-5,48],[2,51],[8,54],[10,57],[5,58],[5,62],[14,67],[24,71],[40,68],[44,66],[60,69],[70,73],[80,73],[100,77],[115,74],[130,72],[140,72],[160,70],[170,70],[180,68],[180,65],[170,60],[163,58],[160,53],[156,51],[150,59],[142,59],[136,54],[140,48],[135,43],[130,42],[128,35],[126,37],[122,40],[118,39],[121,32],[122,30],[119,25],[110,21],[106,17],[109,12],[105,9],[100,13],[100,7],[104,1],[100,4],[98,8],[98,16],[94,17],[91,22],[87,21],[80,15],[78,8],[73,17],[72,21],[67,25],[62,25],[57,26],[56,24],[59,22],[52,17],[44,12],[43,15],[39,21],[35,28],[34,31],[36,36],[30,36],[27,37],[26,41],[23,40],[23,36],[20,40],[19,42],[13,45],[12,44],[18,40],[16,38],[12,38],[15,40],[10,44],[3,43],[0,39],[-2,37],[-6,36],[-9,37]],
   [[-17,21],[-17,15],[-15,11],[-8,4],[-2,5],[5,6],[9,4],[10,0],[13,-6],[12,-13],[14,-22],[18,-34],[20,-35],[26,-34],[33,-28],[35,-24],[40,-15],[40,-10],[42,-1],[51,11],[44,11],[43,13],[39,18],[37,21],[35,24],[33,28],[32,31],[25,32],[20,31],[11,33],[10,37],[3,37],[-2,35],[-6,36],[-10,30],[-14,26]],
   [[114,-22],[114,-27],[115,-34],[123,-34],[131,-31],[138,-35],[141,-38],[146,-39],[150,-37],[153,-31],[153,-25],[146,-19],[143,-11],[141,-13],[136,-12],[132,-11],[129,-15],[125,-14],[122,-18]],
   [[-5,50],[1,51],[-2,56],[-5,58],[-6,55],[-3,54]], [[130,31],[135,34],[140,36],[142,40],[141,45],[139,38],[133,34]],
-  [[44,-25],[47,-25],[50,-15],[49,-12],[44,-17]], [[95,5],[106,-6],[104,-5],[100,-1]], [[109,1],[118,7],[119,0],[116,-4],[110,-3]],
+  [[44,-25],[47,-25],[50,-15],[49,-12],[44,-17]], [[95,5.5],[98,4],[103,-1],[106,-5.8],[104,-5.8],[100,-2],[96,2.5]], [[109,1],[118,7],[119,0],[116,-4],[110,-3]],
   [[131,-1],[141,-3],[150,-10],[141,-9],[138,-8]], [[172,-34],[178,-38],[174,-41],[167,-46],[172,-41]], [[-24,65],[-14,66],[-14,64],[-22,63]],
 ];
 // Ship ground track (illustrative): Starbase east to the Indian Ocean. Altitude is exaggerated for legibility.
 function trackPt(t) { return [PAD[0] + t * 205, 26 * Math.cos(Math.PI * t * 0.9) - 0.003, altAt(t)]; }
 function altAt(t) { return t < 0.06 ? 0.035 * Math.sin(t / 0.06 * Math.PI / 2) : t > 0.93 ? 0.035 * (1 - (t - 0.93) / 0.07) : 0.035; }
 
+/* ===================================================================
+   The Earth. Procedural stand-in for the GPU globe: black space, a
+   sunlit sphere with ocean, land and relief, a soft terminator, city
+   lights on the night side, a scattering atmosphere and a thin blue
+   limb. It lives outside #app, so gradients and per-pixel shading are
+   allowed here and only here. No network, no image files: everything
+   below is computed from the coarse coastlines above plus noise.
+   =================================================================== */
+const D2R = Math.PI / 180;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const NOISE = (() => {
+  const N = 32, M = N - 1, t = new Float32Array(N * N * N);
+  let s = 90210; const rnd = () => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < t.length; i++) t[i] = rnd();
+  function n3(x, y, z) {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    let fx = x - xi, fy = y - yi, fz = z - zi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const x0 = xi & M, x1 = (xi + 1) & M, y0 = (yi & M) * N, y1 = ((yi + 1) & M) * N, z0 = (zi & M) * N * N, z1 = ((zi + 1) & M) * N * N;
+    const a = t[x0 + y0 + z0], b = t[x1 + y0 + z0], c = t[x0 + y1 + z0], d = t[x1 + y1 + z0];
+    const e = t[x0 + y0 + z1], f = t[x1 + y0 + z1], g = t[x0 + y1 + z1], h = t[x1 + y1 + z1];
+    const ab = a + (b - a) * fx, cd = c + (d - c) * fx, ef = e + (f - e) * fx, gh = g + (h - g) * fx;
+    const l0 = ab + (cd - ab) * fy, l1 = ef + (gh - ef) * fy;
+    return l0 + (l1 - l0) * fz;
+  }
+  return { n3, rnd };
+})();
+const n3 = NOISE.n3;
+function fbm(x, y, z, oct) { let v = 0, a = 0.5, f = 1, norm = 0; for (let o = 0; o < oct; o++) { v += a * n3(x * f + o * 17.3, y * f + o * 9.1, z * f + o * 5.7); norm += a; a *= 0.5; f *= 2.03; } return v / norm; }
+function mulberry(seed) { let s = seed | 0; return () => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+
+// The sun is the real formula (declination from the date, subsolar longitude from the UTC time; the equation of time, at most 4°, is ignored).
+// The prototype evaluates it at a fixed instant so screenshots are stable: 14 May, 13:53 UTC = 7:25 am solar time at Starbase.
+const FLIGHT_INSTANT = Date.UTC(2026, 4, 14, 13, 53);
+function sunAt(ms) {
+  const d = new Date(ms), N = (ms - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5;
+  const lat = -23.44 * Math.cos(2 * Math.PI / 365 * (N + 10)), utc = d.getUTCHours() + d.getUTCMinutes() / 60;
+  return { lon: ((((12 - utc) * 15) + 540) % 360) - 180, lat };
+}
+const blob = (list, lon, lat) => { let s = 0; for (const [cl, ca, rx, ry, k] of list) { let dl = lon - cl; dl = ((dl + 540) % 360) - 180; if (dl > 3.2 * rx || dl < -3.2 * rx) continue; const dy = (lat - ca) / ry; if (dy > 3.2 || dy < -3.2) continue; const dx = dl / rx; s += k * Math.exp(-(dx * dx + dy * dy)); } return s > 1 ? 1 : s; };
+const DESERT = [[12, 24, 30, 8, 1], [-8, 22, 14, 6, 1], [26, 26, 12, 6, 1], [47, 23, 12, 9, 1], [58, 32, 10, 6, 0.7], [71, 27, 5, 4, 0.8], [95, 41, 22, 6, 0.8], [20, -23, 8, 7, 0.9], [134, -26, 16, 9, 1], [-112, 33, 8, 6, 0.9], [-105, 29, 6, 5, 0.7], [-70, -23, 2.5, 7, 1], [-69, -44, 6, 8, 0.6], [-115, 40, 6, 5, 0.6], [44, 6, 6, 6, 0.6], [0, 15, 25, 4, 0.5]];
+const WET = [[-62, -5, 14, 9, 1], [23, -1, 10, 7, 1], [102, 10, 12, 10, 0.9], [113, -1, 12, 5, 1], [141, -5, 8, 4, 1], [-85, 12, 6, 6, 0.8], [-5, 6, 10, 3, 0.8], [85, 24, 8, 5, 0.7], [49, -18, 2, 6, 0.8], [-74, 5, 5, 6, 0.9], [112, 28, 8, 7, 0.6], [-85, 35, 8, 8, 0.6], [15, 48, 18, 7, 0.6], [138, 37, 4, 5, 0.8], [-122, 47, 3, 5, 0.9], [-48, -22, 5, 8, 0.7], [-60, -33, 6, 5, 0.5], [30, -28, 6, 5, 0.4]];
+const RUST = [[134, -26, 14, 9, 1], [47, 23, 8, 6, 0.6], [-112, 33, 6, 5, 0.6], [20, -23, 6, 6, 0.7], [-105, 29, 5, 4, 0.5], [44, 6, 5, 5, 0.8], [12, 24, 8, 4, 0.4]];
+const MOUNT = [[-110, 45, 7, 18, 1], [-72, -20, 4, 28, 1], [88, 32, 16, 6, 1], [10, 46, 6, 2.5, 0.8], [38, 9, 5, 5, 0.6], [-104, 24, 3, 9, 0.6], [-3, 32, 7, 2, 0.6], [80, 42, 8, 3, 0.8], [12, 63, 5, 7, 0.5], [52, 32, 7, 4, 0.6], [68, 35, 5, 3, 0.8], [100, 28, 4, 5, 0.7], [-80, 38, 4, 6, 0.35], [148, -30, 3, 9, 0.3], [29, -28, 3, 4, 0.5], [-150, 62, 10, 5, 0.7], [60, 58, 3, 10, 0.4], [-122, 40, 3, 8, 0.5], [105, 50, 10, 4, 0.4], [-70, -45, 3, 8, 0.7]];
+const GLOW = [[-80, 38, 10, 6, 0.5], [10, 49, 14, 6, 0.5], [80, 23, 10, 7, 0.4], [114, 32, 7, 6, 0.55], [137, 36, 3, 3, 0.5], [110, -7, 6, 1.5, 0.6], [6, 8, 4, 3, 0.4], [31, 28, 1.2, 4, 0.7], [-47, -23, 5, 4, 0.5], [-100, 20, 5, 3, 0.4], [-120, 36, 3, 6, 0.4], [127, 36, 2, 3, 0.5], [-98, 32, 5, 5, 0.25], [37, 55, 6, 3, 0.3]];
+const CITIES = [[40.7, -74, 1], [34, -118.2, 1], [41.9, -87.6, .8], [29.8, -95.4, .7], [32.8, -96.8, .7], [25.8, -80.2, .6], [33.7, -84.4, .6], [38.9, -77, .6], [42.4, -71, .5], [40, -75.2, .5], [43.7, -79.4, .6], [45.5, -73.6, .4], [49.3, -123.1, .4], [37.8, -122.4, .6], [47.6, -122.3, .4], [39.7, -105, .4], [33.4, -112, .4], [36.2, -115.1, .3], [42.3, -83, .4], [45, -93.3, .35], [38.6, -90.2, .3], [19.4, -99.1, .9], [20.7, -103.3, .4], [25.7, -100.3, .4], [25.9, -97.5, .22], [29.4, -98.5, .35], [23.1, -82.4, .3], [14.6, -90.5, .3], [4.7, -74.1, .6], [6.2, -75.6, .3], [-12, -77, .6], [-33.4, -70.7, .5], [-34.6, -58.4, .9], [-23.5, -46.6, 1], [-22.9, -43.2, .8], [-15.8, -47.9, .3], [-13, -38.5, .3], [-8, -34.9, .3], [10.5, -66.9, .4], [-0.2, -78.5, .25],
+  [51.5, -0.1, 1], [48.9, 2.3, .9], [40.4, -3.7, .5], [41.4, 2.2, .4], [38.7, -9.1, .3], [41.9, 12.5, .5], [45.5, 9.2, .5], [52.5, 13.4, .6], [50.5, 7.5, .7], [52.4, 4.9, .5], [50.8, 4.4, .4], [48.2, 16.4, .4], [52.2, 21, .4], [50, 14.4, .3], [47.5, 19, .3], [38, 23.7, .35], [41, 29, .8], [50.4, 30.5, .4], [55.8, 37.6, 1], [59.9, 30.3, .5], [59.3, 18, .3], [59.9, 10.7, .25], [60.2, 25, .25], [53.3, -6.3, .25], [53.5, -2.2, .4],
+  [30, 31.2, .9], [31.2, 29.9, .3], [6.5, 3.4, .9], [5.6, -0.2, .3], [5.3, -4, .3], [14.7, -17.5, .25], [33.6, -7.6, .4], [36.7, 3, .35], [36.8, 10.2, .2], [32.9, 13.2, .2], [15.5, 32.5, .3], [9, 38.7, .3], [-1.3, 36.8, .35], [-4.3, 15.3, .4], [-8.8, 13.2, .25], [-26.2, 28, .7], [-33.9, 18.4, .4], [-29.9, 31, .3], [-6.8, 39.3, .3], [0.3, 32.6, .2],
+  [35.7, 51.4, .6], [33.3, 44.4, .4], [24.7, 46.7, .5], [21.5, 39.2, .3], [25.2, 55.3, .5], [29.4, 48, .3], [32, 34.8, .3], [24.9, 67, .6], [31.5, 74.3, .5], [28.6, 77.2, 1], [19.1, 72.9, .9], [22.6, 88.4, .7], [23.8, 90.4, .7], [13.1, 80.3, .5], [13, 77.6, .5], [17.4, 78.5, .4], [23, 72.6, .3], [26.8, 80.9, .4], [6.9, 79.9, .2], [34.5, 69.2, .2], [41.3, 69.2, .3], [43.2, 76.9, .2],
+  [39.9, 116.4, 1], [39.1, 117.2, .5], [31.2, 121.5, 1], [23.1, 113.3, 1], [22.3, 114.2, .7], [29.6, 106.5, .5], [30.7, 104, .5], [30.6, 114.3, .6], [34.3, 108.9, .4], [32, 118.8, .5], [30.3, 120.2, .5], [41.8, 123.4, .4], [45.8, 126.5, .3], [34.7, 113.6, .4], [36, 120.4, .3], [25, 121.5, .6], [37.6, 127, 1], [35.1, 129, .4], [35.7, 139.7, 1], [34.7, 135.5, .8], [35.2, 136.9, .5], [33.6, 130.4, .3], [43.1, 141.4, .3], [14.6, 121, .7], [13.8, 100.5, .7], [21, 105.8, .4], [10.8, 106.7, .6], [-6.2, 106.8, .9], [-7.3, 112.7, .4], [-6.9, 107.6, .4], [1.35, 103.8, .6], [3.1, 101.7, .5], [16.8, 96.2, .3],
+  [-33.9, 151.2, .6], [-37.8, 145, .5], [-27.5, 153, .35], [-32, 115.9, .3], [-34.9, 138.6, .25], [-36.8, 174.8, .3], [21.3, -157.9, .2]];
+
+const EARTH = {
+  W: 1024, H: 512, ready: false, sun: [1, 0, 0], sunPos: { lon: 0, lat: 0 }, rgb: null, rgbS: null, land: null, lights: null, gx: null, gy: null,
+  setSun(ms) { const s = sunAt(ms); this.sunPos = s; const l = s.lon * D2R, p = s.lat * D2R; this.sun = [Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p)]; },
+  blur(src, r) {
+    const W = this.W, H = this.H, tmp = new Float32Array(W * H), out = new Float32Array(W * H), n = 2 * r + 1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += src[y * W + ((x + k + W) % W)]; tmp[y * W + x] = s / n; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += tmp[clamp(y + k, 0, H - 1) * W + x]; out[y * W + x] = s / n; }
+    return out;
+  },
+  bake() {
+    const W = this.W, H = this.H, N = W * H;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const c = cv.getContext("2d", { willReadFrequently: true });
+    c.fillStyle = "#000"; c.fillRect(0, 0, W, H); c.fillStyle = "#fff";
+    for (const poly of LAND) { c.beginPath(); poly.forEach(([lo, la], i) => { const x = (lo + 180) / 360 * W, y = (90 - la) / 180 * H; i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fill(); }
+    const id = c.getImageData(0, 0, W, H).data, m = new Float32Array(N);
+    for (let i = 0; i < N; i++) m[i] = id[i * 4] / 255;
+    const mb = this.blur(this.blur(m, 2), 2), shelf = this.blur(this.blur(m, 6), 6);
+    const rgb = new Uint8Array(N * 3), rgbS = new Uint8Array(N * 3), land = new Uint8Array(N), elev = new Float32Array(N), lights = new Float32Array(N);
+    const DEEP = [7, 28, 76], SHALLOW = [24, 100, 128], SAVANNA = [152, 130, 62], TEMPERATE = [50, 104, 40], JUNGLE = [14, 66, 32], BOREAL = [34, 66, 46], TUNDRA = [126, 122, 102], SAND = [224, 184, 126], RUSTC = [178, 100, 58], ROCK = [138, 112, 88], SNOW = [241, 244, 247];
+    for (let j = 0; j < H; j++) {
+      const lat = 90 - (j + 0.5) / H * 180, cl = Math.cos(lat * D2R), pz = Math.sin(lat * D2R), alat = Math.abs(lat);
+      for (let i = 0; i < W; i++) {
+        const lon = (i + 0.5) / W * 360 - 180, px = cl * Math.cos(lon * D2R), py = cl * Math.sin(lon * D2R), idx = j * W + i;
+        const nc = fbm(px * 3 + 11, py * 3, pz * 3, 4);
+        let L = sstep(0.40, 0.60, mb[idx] + (nc - 0.5) * 1.0);
+        L = Math.max(L, 1 - sstep(-71, -65, lat + (nc - 0.5) * 10));
+        land[idx] = Math.round(L * 255);
+        let r, g, b;
+        const n2 = fbm(px * 6 + 3, py * 6 + 7, pz * 6, 3), n4 = fbm(px * 40, py * 40 + 4, pz * 40, 3);
+        {
+          const sh = Math.pow(clamp(shelf[idx] * 1.7, 0, 1), 1.9);
+          let c0 = mixc(DEEP, SHALLOW, sh * 0.55);
+          const tint = 0.9 + 0.22 * n2; c0 = [c0[0] * tint, c0[1] * tint, c0[2] * (0.95 + 0.1 * n2)];
+          const ice = sstep(70, 80, alat + (n2 - 0.5) * 9) * 0.95;
+          c0 = mixc(c0, SNOW, ice);
+          rgbS[idx * 3] = clamp(c0[0], 0, 255); rgbS[idx * 3 + 1] = clamp(c0[1], 0, 255); rgbS[idx * 3 + 2] = clamp(c0[2], 0, 255);
+        }
+        if (L >= 0.003 || mb[idx] > 0.004) {
+          const ne = fbm(px * 5 + 3, py * 5, pz * 5 + 9, 4), ridge = 1 - Math.abs(2 * fbm(px * 9, py * 9 + 2, pz * 9, 3) - 1);
+          // domain warp so biome blobs never read as ellipses
+          const wl = lon + (fbm(px * 4 + 21, py * 4, pz * 4, 3) - 0.5) * 34, wa = lat + (fbm(px * 4, py * 4 + 33, pz * 4, 3) - 0.5) * 20;
+          const M = blob(MOUNT, wl, wa);
+          const e = clamp(L * (0.12 + 0.28 * ne * ne * 2 + M * (0.2 + 0.7 * ridge)), 0, 1);
+          elev[idx] = (e + L * (0.09 * fbm(px * 22, py * 22 + 5, pz * 22, 3) + 0.05 * fbm(px * 60, py * 60, pz * 60 + 2, 2) + 0.3 * M * ridge * ridge)) * sstep(0.5, 0.97, mb[idx]);
+          const wet = clamp(blob(WET, wl, wa) + (n2 - 0.5) * 0.5, 0, 1);
+          const sub = sstep(12, 22, alat) * (1 - sstep(34, 42, alat));
+          const dry = clamp(blob(DESERT, wl, wa) + 0.22 * sub - 0.7 * wet + (n2 - 0.5) * 0.45, 0, 1);
+          let col = mixc(SAVANNA, TEMPERATE, sstep(22, 40, alat));
+          col = mixc(col, JUNGLE, sstep(0.15, 0.8, wet));
+          col = mixc(col, BOREAL, sstep(46, 58, alat));
+          col = mixc(col, TUNDRA, sstep(62, 72, alat));
+          const rust = clamp(blob(RUST, wl, wa) + (n4 - 0.5) * 0.8, 0, 1);
+          col = mixc(col, mixc(SAND, RUSTC, rust), sstep(0.2, 0.72, dry));
+          col = mixc(col, ROCK, sstep(0.30, 0.62, e) * 0.85);
+          const cold = sstep(55, 75, alat);
+          const ice = Math.max(sstep(0.86, 1.02, e - 0.12 + cold * 0.3), sstep(68, 76, alat + (n2 - 0.5) * 8), blob([[-42, 72, 14, 10, 1.3]], lon, lat));
+          col = mixc(col, SNOW, clamp(ice, 0, 1));
+          const v = 0.66 + 0.68 * n4;
+          r = col[0] * v; g = col[1] * v; b = col[2] * v;
+        }
+        else { r = g = b = 0; }
+        rgb[idx * 3] = clamp(r, 0, 255); rgb[idx * 3 + 1] = clamp(g, 0, 255); rgb[idx * 3 + 2] = clamp(b, 0, 255);
+      }
+    }
+    // relief gradients (east and north), for the hillshade
+    const gx = new Float32Array(N), gy = new Float32Array(N);
+    for (let j = 1; j < H - 1; j++) for (let i = 0; i < W; i++) { const idx = j * W + i, k = sstep(0.9, 1.0, mb[idx]); gx[idx] = (elev[j * W + (i + 1) % W] - elev[j * W + (i - 1 + W) % W]) * 0.5 * k; gy[idx] = (elev[(j - 1) * W + i] - elev[(j + 1) * W + i]) * 0.5 * k; }
+    // city lights
+    const rnd = mulberry(4242);
+    const splat = (lat, lon, k) => { const x = Math.round((lon + 180) / 360 * W - 0.5), y = Math.round((90 - lat) / 180 * H - 0.5); if (x < 0 || y < 0 || x >= W || y >= H) return; lights[y * W + x] = Math.min(1.2, lights[y * W + x] + k); };
+    const gauss = () => { let s = 0; for (let k = 0; k < 4; k++) s += rnd(); return (s - 2) * 1.7; };
+    for (const [la, lo, s] of CITIES) {
+      const n = Math.round(7 + s * 34), sp = 0.22 + 0.7 * s;
+      for (let k = 0; k < n; k++) { const dla = gauss() * sp, dlo = gauss() * sp / Math.max(0.3, Math.cos(la * D2R)); const lx = Math.round((lo + dlo + 180) / 360 * W - 0.5), ly = Math.round((90 - la - dla) / 180 * H - 0.5); if (lx >= 0 && ly >= 0 && lx < W && ly < H && land[ly * W + lx] > 90) splat(la + dla, lo + dlo, 0.3 + 0.5 * rnd()); }
+    }
+    for (let j = 0; j < H; j++) { const lat = 90 - (j + 0.5) / H * 180, cl = Math.cos(lat * D2R); for (let i = 0; i < W; i++) { const idx = j * W + i; if (land[idx] < 120 || Math.abs(lat) > 66) continue; const lon = (i + 0.5) / W * 360 - 180; const gl = blob(GLOW, lon, lat); if (gl < 0.05) continue; const px = cl * Math.cos(lon * D2R), py = cl * Math.sin(lon * D2R), pz = Math.sin(lat * D2R); lights[idx] = Math.min(1, lights[idx] + gl * 0.05); } }
+    const lb = this.blur(this.blur(lights, 1), 2); for (let i = 0; i < N; i++) lights[i] = Math.min(1, lb[i] * 5.5);
+    this.rgb = rgb; this.rgbS = rgbS; this.land = land; this.lights = new Uint8Array(N); for (let i = 0; i < N; i++) this.lights[i] = Math.round(clamp(lights[i], 0, 1) * 255);
+    this.gx = gx; this.gy = gy; this.ready = true;
+  },
+  // Renders the sphere into an ImageData covering its bounding box, at scale q (buffer px per CSS px).
+  render(cx, cy, R, W, H, q) {
+    const tw = this.W, th = this.H, rgbT = this.rgb, seaT = this.rgbS, landT = this.land, litT = this.lights, gxT = this.gx, gyT = this.gy;
+    const x0 = Math.max(0, Math.floor(cx - R * 1.1)), x1 = Math.min(W, Math.ceil(cx + R * 1.1)), y0 = Math.max(0, Math.floor(cy - R * 1.1)), y1 = Math.min(H, Math.ceil(cy + R * 1.1));
+    const bw = Math.max(1, Math.round((x1 - x0) * q)), bh = Math.max(1, Math.round((y1 - y0) * q)), dx = (x1 - x0) / bw, dy = (y1 - y0) / bh;
+    if (!this.cv) { this.cv = document.createElement("canvas"); this.cx2 = this.cv.getContext("2d"); }
+    if (this.cv.width !== bw || this.cv.height !== bh) { this.cv.width = bw; this.cv.height = bh; this.img = this.cx2.createImageData(bw, bh); }
+    const out = this.img.data;
+    const l0 = GLOBE.lon * D2R, p0 = GLOBE.lat * D2R, sl = Math.sin(l0), cl0 = Math.cos(l0), sp0 = Math.sin(p0), cp0 = Math.cos(p0);
+    const fx = cp0 * cl0, fy = cp0 * sl, fz = sp0, ex = -sl, ey = cl0, nx = -sp0 * cl0, ny = -sp0 * sl, nz = cp0;
+    const [sx, sy, sz] = this.sun;
+    let hx = sx + fx, hy = sy + fy, hz = sz + fz; const hl = Math.hypot(hx, hy, hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+    const detail = sstep(160, 700, R), pxpr = R * q;
+    for (let j = 0; j < bh; j++) {
+      const Y = (cy - (y0 + (j + 0.5) * dy)) / R;
+      for (let i = 0; i < bw; i++) {
+        const X = ((x0 + (i + 0.5) * dx) - cx) / R, r2 = X * X + Y * Y, o = (j * bw + i) * 4;
+        if (r2 > 1.2) { out[o + 3] = 0; continue; }
+        const rr = Math.sqrt(r2), inside = rr <= 1, Z = inside ? Math.sqrt(1 - r2) : 0, xx = inside ? X : X / rr, yy = inside ? Y : Y / rr;
+        const px = xx * ex + yy * nx + Z * fx, py = xx * ey + yy * ny + Z * fy, pz = yy * nz + Z * fz;
+        const sd = px * sx + py * sy + pz * sz;
+        const cov = inside ? clamp((1 - rr) * pxpr + 0.5, 0, 1) : 0;
+        // atmosphere outside the disc (and under the antialiased edge)
+        let ga = 0, gr = 0, gg = 0, gb = 0;
+        {
+          const h = inside ? 0 : rr - 1, dayA = sstep(-0.32, 0.5, sd);
+          const g = (0.95 * Math.exp(-h / 0.011) + 0.26 * Math.exp(-h / 0.036)) * (0.035 + 0.965 * dayA);
+          ga = Math.min(1, g); gr = 0.36 + 0.3 * (1 - dayA) * 0.0; gg = 0.62; gb = 1.0;
+          gr = gr * (0.55 + 0.45 * dayA); gg = gg * (0.6 + 0.4 * dayA);
+        }
+        let R_ = 0, G_ = 0, B_ = 0;
+        if (inside) {
+          const rho = Math.hypot(px, py) || 1e-6, cLon = px / rho, sLon = py / rho, sLat = pz, cLat = rho;
+          let u = (Math.atan2(py, px) + Math.PI) / (2 * Math.PI) * tw - 0.5, v = (Math.PI / 2 - Math.asin(pz > 1 ? 1 : pz < -1 ? -1 : pz)) / Math.PI * th - 0.5;
+          let iu = Math.floor(u), iv = Math.floor(v); const fu = u - iu, fv = v - iv;
+          const i0 = ((iu % tw) + tw) % tw, i1 = (i0 + 1) % tw, j0 = iv < 0 ? 0 : iv >= th ? th - 1 : iv, j1 = iv + 1 < 0 ? 0 : iv + 1 >= th ? th - 1 : iv + 1;
+          const w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv;
+          const k00 = j0 * tw + i0, k10 = j0 * tw + i1, k01 = j1 * tw + i0, k11 = j1 * tw + i1;
+          let cr = (rgbT[k00 * 3] * w00 + rgbT[k10 * 3] * w10 + rgbT[k01 * 3] * w01 + rgbT[k11 * 3] * w11);
+          let cg = (rgbT[k00 * 3 + 1] * w00 + rgbT[k10 * 3 + 1] * w10 + rgbT[k01 * 3 + 1] * w01 + rgbT[k11 * 3 + 1] * w11);
+          let cb = (rgbT[k00 * 3 + 2] * w00 + rgbT[k10 * 3 + 2] * w10 + rgbT[k01 * 3 + 2] * w01 + rgbT[k11 * 3 + 2] * w11);
+          let sr = (seaT[k00 * 3] * w00 + seaT[k10 * 3] * w10 + seaT[k01 * 3] * w01 + seaT[k11 * 3] * w11);
+          let sg = (seaT[k00 * 3 + 1] * w00 + seaT[k10 * 3 + 1] * w10 + seaT[k01 * 3 + 1] * w01 + seaT[k11 * 3 + 1] * w11);
+          let sb = (seaT[k00 * 3 + 2] * w00 + seaT[k10 * 3 + 2] * w10 + seaT[k01 * 3 + 2] * w01 + seaT[k11 * 3 + 2] * w11);
+          let a = (landT[k00] * w00 + landT[k10] * w10 + landT[k01] * w01 + landT[k11] * w11) / 255;
+          const lit = (litT[k00] * w00 + litT[k10] * w10 + litT[k01] * w01 + litT[k11] * w11) / 255;
+          const gxv = gxT[k00] * w00 + gxT[k10] * w10 + gxT[k01] * w01 + gxT[k11] * w11, gyv = gyT[k00] * w00 + gyT[k10] * w10 + gyT[k01] * w01 + gyT[k11] * w11;
+          let dn = 0.5, dn2 = 0.5;
+          dn = n3(px * 140, py * 140, pz * 140); dn2 = n3(px * 520 + 3, py * 520, pz * 520);
+          const hi = detail > 0.5 ? (detail - 0.5) * 2 : 0;
+          a = sstep(0.5 - 0.2 * (1 - detail) - 0.04, 0.5 + 0.2 * (1 - detail) + 0.04, a + (n3(px * 60, py * 60, pz * 60) - 0.5) * 0.22 * detail + (hi > 0 ? (n3(px * 380, py * 380, pz * 380) - 0.5) * 0.34 * hi + (n3(px * 1500, py * 1500, pz * 1500) - 0.5) * 0.16 * hi : 0));
+          { let dv = 1 + (0.45 + 0.55 * detail) * ((dn - 0.5) * 0.5 + (dn2 - 0.5) * 0.34); if (hi > 0) { const d3 = n3(px * 1800, py * 1800, pz * 1800), d4 = n3(px * 4200, py * 4200 + 1, pz * 4200); dv *= 1 + hi * ((d3 - 0.5) * 0.5 + (d4 - 0.5) * 0.3); const p2 = n3(px * 700, py * 700, pz * 700); cg *= 1 + hi * 0.12 * (p2 - 0.5); cb *= 1 - hi * 0.1 * (p2 - 0.5); } cr *= dv; cg *= dv; cb *= dv; }
+          cr = sr + (cr - sr) * a; cg = sg + (cg - sg) * a; cb = sb + (cb - sb) * a;
+          const ocean = 1 - a;
+          // sun on the surface, with relief
+          const se = -sLon * sx + cLon * sy, sn = -sLat * cLon * sx - sLat * sLon * sy + cLat * sz;
+          const sdh = sd - 15 * (gxv * se + gyv * sn) * a;
+          const dif = sdh > 0 ? Math.pow(sdh, 0.8) : 0, twil = sstep(-0.18, 0.03, sd) * 0.05;
+          const warm = Math.exp(-((sd - 0.05) * (sd - 0.05)) / 0.012);
+          const lr = 1, lg = 1 - 0.30 * warm, lb = 1 - 0.62 * warm, E = 1.5 * dif + twil + 0.07 * sstep(-0.1, 0.3, sd);
+          let ar = LIN[cr > 255 ? 255 : cr < 0 ? 0 : cr | 0], ag = LIN[cg > 255 ? 255 : cg < 0 ? 0 : cg | 0], ab = LIN[cb > 255 ? 255 : cb < 0 ? 0 : cb | 0];
+          R_ = ar * lr * E; G_ = ag * lg * E; B_ = ab * lb * E;
+          // night: faint ambient, then city lights
+          const night = 1 - sstep(-0.1, 0.12, sd);
+          R_ += 0.0009 * night; G_ += 0.0014 * night; B_ += 0.0028 * night;
+          if (lit > 0.02 && a > 0.5) { const sp1 = n3(px * 330 + 1, py * 330, pz * 330), sp2 = n3(px * 90, py * 90 + 3, pz * 90); const dots = sstep(0.58, 0.86, sp1) * (0.2 + 1.3 * sstep(0.45, 0.8, sp2)); const nl = sstep(0.12, -0.05, sd) * (Math.pow(lit, 1.25) * dots * 1.7 + lit * lit * lit * 0.06); R_ += 1.0 * nl; G_ += 0.56 * nl; B_ += 0.2 * nl; }
+          // sun glint on open water
+          const spc = px * hx + py * hy + pz * hz;
+          if (spc > 0.94 && sd > 0) { const gt = (spc - 0.94) / 0.06; const mask = ocean * (1 - sstep(0.05, 0.4, ar)), wav = 0.8 + 0.4 * dn2; const gl = (Math.pow(gt, 30) * 0.55 + Math.pow(gt, 6) * 0.07) * mask * wav * sstep(0, 0.25, sd); R_ += gl; G_ += gl * 0.96; B_ += gl * 0.9; }
+          // Rayleigh haze, thickest at the limb and on the lit side
+          const dayA = sstep(-0.22, 0.45, sd), limb = 1 - Z, hz_ = clamp(0.05 + 0.8 * Math.pow(limb, 2.4), 0, 0.96) * (0.12 + 0.88 * dayA);
+          const hr = 0.30 * (0.5 + 0.5 * dayA), hg = 0.55, hb = 1.0, hI = 0.55 + 0.9 * dayA;
+          R_ = R_ * (1 - hz_) + hr * hI * hz_; G_ = G_ * (1 - hz_) + hg * hI * hz_; B_ = B_ * (1 - hz_) + hb * hI * hz_;
+          // thin warm band of the terminator limb
+          R_ += 0.02 * warm * limb; G_ += 0.006 * warm * limb;
+        }
+        const ci = inside ? tone(R_, G_, B_) : null;
+        let A, rr_, gg_, bb_;
+        if (inside) {
+          const gl = ga * (1 - cov); A = cov + gl;
+          const dr = SRGB[ci[0]], dg = SRGB[ci[1]], db = SRGB[ci[2]];
+          const wg = gl / (A || 1);
+          rr_ = dr * (1 - wg) + SRGB[tone1(gr)] * wg; gg_ = dg * (1 - wg) + SRGB[tone1(gg)] * wg; bb_ = db * (1 - wg) + SRGB[tone1(gb)] * wg;
+        } else { A = ga; rr_ = SRGB[tone1(gr)]; gg_ = SRGB[tone1(gg)]; bb_ = SRGB[tone1(gb)]; }
+        out[o] = rr_; out[o + 1] = gg_; out[o + 2] = bb_; out[o + 3] = A * 255;
+      }
+    }
+    this.cx2.putImageData(this.img, 0, 0);
+    return { cv: this.cv, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  },
+};
+// sRGB <-> linear lookups and a gentle filmic curve
+const LIN = new Float32Array(256); for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+const SRGB = new Uint8Array(4096); for (let i = 0; i < 4096; i++) { const c = i / 4095; SRGB[i] = Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)); }
+const _tone = [0, 0, 0];
+function tone1(x) { x = x * (1 + x / 3.2) / (1 + x); return x < 0 ? 0 : x > 1 ? 4095 : (x * 4095) | 0; }
+function tone(r, g, b) { _tone[0] = tone1(r); _tone[1] = tone1(g); _tone[2] = tone1(b); return _tone; }
+
+/* Stars: very sparse, as in a photograph from orbit. Cached per canvas size. */
+const STARS = { key: "", cv: null, get(W, H, dpr) {
+  const key = W + "x" + H + "@" + dpr; if (key === this.key) return this.cv;
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); const c = cv.getContext("2d"); c.scale(dpr, dpr);
+  c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+  const rnd = mulberry(77), n = Math.round(W * H / 7000);
+  for (let i = 0; i < n; i++) { const x = rnd() * W, y = rnd() * H, b = Math.pow(rnd(), 3), tint = rnd(); const v = Math.round(70 + 185 * b); c.fillStyle = `rgb(${tint < 0.2 ? v : v - 8},${v - 3},${tint > 0.8 ? v : v - 12})`; c.globalAlpha = 0.25 + 0.75 * b; const s = b > 0.8 ? 1.5 : 1; c.fillRect(x, y, s, s); }
+  this.key = key; this.cv = cv; return cv;
+} };
+
+/* ===================================================================
+   Aerial stand-in for street-level imagery. At that zoom the real globe
+   shows satellite and aerial photographs; this draws a plausible city
+   from above: mottled ground, a river, blocks with long morning shadows,
+   roofs, trees, parking lots and cars. Seeded, so it never changes.
+   =================================================================== */
+const AERIAL = { key: "", cv: null, get(W, H, dpr) {
+  const sc = Math.min(dpr, 1.5), key = W + "x" + H + "@" + sc; if (key === this.key) return this.cv;
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * sc); cv.height = Math.round(H * sc);
+  const c = cv.getContext("2d", { willReadFrequently: true }); c.scale(sc, sc);
+  const rnd = mulberry(31337), pick = a => a[Math.floor(rnd() * a.length)], rr = (a, b) => a + rnd() * (b - a);
+  const rgb = (r, g, b, a) => a === undefined ? `rgb(${r | 0},${g | 0},${b | 0})` : `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+  // ground: dusty, mottled, with dry and green patches (never a flat fill)
+  { const id = c.createImageData(cv.width, cv.height), d = id.data;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) { const o = (y * cv.width + x) * 4, X = x / sc, Y = y / sc; const a = fbm(X / 120, Y / 120, 1.5, 3), b = fbm(X / 9, Y / 9, 7.5, 2), m = fbm(X / 28, Y / 28, 3.5, 2); const t = sstep(0.4, 0.62, a); d[o] = 104 + 10 * t + (b - 0.5) * 40 + (m - 0.5) * 24; d[o + 1] = 104 + 2 * (1 - t) + (b - 0.5) * 38 + (m - 0.5) * 22; d[o + 2] = 84 - 2 * t + (b - 0.5) * 28; d[o + 3] = 255; }
+    c.putImageData(id, 0, 0); }
+  // river
+  const ry = x => H * 0.62 + 52 * Math.sin(x / 290 + 0.9) + 16 * Math.sin(x / 105), rw = x => 70 + 14 * Math.sin(x / 190);
+  const inRiver = (x, y, pad) => Math.abs(y - ry(x)) < rw(x) / 2 + pad;
+  const band = (extra, fill) => { c.beginPath(); for (let x = -20; x <= W + 20; x += 8) { const y = ry(x) - rw(x) / 2 - extra; x === -20 ? c.moveTo(x, y) : c.lineTo(x, y); } for (let x = W + 20; x >= -20; x -= 8) c.lineTo(x, ry(x) + rw(x) / 2 + extra); c.closePath(); c.fillStyle = fill; c.fill(); };
+  band(22, rgb(78, 88, 62)); band(7, rgb(152, 142, 118)); band(0, rgb(52, 74, 82));
+  for (let k = 0; k < 160; k++) { const x = rnd() * W, y = ry(x) + (rnd() - 0.5) * rw(x) * 0.85; c.strokeStyle = rgb(rr(120, 200), rr(150, 220), rr(160, 230), rr(0.05, 0.16)); c.lineWidth = rr(1, 2.4); c.beginPath(); c.moveTo(x, y); c.lineTo(x + rr(10, 50), y + rr(-2, 2)); c.stroke(); }
+  // street grid, turned off the axes; irregular spacing
+  const ang = -0.2, ca = Math.cos(ang), sa = Math.sin(ang), T = (gx, gy) => [W / 2 + (gx - W * 0.75) * ca - (gy - H * 0.75) * sa, H / 2 + (gx - W * 0.75) * sa + (gy - H * 0.75) * ca];
+  const sun = [-1, 0.14]; // sun in the east at about 26°: shadows fall west, a little south
+  const shadow = document.createElement("canvas"); shadow.width = cv.width; shadow.height = cv.height; const sh = shadow.getContext("2d"); sh.scale(sc, sc); sh.fillStyle = "#000";
+  const poly = (ctx, pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); };
+  const quad = (x, y, w, h) => [T(x, y), T(x + w, y), T(x + w, y + h), T(x, y + h)];
+  const cols = [], rows = []; for (let x = -W * 0.2; x < W * 1.7; x += rr(230, 380)) cols.push(x); for (let y = -H * 0.2; y < H * 1.7; y += rr(190, 330)) rows.push(y);
+  const lots = [];
+  for (let i = 0; i < cols.length - 1; i++) for (let j = 0; j < rows.length - 1; j++) {
+    const x = cols[i] + 12, y = rows[j] + 12, w = cols[i + 1] - cols[i] - 24, h = rows[j + 1] - rows[j] - 24, ctr = T(x + w / 2, y + h / 2);
+    if (inRiver(ctr[0], ctr[1], 80) || ctr[0] < -160 || ctr[0] > W + 160 || ctr[1] < -160 || ctr[1] > H + 160) continue;
+    lots.push({ x, y, w, h, kind: pick(["dense", "dense", "houses", "houses", "houses", "park", "retail", "industrial", "dense", "houses"]) });
+  }
+  const roofs = [], trees = [], cars = [];
+  const roofCols = [[178, 174, 166], [150, 150, 152], [158, 112, 96], [208, 204, 196], [104, 106, 110], [186, 176, 150], [132, 124, 116], [226, 222, 214]];
+  const tree = (x, y, r) => trees.push([...T(x, y), r, rnd()]);
+  for (const L of lots) {
+    const { x, y, w, h } = L;
+    if (L.kind === "park") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(86, 104, 66); c.fill();
+      poly(c, quad(x + w * 0.1, y + h * 0.1, w * 0.45, h * 0.4)); c.fillStyle = rgb(104, 120, 78); c.fill();
+      for (let k = 0; k < w * h / 260; k++) tree(x + 6 + rnd() * (w - 12), y + 6 + rnd() * (h - 12), rr(4, 9));
+      poly(c, quad(x + w * 0.15, y + h * 0.55, w * 0.7, 4)); c.fillStyle = rgb(176, 168, 148); c.fill();
+      continue;
+    }
+    if (L.kind === "retail" || L.kind === "industrial") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(74, 76, 78); c.fill();
+      const bw = w * rr(0.45, 0.65), bh = h * rr(0.35, 0.5), bx = x + (rnd() < 0.5 ? 6 : w - bw - 6), by = y + 6;
+      roofs.push({ q: quad(bx, by, bw, bh), c: L.kind === "retail" ? pick([roofCols[3], roofCols[0]]) : pick([[168, 172, 176], [196, 198, 200]]), hgt: 14, det: 6 });
+      // parking stripes and cars
+      for (let sx = x + 10; sx < x + w - 10; sx += 11) { const a = T(sx, y + bh + 22), b = T(sx, y + h - 8); c.strokeStyle = "rgba(220,220,214,0.45)"; c.lineWidth = 0.8; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); if (rnd() < 0.55) cars.push([T(sx + 5.5, rr(y + bh + 26, y + h - 12)), pick(["#d8d6d0", "#262626", "#8a8d92", "#a33a2e", "#2c4f7c", "#bfb8a8"]), true]); }
+      continue;
+    }
+    if (L.kind === "houses") {
+      poly(c, quad(x, y, w, h)); c.fillStyle = rgb(rr(92, 108), rr(104, 116), rr(76, 86)); c.fill();
+      for (let gy = y + 8; gy < y + h - 20; gy += 34) for (let gx = x + 6; gx < x + w - 26; gx += 28) if (rnd() < 0.88) { const hw = rr(13, 20), hh = rr(10, 16); roofs.push({ q: quad(gx, gy, hw, hh), c: pick([[150, 98, 82], [122, 100, 92], [176, 168, 156], [98, 98, 102], [160, 122, 96], [190, 182, 170]]), hgt: 7, det: 0 }); if (rnd() < 0.6) tree(gx + hw + rr(3, 7), gy + hh * rnd(), rr(3, 6)); if (rnd() < 0.08) { poly(c, quad(gx + hw + 2, gy + 2, 7, 5)); c.fillStyle = rgb(70, 130, 150); c.fill(); } }
+      continue;
+    }
+    poly(c, quad(x, y, w, h)); c.fillStyle = rgb(124, 120, 112); c.fill();
+    const nx = 1 + Math.floor(rnd() * 2.6), ny = 1 + Math.floor(rnd() * 2.6);
+    for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) { const cw = w / nx, ch = h / ny, m = rr(5, 11); roofs.push({ q: quad(x + a * cw + m, y + b * ch + m, cw - 2 * m, ch - 2 * m), c: pick(roofCols), hgt: 10 + rnd() * rnd() * 80, det: 5 }); }
+  }
+  // roads (drawn over the lot ground, under shadows and roofs). Vertical roads bridge the river; horizontal ones stop at it.
+  const road = (g0, g1, vertical, wd) => {
+    const seg = (s, len) => { const a = vertical ? T(wd.p, s) : T(s, wd.p), b = vertical ? T(wd.p, s + len) : T(s + len, wd.p); return [a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]]; };
+    c.lineCap = "butt";
+    for (let s = g0; s < g1; s += 24) { const [a, b, m] = seg(s, 25), inR = inRiver(m[0], m[1], 0); if (inR && !vertical) continue; const line = (col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); }; line(inR ? rgb(120, 118, 112) : rgb(164, 160, 150), wd.w + 5); line(inR ? rgb(136, 134, 128) : rgb(66, 68, 70), wd.w); }
+    for (let s = g0; s < g1; s += 24) { const [a, b, m] = seg(s, 11); if (inRiver(m[0], m[1], 0) && !vertical) continue; c.strokeStyle = "rgba(226,208,128,0.7)"; c.lineWidth = 1; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); }
+    // street trees along both kerbs
+    for (let s = g0 + 8; s < g1; s += rr(22, 34)) for (const side of [-1, 1]) { const [, , m] = seg(s, 0.01); if (inRiver(m[0], m[1], 12)) continue; if (rnd() < 0.55) { const gx = vertical ? wd.p + side * (wd.w / 2 + 6) : s, gy = vertical ? s : wd.p + side * (wd.w / 2 + 6); tree(gx, gy, rr(3, 5.5)); } }
+  };
+  for (const x of cols) road(rows[0], rows[rows.length - 1], true, { p: x, w: 17 });
+  for (const y of rows) road(cols[0], cols[cols.length - 1], false, { p: y, w: 15 });
+  for (let k = 0; k < 220; k++) { const vertical = rnd() < 0.5, gx = vertical ? pick(cols) + rr(-6, 6) : cols[0] + rnd() * (cols[cols.length - 1] - cols[0]), gy = vertical ? rows[0] + rnd() * (rows[rows.length - 1] - rows[0]) : pick(rows) + rr(-5, 5); const p = T(gx, gy); if (inRiver(p[0], p[1], 0) && !vertical) continue; cars.push([p, pick(["#d8d6d0", "#262626", "#8a8d92", "#a33a2e", "#2c4f7c", "#bfb8a8"]), vertical]); }
+  // shadows go into their own layer so overlaps do not darken twice
+  const sv = len => [sun[0] * len, sun[1] * len];
+  for (const r of roofs) { const d = sv(r.hgt * 2.0), q = r.q; poly(sh, q); sh.fill(); poly(sh, q.map(([x, y]) => [x + d[0], y + d[1]])); sh.fill(); for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4]; poly(sh, [a, b, [b[0] + d[0], b[1] + d[1]], [a[0] + d[0], a[1] + d[1]]]); sh.fill(); } }
+  for (const t of trees) { const d = sv(t[2] * 2.2); sh.beginPath(); sh.ellipse(t[0] + d[0] * 0.55, t[1] + d[1] * 0.55, t[2] + Math.abs(d[0]) * 0.45, t[2] * 0.95, 0, 0, 7); sh.fill(); }
+  c.globalAlpha = 0.5; c.drawImage(shadow, 0, 0, W, H); c.globalAlpha = 1;
+  // roofs: east edge catches the sun, west edge falls off; rooftop plant and skylights
+  for (const r of roofs) { const q = r.q; poly(c, q); c.fillStyle = rgb(...r.c); c.fill(); c.lineWidth = 1; c.strokeStyle = "rgba(255,255,255,0.22)"; c.beginPath(); c.moveTo(...q[1]); c.lineTo(...q[2]); c.stroke(); c.strokeStyle = "rgba(0,0,0,0.25)"; c.beginPath(); c.moveTo(...q[0]); c.lineTo(...q[3]); c.stroke();
+    for (let k = 0; k < r.det; k++) { const f = rnd(), g = rnd(), p = [q[0][0] + (q[2][0] - q[0][0]) * (0.12 + 0.7 * f), q[0][1] + (q[2][1] - q[0][1]) * (0.12 + 0.7 * g)]; c.fillStyle = rnd() < 0.5 ? "rgba(58,60,64,0.55)" : "rgba(236,236,230,0.55)"; c.fillRect(p[0], p[1], rr(4, 10), rr(3, 7)); } }
+  for (const [p, col, v] of cars) { c.fillStyle = col; c.fillRect(p[0] - (v ? 1.3 : 2.5), p[1] - (v ? 2.5 : 1.3), v ? 2.6 : 5, v ? 5 : 2.6); }
+  // canopies: dark olive, lit on the east side, with a speckled edge
+  for (const t of trees) { const [x, y, r, k] = t; c.fillStyle = rgb(36 + k * 18, 56 + k * 22, 34 + k * 10); c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.fillStyle = rgb(74 + k * 24, 98 + k * 20, 56 + k * 14); c.beginPath(); c.arc(x + r * 0.32, y - r * 0.1, r * 0.55, 0, 7); c.fill(); }
+  // sensor grain, haze and a slight grade, so it reads as a photograph and not a drawing
+  { const id = c.getImageData(0, 0, cv.width, cv.height), d = id.data; const gr = mulberry(5); for (let i = 0; i < d.length; i += 4) { const n = (gr() - 0.5) * 16, hz = 0.06; d[i] = d[i] * (1 - hz) + 170 * hz + n * 0.9; d[i + 1] = d[i + 1] * (1 - hz) + 178 * hz + n; d[i + 2] = d[i + 2] * (1 - hz) + 190 * hz + n * 1.1; } c.putImageData(id, 0, 0); }
+  this.key = key; this.cv = cv; return cv;
+} };
+
+/* ===================================================================
+   Overlay language. Everything the globe layer draws on top of the
+   imagery is "lit on dark": a bright core inside a near-black casing,
+   as cartographers case roads. The casing keeps a line readable on
+   bright glint, snow and sand; the bright core keeps it readable on
+   night ocean and black space. The colours are the same in both app
+   themes, because the imagery behind them does not change with the theme.
+   =================================================================== */
+const OV = { casing: "#06080A", label: "#101315", rim: "#6E7479", ink: "#EEEAE0", reported: "#F4F1E8", context: "#C9CDD0", holds: "#86BDD9", strained: "#E3B35C", breaks: "#F28F69", unknown: "#D2CEC3" };
+const CW = 1.75; // casing width on each side of a line
+
 const GLOBE = {
-  lon: -60, lat: 22, z: 1, from: null, to: null, t0: 0, cfg: {}, visible: true, detent: "half", pins: [], drag: null,
-  canvas: null, ctx: null, w: 0, h: 0, dpr: 1,
+  lon: -60, lat: 22, z: 1, from: null, to: null, t0: 0, cfg: {}, visible: true, detent: "half", pins: [], drag: null, fast: false,
+  canvas: null, ctx: null, w: 0, h: 0, dpr: 1, sunMode: "flight",
   init() {
     this.canvas = document.getElementById("globe"); this.ctx = this.canvas.getContext("2d");
+    EARTH.setSun(FLIGHT_INSTANT); EARTH.bake();
     const c = this.canvas;
     c.addEventListener("pointerdown", e => { this.drag = { x: e.clientX, y: e.clientY, lon: this.lon, lat: this.lat, moved: false }; c.setPointerCapture(e.pointerId); });
-    c.addEventListener("pointermove", e => { if (!this.drag) return; const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) this.drag.moved = true; if (this.cfg.local) return; const k = 0.3 / this.z; this.to = null; this.lon = this.drag.lon - dx * k; this.lat = clamp(this.drag.lat + dy * k, -80, 80); this.draw(); });
-    c.addEventListener("pointerup", e => { const d = this.drag; this.drag = null; if (d && !d.moved) this.tap(e); });
+    c.addEventListener("pointermove", e => { if (!this.drag) return; const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) this.drag.moved = true; if (this.cfg.local) return; const k = 0.3 / this.z; this.to = null; this.lon = this.drag.lon - dx * k; this.lat = clamp(this.drag.lat + dy * k, -80, 80); this.fast = true; this.draw(); });
+    c.addEventListener("pointerup", e => { const d = this.drag; this.drag = null; this.fast = false; this.draw(); if (d && !d.moved) this.tap(e); });
   },
+  setSun(mode) { this.sunMode = mode; EARTH.setSun(mode === "now" ? Date.now() : FLIGHT_INSTANT); this.draw(); },
   resize() {
     const r = this.canvas.getBoundingClientRect(); this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * this.dpr); this.canvas.height = Math.round(r.height * this.dpr);
@@ -1008,7 +1402,7 @@ const GLOBE = {
   target() {
     const g = this.cfg;
     if (g.claim) {
-      return { c1: [PAD[0] + 6, PAD[1] - 1, 3], c2: [PAD[0] + 1, PAD[1], 3.5], c3: [-40, 8, 1.15], c4: [12, -10, 1.15], c5: [102, -22, 1.8] }[g.claim];
+      return { c1: [PAD[0] + 5, PAD[1] - 1, 2.4], c2: [PAD[0] + 1, PAD[1], 2.8], c3: [-40, 8, 1.15], c4: [12, -10, 1.15], c5: [102, -22, 1.8] }[g.claim];
     }
     if (g.local) return [this.lon, this.lat, this.z];
     return [g.lon ?? -60, g.lat ?? 20, g.z ?? 1];
@@ -1019,9 +1413,9 @@ const GLOBE = {
     if (!this.visible) return;
     const t = this.target();
     const reduce = document.getElementById("app").dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce || this.cfg.local) { this.lon = t[0]; this.lat = t[1]; this.z = t[2]; this.to = null; this.draw(); return; }
+    if (reduce || this.cfg.local) { this.lon = t[0]; this.lat = t[1]; this.z = t[2]; this.to = null; this.fast = false; this.draw(); return; }
     let dl = t[0] - this.lon; dl = ((dl + 540) % 360) - 180;
-    this.from = [this.lon, this.lat, this.z]; this.to = [this.lon + dl, t[1], t[2]]; this.t0 = performance.now();
+    this.from = [this.lon, this.lat, this.z]; this.to = [this.lon + dl, t[1], t[2]]; this.t0 = performance.now(); this.fast = true;
     const step = now => {
       if (!this.to) return;
       const k = clamp((now - this.t0) / 1400, 0, 1), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
@@ -1029,7 +1423,7 @@ const GLOBE = {
       this.lon = this.from[0] + (this.to[0] - this.from[0]) * e; this.lat = this.from[1] + (this.to[1] - this.from[1]) * e;
       this.z = (this.from[2] + (this.to[2] - this.from[2]) * e) * (1 - hop * Math.min(1, Math.abs(this.to[2] - this.from[2]) + Math.abs(dl) / 90));
       this.draw();
-      if (k < 1) requestAnimationFrame(step); else { this.to = null; this.z = t[2]; this.draw(); }
+      if (k < 1) requestAnimationFrame(step); else { this.to = null; this.z = t[2]; this.fast = false; this.draw(); }
     };
     requestAnimationFrame(step);
   },
@@ -1042,74 +1436,94 @@ const GLOBE = {
   },
   col(name) { return getComputedStyle(document.getElementById("app")).getPropertyValue(name).trim(); },
   draw() {
-    if (!this.ctx || !this.visible) return;
+    if (!this.ctx || !this.visible || !this.w) return;
     const ctx = this.ctx, W = this.w, H = this.h, v = this.view();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = this.col("--paper"); ctx.fillRect(0, 0, W, H);
-    if (this.cfg.local) { this.drawLocal(v); return; }
-    const R = Math.min(v.w, v.h) * 0.42 * this.z;
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    if (this.cfg.local) { ctx.drawImage(AERIAL.get(W, H, this.dpr), 0, 0, W, H); this.drawLocal(v); return; }
+    ctx.drawImage(STARS.get(W, H, this.dpr), 0, 0, W, H);
+    const R = (S.layout === "wide" ? Math.min(v.w, v.h) * 0.46 : Math.min(v.w * 0.44, v.h * 0.8)) * this.z;
     this._v = { cx: v.x + v.w / 2, cy: v.y + v.h / 2, R };
     const { cx, cy } = this._v;
-    ctx.fillStyle = this.col("--ocean"); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
-    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-    ctx.strokeStyle = this.col("--grat"); ctx.lineWidth = 1;
-    for (let lo = -180; lo < 180; lo += 30) this.line(Array.from({ length: 37 }, (_, i) => [lo, -90 + i * 5]));
-    for (let la = -60; la <= 60; la += 30) this.line(Array.from({ length: 73 }, (_, i) => [-180 + i * 5, la]));
-    ctx.fillStyle = this.col("--land");
-    for (const poly of LAND) {
-      ctx.beginPath(); let any = false;
-      poly.forEach(([lo, la], i) => { const p = this.proj(lo, la); let X = p.x, Y = p.y; if (p.z < 0) { const n = Math.hypot(p.ux, p.uy) || 1; X = cx + p.ux / n * R; Y = cy - p.uy / n * R; } else any = true; i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
-      if (any) { ctx.closePath(); ctx.fill(); }
-    }
-    ctx.restore();
-    ctx.strokeStyle = this.col("--limb"); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    const area = Math.min(W, 2.2 * R) * Math.min(H, 2.2 * R), cap = (this.fast ? 90000 : 420000) / (this.dpr > 1 ? 1 : 1.3), q = clamp(Math.sqrt(cap / area), 0.22, 1);
+    const g = EARTH.render(cx, cy, R, W, H, q);
+    ctx.drawImage(g.cv, g.x, g.y, g.w, g.h);
     this.overlays();
     if (this.cfg.hang) this.hang(cx, cy, R);
   },
   hang(cx, cy, R) {
     const ctx = this.ctx, top = parseFloat(getComputedStyle(document.getElementById("app")).getPropertyValue("--safe-top")) || 0, tip = cy - R * 0.2, bt = tip - 46;
-    ctx.strokeStyle = this.col("--ink-2"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, bt); ctx.stroke();
-    ctx.fillStyle = this.col("--holds"); ctx.beginPath(); ctx.moveTo(cx - 14, bt + 6); ctx.lineTo(cx + 14, bt + 6); ctx.lineTo(cx + 14, bt + 14); ctx.lineTo(cx, tip); ctx.lineTo(cx - 14, bt + 14); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = this.col("--ink-2"); ctx.fillRect(cx - 4, bt, 8, 6);
-    ctx.strokeStyle = this.col("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 10, tip + 6); ctx.lineTo(cx + 10, tip + 6); ctx.moveTo(cx, tip + 2); ctx.lineTo(cx, tip + 10); ctx.stroke();
+    const line = new Path2D(); line.moveTo(cx, top + 6); line.lineTo(cx, bt);
+    this.cased(line, OV.reported, 1.5);
+    const hang = new Path2D(); hang.moveTo(cx - 14, top + 6); hang.lineTo(cx + 14, top + 6); this.cased(hang, OV.reported, 3);
+    const body = new Path2D(); body.moveTo(cx - 14, bt + 6); body.lineTo(cx + 14, bt + 6); body.lineTo(cx + 14, bt + 14); body.lineTo(cx, tip); body.lineTo(cx - 14, bt + 14); body.closePath();
+    const knob = new Path2D(); knob.rect(cx - 4, bt, 8, 6);
+    ctx.save(); ctx.lineJoin = "round"; ctx.strokeStyle = OV.casing; ctx.lineWidth = 2 * CW + 1; ctx.stroke(body); ctx.stroke(knob);
+    ctx.fillStyle = OV.holds; ctx.fill(body); ctx.fillStyle = OV.reported; ctx.fill(knob); ctx.restore();
+    const mark = new Path2D(); mark.moveTo(cx - 10, tip + 8); mark.lineTo(cx + 10, tip + 8); mark.moveTo(cx, tip + 4); mark.lineTo(cx, tip + 12);
+    this.cased(mark, OV.reported, 2);
   },
-  line(pts, alt) {
-    const ctx = this.ctx; ctx.beginPath(); let pen = false;
-    for (const [lo, la, al] of pts) { const p = this.proj(lo, la, al ?? alt ?? 0); if (p.vis) { pen ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); pen = true; } else pen = false; }
-    ctx.stroke();
+  // path through projected points; a gap wherever the line goes behind the globe
+  path(pts, alt) {
+    const p = new Path2D(); let pen = false;
+    for (const [lo, la, al] of pts) { const q = this.proj(lo, la, al ?? alt ?? 0); if (q.vis) { pen ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); pen = true; } else pen = false; }
+    return p;
+  },
+  // a cased line: dark casing first, bright core on top. Dashes keep a continuous dark track underneath.
+  cased(path, color, w, dash) {
+    const c = this.ctx; c.save(); c.lineJoin = "round";
+    if (dash) { c.lineCap = "butt"; c.setLineDash([dash[0] + 2 * CW, Math.max(1, dash[1] - 2 * CW)]); c.lineDashOffset = CW; }
+    else c.lineCap = "round";
+    c.strokeStyle = OV.casing; c.lineWidth = w + 2 * CW; c.stroke(path);
+    if (dash) { c.setLineDash(dash); c.lineDashOffset = 0; }
+    c.strokeStyle = color; c.lineWidth = w; c.stroke(path); c.restore();
   },
   track(t0, t1, color, width, dash, altFn) {
-    const ctx = this.ctx, pts = [];
-    for (let i = 0; i <= 120; i++) { const t = t0 + (t1 - t0) * i / 120; const p = trackPt(t); if (altFn) p[2] = altFn(t); pts.push(p); }
-    ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "round"; ctx.setLineDash(dash || []); this.line(pts); ctx.restore();
+    const pts = []; for (let i = 0; i <= 120; i++) { const t = t0 + (t1 - t0) * i / 120; const p = trackPt(t); if (altFn) p[2] = altFn(t); pts.push(p); }
+    this.cased(this.path(pts), color, width, dash);
   },
+  // pin: a lit ring sandwiched between dark casing and a dark core, number inside. Readable on glint, snow, sand and night.
   pin(lon, lat, alt, verdict, label, n, tag) {
     const p = this.proj(lon, lat, alt); if (!p.vis) return;
-    const ctx = this.ctx, col = this.col("--" + verdict);
-    ctx.fillStyle = this.col("--surface"); ctx.strokeStyle = col; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = col; ctx.font = "700 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(n, p.x, p.y + 0.5);
-    if (label) this.label(p.x + 18, p.y, label);
-    this.pins.push({ x: p.x, y: p.y, tag });
+    let x = p.x, y = p.y;
+    // pins that would overlap are pushed apart, with a leader back to the true place
+    const near = this.pins.find(q => Math.hypot(q.x - x, q.y - y) < 38);
+    if (near) {
+      let dx = x - near.x, dy = y - near.y; const d = Math.hypot(dx, dy); if (d < 1) { dx = -0.6; dy = -0.8; } else { dx /= d; dy /= d; }
+      x = near.x + dx * 40; y = near.y + dy * 40;
+      const lead = new Path2D(); lead.moveTo(p.x, p.y); lead.lineTo(x, y); this.cased(lead, OV.reported, 1.5);
+      this.ctx.fillStyle = OV.casing; this.ctx.beginPath(); this.ctx.arc(p.x, p.y, 5.5, 0, 7); this.ctx.fill(); this.ctx.fillStyle = OV[verdict]; this.ctx.beginPath(); this.ctx.arc(p.x, p.y, 3.5, 0, 7); this.ctx.fill();
+    }
+    this.pinAt(x, y, OV[verdict], n);
+    if (label) this.label(x + 20, y, label);
+    this.pins.push({ x, y, tag });
+  },
+  pinAt(x, y, col, text) {
+    const ctx = this.ctx;
+    ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(x, y, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 14.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = OV.label; ctx.beginPath(); ctx.arc(x, y, 11.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.font = "700 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 0.5);
   },
   label(x, y, text, color) {
     const ctx = this.ctx; ctx.font = "600 12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    const w = ctx.measureText(text).width + 12;
+    const w = ctx.measureText(text).width + 14;
     if (x + w > this.w - 8) x = Math.max(8, x - w - 40); // keep labels on screen
-    ctx.fillStyle = this.col("--surface"); ctx.strokeStyle = this.col("--line"); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.roundRect(x, y - 11, w, 22, 6); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = color || this.col("--ink"); ctx.fillText(text, x + 6, y + 0.5);
+    ctx.fillStyle = OV.label; ctx.strokeStyle = OV.rim; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x, y - 12, w, 24, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color || OV.ink; ctx.fillText(text, x + 7, y + 0.5);
   },
+  ringPx(lon, lat, px, color, dash, width) { this.ring(lon, lat, px / (this._v.R * D2R), color, dash, width); },
   ring(lon, lat, rDeg, color, dash, width) {
     const pts = []; for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2; pts.push([lon + rDeg * Math.cos(a) / Math.cos(lat * Math.PI / 180), lat + rDeg * Math.sin(a)]); }
-    const ctx = this.ctx; ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width || 2; ctx.setLineDash(dash || []); this.line(pts); ctx.restore();
+    this.cased(this.path(pts), color, width || 2, dash);
   },
   overlays() {
-    const g = this.cfg, ink = this.col("--ink"), ink3 = this.col("--ink-3");
+    const g = this.cfg;
     this.pins = [];
-    if (g.path === "partial") this.track(0, 0.5, ink, 2, [4, 5]);
+    if (g.path === "partial") this.track(0, 0.5, OV.reported, 2, [5, 6]);
     if (g.path === "full" || g.pins) {
-      if (g.path === "full") this.track(0, 1, ink, 2);
+      if (g.path === "full") this.track(0, 1, OV.reported, 2);
       if (g.pins && g.path === "full") {
         const at = t => trackPt(t);
         const P = [["c1", trackPt(0), "Liftoff"], ["c2", [PAD[0] - 9, PAD[1] + 7, 0], "Catch"], ["c3", at(0.25), "Near-orbital"], ["c4", at(0.45), "Cargo release"], ["c5", at(0.985), "Lost on re-entry"]];
@@ -1119,71 +1533,68 @@ const GLOBE = {
     if (g.claim) this.claimOverlay(g.claim);
   },
   claimOverlay(id) {
-    const c = claimById(id), v = S.values[id], ver = verdictOf(c, v), col = this.col("--" + ver), ink = this.col("--ink"), ink3 = this.col("--ink-3");
+    const c = claimById(id), v = S.values[id], ver = verdictOf(c, v), col = OV[ver], ink = OV.reported, ink3 = OV.context;
     const pad = this.proj(PAD[0], PAD[1]);
     if (id === "c1") {
       const tw = v.engines * v.thrust / (v.mass * 0.00981);
-      if (tw < 1) { this.ring(PAD[0], PAD[1], 0.25, col, [], 3); this.label(pad.x + 22, pad.y - 4, "Doesn't leave the pad", col); }
-      else { const reach = clamp(0.02 + (tw - 1) * 0.12, 0.02, 0.08); this.track(0, reach, col, 4, [], t => altAt(t) * clamp((tw - 1) * 3, 0.15, 1)); const e = trackPt(reach), ep = this.proj(e[0], e[1], altAt(reach) * clamp((tw - 1) * 3, 0.15, 1)); this.ctx.fillStyle = col; this.ctx.beginPath(); this.ctx.arc(ep.x, ep.y, 5, 0, 7); this.ctx.fill(); this.label(pad.x + 22, pad.y + 16, `Climbs at ${fmt(tw, 2)} × its weight`, col); }
+      if (tw < 1) { this.ringPx(PAD[0], PAD[1], 30, col, [6, 6], 3); this.label(pad.x + 24, pad.y - 4, "Doesn't leave the pad", col); }
+      else { const reach = clamp(0.02 + (tw - 1) * 0.12, 0.02, 0.08); this.track(0, reach, col, 4, null, t => altAt(t) * clamp((tw - 1) * 3, 0.15, 1)); const e = trackPt(reach), ep = this.proj(e[0], e[1], altAt(reach) * clamp((tw - 1) * 3, 0.15, 1)); this.ctx.fillStyle = OV.casing; this.ctx.beginPath(); this.ctx.arc(ep.x, ep.y, 7.5, 0, 7); this.ctx.fill(); this.ctx.fillStyle = col; this.ctx.beginPath(); this.ctx.arc(ep.x, ep.y, 5.5, 0, 7); this.ctx.fill(); this.label(pad.x + 24, pad.y + 18, `Climbs at ${fmt(tw, 2)} × its weight`, col); }
       this.pin(PAD[0], PAD[1], 0, ver, null, "1", "c1");
     }
     if (id === "c2") {
       const s = c.score(v); const drift = 3 - s;
       const pts = []; for (let i = 0; i <= 60; i++) { const k = i / 60; pts.push([PAD[0] + Math.sin(k * Math.PI) * 1.2 + k * 0, PAD[1] + Math.sin(k * Math.PI * 2) * 0.25, 0.02 * Math.sin(k * Math.PI)]); }
-      const ctx = this.ctx; ctx.save(); ctx.strokeStyle = ink3; ctx.setLineDash([4, 5]); ctx.lineWidth = 2; this.line(pts); ctx.restore();
-      this.ring(PAD[0], PAD[1], 0.05 + 0.05 * Math.max(0, drift), col, [6, 4], 3);
-      this.ring(PAD[0], PAD[1], 0.2, ink3, [], 1.5);
+      this.cased(this.path(pts), ink3, 2, [4, 6]);
+      this.ringPx(PAD[0], PAD[1], 26 + 8 * Math.max(0, drift), col, [6, 6], 3);
+      this.ringPx(PAD[0], PAD[1], 52, ink, null, 1.5);
       // Close-up of the catch, standing in for the 3D camera parked at the tower.
-      const vv = this.view(), ctx2 = this.ctx, bx = S.layout === "wide" ? pad.x + 40 : vv.x + 12, by = S.layout === "wide" ? pad.y + 40 : vv.y + 8, sc = 12;
-      ctx2.save(); if (S.layout !== "wide") { const k = clamp((vv.h - 16) / 150, 0.5, 1); ctx2.translate(bx, by); ctx2.scale(k, k); ctx2.translate(-bx, -by); }
-      ctx2.fillStyle = this.col("--surface"); ctx2.strokeStyle = this.col("--line"); ctx2.lineWidth = 1; ctx2.beginPath(); ctx2.roundRect(bx, by, 200, 150, 12); ctx2.fill(); ctx2.stroke();
+      const vv = this.view(), c2 = this.ctx, bx = S.layout === "wide" ? pad.x + 40 : vv.x + 12, by = S.layout === "wide" ? pad.y + 40 : vv.y + 8, sc = 12;
+      c2.save(); if (S.layout !== "wide") { const k = clamp((vv.h - 16) / 150, 0.5, 1); c2.translate(bx, by); c2.scale(k, k); c2.translate(-bx, -by); }
+      c2.fillStyle = OV.label; c2.strokeStyle = OV.rim; c2.lineWidth = 1; c2.beginPath(); c2.roundRect(bx, by, 200, 150, 12); c2.fill(); c2.stroke();
       const tx = bx + 100, base = by + 136;
-      ctx2.fillStyle = this.col("--ink-3"); ctx2.fillRect(tx + 34, by + 20, 8, 116);
-      ctx2.fillRect(tx - 3 * sc - 8, by + 72, tx + 34 - (tx - 3 * sc - 8), 4); // arm
-      ctx2.fillStyle = this.col("--holds"); ctx2.fillRect(tx - 3 * sc, by + 60, 2, 12); ctx2.fillRect(tx + 3 * sc, by + 60, 2, 12); // catch window ±3 m
+      c2.fillStyle = "#8D969B"; c2.fillRect(tx + 34, by + 24, 8, 112); c2.fillRect(tx - 3 * sc - 8, by + 72, tx + 34 - (tx - 3 * sc - 8), 4); // tower and arm
+      c2.fillStyle = OV.holds; c2.fillRect(tx - 3 * sc, by + 58, 2, 14); c2.fillRect(tx + 3 * sc, by + 58, 2, 14); // catch window ±3 m
       const off = clamp(Math.max(0, drift), 0, 5) * sc;
-      ctx2.fillStyle = col; ctx2.fillRect(tx + off - 7, by + 22, 14, 92);
-      ctx2.strokeStyle = this.col("--ink-3"); ctx2.setLineDash([3, 3]); ctx2.beginPath(); ctx2.moveTo(tx, by + 16); ctx2.lineTo(tx, base); ctx2.stroke(); ctx2.setLineDash([]);
-      ctx2.fillStyle = this.col("--ink-2"); ctx2.font = "600 11px system-ui"; ctx2.textAlign = "left"; ctx2.fillText("At the tower, side view", bx + 10, by + 12);
-      ctx2.fillStyle = this.col("--ink-3"); ctx2.fillRect(bx + 10, base, 180, 1);
-      ctx2.restore();
-      this.label(S.layout === "wide" ? pad.x + 26 : pad.x - 70, S.layout === "wide" ? pad.y - 26 : pad.y + 34, `Drift ${fmt(Math.max(0, drift), 1)} m · arms reach 3.0 m`, col);
+      c2.fillStyle = col; c2.strokeStyle = OV.casing; c2.lineWidth = 1.5; c2.fillRect(tx + off - 7, by + 26, 14, 88); c2.strokeRect(tx + off - 7, by + 26, 14, 88);
+      c2.strokeStyle = OV.context; c2.setLineDash([3, 3]); c2.lineWidth = 1; c2.beginPath(); c2.moveTo(tx, by + 22); c2.lineTo(tx, base); c2.stroke(); c2.setLineDash([]);
+      c2.fillStyle = OV.ink; c2.font = "600 12px system-ui"; c2.textAlign = "left"; c2.textBaseline = "alphabetic"; c2.fillText("At the tower, side view", bx + 10, by + 16);
+      c2.fillStyle = "#8D969B"; c2.fillRect(bx + 10, base, 180, 1);
+      c2.restore();
+      this.label(S.layout === "wide" ? pad.x + 26 : vv.x + 12, S.layout === "wide" ? pad.y - 26 : vv.y + vv.h - 10, `Drift ${fmt(Math.max(0, drift), 1)} m · arms reach 3.0 m`, col);
       this.pin(PAD[0], PAD[1], 0, ver, null, "2", "c2");
     }
     if (id === "c3") {
       const m = c.score(v), frac = m >= 0 ? 1 : clamp(0.15 + 0.85 * Math.pow((m + 6400) / 6400, 4), 0.15, 0.95);
-      this.track(0, frac, col, 3, [], t => t > frac - 0.07 && frac < 1 ? 0.035 * (frac - t) / 0.07 : altAt(t));
+      this.track(0, frac, col, 3.5, null, t => t > frac - 0.07 && frac < 1 ? 0.035 * (frac - t) / 0.07 : altAt(t));
       const e = trackPt(frac), p = this.proj(e[0], e[1], 0); if (p.vis) this.label(p.x + 14, p.y, frac >= 1 ? "Reaches the Indian Ocean" : "Falls short", col);
       this.pin(trackPt(0.25)[0], trackPt(0.25)[1], altAt(0.25), ver, null, "3", "c3");
     }
     if (id === "c4") {
-      this.track(0, 1, ink3, 2, [3, 5]);
+      this.track(0, 1, ink3, 2, [3, 6]);
       const per = c.score(v) + 80;
-      if (per >= 120) { const pts = []; for (let i = 0; i <= 200; i++) { const t = 0.45 + i / 200 * 1.76; const p = trackPt(t); pts.push([p[0], 26 * Math.cos(Math.PI * t * 0.9), 0.035]); } const ctx = this.ctx; ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 3; this.line(pts); ctx.restore(); }
-      else { const end = clamp(0.45 + 0.08 + (per + 200) / 320 * 0.4, 0.5, 0.97); this.track(0.45, end, col, 3, [], t => 0.035 * clamp((end - t) / (end - 0.45), 0, 1)); const e = trackPt(end), p = this.proj(e[0], e[1], 0); if (p.vis) this.label(p.x + 14, p.y, "Cargo falls back", col); }
+      if (per >= 120) { const pts = []; for (let i = 0; i <= 200; i++) { const t = 0.45 + i / 200 * 1.76; const p = trackPt(t); pts.push([p[0], 26 * Math.cos(Math.PI * t * 0.9), 0.035]); } this.cased(this.path(pts), col, 3.5); }
+      else { const end = clamp(0.45 + 0.08 + (per + 200) / 320 * 0.4, 0.5, 0.97); this.track(0.45, end, col, 3.5, null, t => 0.035 * clamp((end - t) / (end - 0.45), 0, 1)); const e = trackPt(end), p = this.proj(e[0], e[1], 0); if (p.vis) this.label(p.x + 14, p.y, "Cargo falls back", col); }
       const r = trackPt(0.45); this.pin(r[0], r[1], r[2], ver, null, "4", "c4");
-      const rp = this.proj(r[0], r[1], r[2]); if (rp.vis) this.label(rp.x + 18, rp.y - 22, `Lowest point ${fmt(per)} km`, col);
+      const rp = this.proj(r[0], r[1], r[2]); if (rp.vis) this.label(rp.x + 22, rp.y - 24, `Lowest point ${fmt(per)} km`, col);
     }
     if (id === "c5") {
-      this.track(0.7, 1, ink3, 2, [3, 5]);
+      this.track(0.7, 1, ink3, 2, [3, 6]);
       const e = trackPt(0.985);
-      this.ring(e[0], e[1], 2.2, this.col("--unknown"), [6, 5], 2.5);
-      this.ring(e[0], e[1], 0.9, this.col("--unknown"), [], 1.5);
+      this.ring(e[0], e[1], 2.2, OV.unknown, [6, 6], 2.5);
+      this.ring(e[0], e[1], 0.9, OV.unknown, null, 1.5);
       const p = this.proj(e[0], e[1], 0); this.pin(e[0], e[1], 0, "unknown", null, "5", "c5");
-      if (p.vis) this.label(p.x + 20, p.y + 24, "Breakup area · unverified", this.col("--unknown"));
+      if (p.vis) this.label(p.x + 22, p.y + 26, "Breakup area · unverified", OV.unknown);
     }
   },
   drawLocal(v) {
-    const ctx = this.ctx, cx = v.x + v.w / 2, cy = v.y + v.h / 2, W = this.w, H = this.h;
-    ctx.fillStyle = this.col("--surface-2"); ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = this.col("--land");
-    for (let x = -40; x < W; x += 96) for (let y = -40; y < H; y += 80) ctx.fillRect(x + ((y / 80) % 2 ? 20 : 0), y, 80, 64);
-    ctx.fillStyle = this.col("--ocean"); ctx.beginPath(); ctx.moveTo(0, cy + 60); ctx.bezierCurveTo(W * 0.3, cy + 10, W * 0.6, cy + 140, W, cy + 70); ctx.lineTo(W, cy + 130); ctx.bezierCurveTo(W * 0.6, cy + 200, W * 0.3, cy + 70, 0, cy + 120); ctx.closePath(); ctx.fill();
+    const ctx = this.ctx, cx = v.x + v.w / 2, cy = v.y + v.h / 2;
     this.pins = [];
-    NEARBY.forEach((q, i) => { const x = v.x + v.w * q.pin[0], y = v.y + v.h * q.pin[1]; ctx.fillStyle = this.col("--surface"); ctx.strokeStyle = this.col(q.answers ? "--holds" : "--strained"); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = this.col(q.answers ? "--holds" : "--strained"); ctx.font = "700 14px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", x, y + 1); if (S.layout === "wide" || this.cfg.focusPin === i) this.label(x + 20, y, q.q.length > 34 ? q.q.slice(0, 32) + "…" : q.q); this.pins.push({ x, y, tag: "nearby" }); });
-    if (this.cfg.ring) { const r = clamp(this.cfg.ring / 30, 20, Math.min(v.w, v.h) * 0.45); ctx.strokeStyle = this.col("--strained"); ctx.lineWidth = 2.5; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); this.label(cx + r * 0.7 + 6, cy - r * 0.7, `Flash about ${fmt(this.cfg.ring / 1000, 1)} km away`, this.col("--strained")); }
-    ctx.fillStyle = this.col("--holds"); ctx.strokeStyle = this.col("--surface"); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    this.label(cx + 16, cy + 18, "You");
+    NEARBY.forEach((q, i) => { const x = v.x + v.w * q.pin[0], y = v.y + v.h * q.pin[1]; this.pinAt(x, y, q.answers ? OV.holds : OV.strained, "?"); if (S.layout === "wide" || this.cfg.focusPin === i) this.label(x + 22, y, q.q.length > 34 ? q.q.slice(0, 32) + "…" : q.q); this.pins.push({ x, y, tag: "nearby" }); });
+    if (this.cfg.ring) { const r = clamp(this.cfg.ring / 30, 20, Math.min(v.w, v.h) * 0.45); const p = new Path2D(); p.arc(cx, cy, r, 0, Math.PI * 2); this.cased(p, OV.strained, 3, [6, 6]); this.label(cx + r * 0.7 + 6, cy - r * 0.7, `Flash about ${fmt(this.cfg.ring / 1000, 1)} km away`, OV.strained); }
+    // you: a cream dot (not a verdict colour) inside a dashed ring for the rough position
+    const rough = new Path2D(); rough.arc(cx, cy, 30, 0, Math.PI * 2); this.cased(rough, OV.reported, 1.5, [4, 5]);
+    ctx.fillStyle = OV.casing; ctx.beginPath(); ctx.arc(cx, cy, 11.5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = OV.reported; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
+    this.label(cx + 18, cy + 22, "You");
   },
   tap(e) {
     const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -1275,6 +1686,7 @@ function step(dir) { const ids = SCREENS.map(s => s[0]); const cur = S.screen ==
 document.getElementById("prev").onclick = () => step(-1);
 document.getElementById("next").onclick = () => step(1);
 document.querySelectorAll("[data-size]").forEach(b => b.onclick = () => setSize(b.dataset.size));
+document.getElementById("sun").onclick = e => { const now = GLOBE.sunMode !== "now"; GLOBE.setSun(now ? "now" : "flight"); e.target.textContent = now ? "Sun: now" : "Sun: flight"; };
 document.getElementById("theme").onclick = () => { const app = document.getElementById("app"); app.dataset.theme = app.dataset.theme === "night" ? "paper" : "night"; syncChrome(); rerenderKeepScroll(); GLOBE.draw(); };
 document.getElementById("motion").onclick = () => { const app = document.getElementById("app"); if (app.dataset.motion) delete app.dataset.motion; else app.dataset.motion = "reduce"; syncChrome(); rerenderKeepScroll(); };
 function syncChrome() { const app = document.getElementById("app"); document.getElementById("theme").setAttribute("aria-pressed", app.dataset.theme === "night"); document.getElementById("motion").setAttribute("aria-pressed", !!app.dataset.motion); }
