@@ -114,11 +114,13 @@ fn CaseScreen(
 	state: Load<CaseDetail>,
 	retry: impl Fn() + Send + Sync + 'static,
 ) -> Element {
-	let detent = remember_keyed(&(&slug, &claim_id), || {
+	let detent = remember_keyed(&(&slug, &claim_id, tab.id()), || {
 		if claim_id.is_some() {
 			Detent::Tall
-		} else {
+		} else if tab == Tab::Claims {
 			Detent::Half
+		} else {
+			Detent::Full
 		}
 	});
 	let open_tab = {

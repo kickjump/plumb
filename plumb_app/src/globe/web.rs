@@ -260,16 +260,15 @@ impl Renderer {
 		self.with(|session| {
 			let queued = session.queued.replace(Some(scene));
 			if queued.is_none() {
-				let scheduled = leptos::prelude::request_animation_frame(move || {
+				// Apply the scene after the DOM patch. The renderer schedules its own frame.
+				// A callback owned by the rebuilding screen can be cancelled between dial updates.
+				wasm_bindgen_futures::spawn_local(async move {
 					self.with(|session| {
 						if let Some(scene) = session.queued.take() {
 							draw_scene(globe, session, scene);
 						}
 					});
 				});
-				if scheduled.is_err() {
-					session.queued.take();
-				}
 			}
 		});
 	}
