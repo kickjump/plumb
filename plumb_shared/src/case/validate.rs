@@ -10,6 +10,7 @@ use super::CaseSource;
 use super::Claim;
 use super::ClaimCheck;
 use super::EventTime;
+use super::Fit;
 use super::PhysicsCheck;
 use super::Place;
 use super::Point;
@@ -153,6 +154,13 @@ impl CaseDocument {
 						"duplicate evidence ID",
 					));
 				}
+			} else if self.walkthrough.is_some()
+				&& evidence.fits.values().any(|fit| *fit == Fit::DoesNotFit)
+			{
+				return Err(InvalidField::new(
+					format!("{path}.id"),
+					"walkthrough balance needs a stable evidence ID",
+				));
 			}
 			text(&format!("{path}.text"), &evidence.text, 2000)?;
 			references(

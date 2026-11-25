@@ -52,7 +52,6 @@ impl CaseDocument {
 		}
 		if let Some(walkthrough) = &self.walkthrough {
 			validate_walkthrough(walkthrough, sources, claims, hypotheses)?;
-			self.walkthrough_playback()?;
 		}
 		validate_explainers(&self.explainers, sources, claims)
 	}

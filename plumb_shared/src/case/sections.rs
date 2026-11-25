@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use chrono::DateTime;
 use chrono::Utc;
@@ -359,7 +360,7 @@ impl<'a> PlaybackStep<'a> {
 }
 
 /// Evidence that the current matrix marks as contrary to one explanation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HypothesisBalance<'a> {
 	/// The canonical explanation from the case.
 	pub hypothesis: &'a Hypothesis,
@@ -368,12 +369,12 @@ pub struct HypothesisBalance<'a> {
 }
 
 /// What to show beside the presented explanation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ContraryEvidence<'a> {
 	/// The current matrix marks no evidence as contrary.
 	NoneRecorded,
 	/// Display these contrary rows and their own citations.
-	Rows(Vec<PlaybackEvidence<'a>>),
+	Rows(Arc<[PlaybackEvidence<'a>]>),
 }
 
 /// A canonical observation and its resolved citations.
@@ -402,6 +403,11 @@ impl CaseDocument {
 		let Some(walkthrough) = &self.walkthrough else {
 			return Ok(None);
 		};
+		let matrix_balance = self
+			.hypotheses
+			.iter()
+			.map(|hypothesis| Ok((hypothesis.id.as_str(), self.hypothesis_balance(hypothesis)?)))
+			.collect::<Result<BTreeMap<_, _>>>()?;
 		let mut steps = walkthrough
 			.steps
 			.iter()
@@ -409,7 +415,11 @@ impl CaseDocument {
 				let balance = step
 					.hypothesis_ids
 					.iter()
-					.map(|id| self.hypothesis_balance(id))
+					.map(|id| {
+						matrix_balance.get(id.as_str()).cloned().ok_or_else(|| {
+							InvalidField::new("walkthrough", format!("unknown hypothesis: {id}"))
+						})
+					})
 					.collect::<Result<_>>()?;
 				Ok(PlaybackStep::Authored { step, balance })
 			})
@@ -423,8 +433,8 @@ impl CaseDocument {
 			.hypotheses
 			.iter()
 			.filter(|hypothesis| !presented.contains(&hypothesis.id))
-			.map(|hypothesis| self.hypothesis_balance(&hypothesis.id))
-			.collect::<Result<Vec<_>>>()?;
+			.map(|hypothesis| matrix_balance[hypothesis.id.as_str()].clone())
+			.collect::<Vec<_>>();
 		if !remaining_balance.is_empty() {
 			steps.push(PlaybackStep::ClosingBalance(remaining_balance));
 		}
@@ -434,16 +444,14 @@ impl CaseDocument {
 		}))
 	}
 
-	fn hypothesis_balance(&self, id: &str) -> Result<HypothesisBalance<'_>> {
-		let hypothesis = self
-			.hypotheses
-			.iter()
-			.find(|hypothesis| hypothesis.id == id)
-			.ok_or_else(|| InvalidField::new("walkthrough", format!("unknown hypothesis: {id}")))?;
+	fn hypothesis_balance<'a>(
+		&'a self,
+		hypothesis: &'a Hypothesis,
+	) -> Result<HypothesisBalance<'a>> {
 		let rows: Vec<_> = self
 			.evidence
 			.rows()
-			.filter(|row| row.observation.fits.get(id) == Some(&Fit::DoesNotFit))
+			.filter(|row| row.observation.fits.get(&hypothesis.id) == Some(&Fit::DoesNotFit))
 			.map(|row| {
 				let id = row.id.as_deref().ok_or_else(|| {
 					InvalidField::new("evidence", "walkthrough balance needs a stable evidence ID")
@@ -464,7 +472,7 @@ impl CaseDocument {
 		let contrary = if rows.is_empty() {
 			ContraryEvidence::NoneRecorded
 		} else {
-			ContraryEvidence::Rows(rows)
+			ContraryEvidence::Rows(rows.into())
 		};
 		Ok(HypothesisBalance {
 			hypothesis,
