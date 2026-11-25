@@ -248,27 +248,29 @@ fn daily_sample(uv: vec2f) -> vec4f {
     return sample;
 }
 
-fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f) -> vec4f {
-    let uv = (angles - vec2f(bounds.x, bounds.w))
-        / vec2f(bounds.z - bounds.x, bounds.y - bounds.w);
-    let inward = min(uv, 1.0 - uv);
-    let margin = min(inward.x, inward.y);
-    if margin <= 0.0 { return vec4f(0.0); }
-    // A rounded feather keeps the corner from reading as a right-angled image window.
-    let corner = length(max(vec2f(0.0), vec2f(0.16) - inward));
-    let weight = (1.0 - smoothstep(0.0, 0.16, corner));
+fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f, centre: vec2f, core: f32) -> vec4f {
+    let origin = vec2f(bounds.x, bounds.w);
+    let span = vec2f(bounds.z - bounds.x, bounds.y - bounds.w);
+    let uv = (angles - origin) / span;
+    if any(uv <= vec2f(0.0)) || any(uv >= vec2f(1.0)) { return vec4f(0.0); }
+    let focus = (centre - origin) / span;
+    let offset = uv - focus;
+    let reach = select(focus, 1.0 - focus, offset > vec2f(0.0));
+    let weight = 1.0 - smoothstep(core, 1.0, length(offset / max(reach, vec2f(1e-5))));
+    if weight <= 0.0 { return vec4f(0.0); }
     return vec4f(textureSampleLevel(image, column_sampler, uv, 0.0).rgb, weight);
 }
 
 fn ground_photograph(angles: vec2f) -> vec4f {
     if frame.photo.x <= 0.0 { return vec4f(0.0); }
+    let centre = 0.5 * (frame.photo_detail.xy + frame.photo_detail.zw);
     var detail = vec4f(0.0);
     if frame.photo.y > 0.0 {
-        detail = photo_sample(ground_detail, frame.photo_detail, angles);
+        detail = photo_sample(ground_detail, frame.photo_detail, angles, centre, 0.74);
         detail.a *= frame.photo.y;
     }
     if detail.a < 1.0 && frame.photo.z > 0.0 {
-        detail = tile_over(detail, photo_sample(ground_overview, frame.photo_overview, angles));
+        detail = tile_over(detail, photo_sample(ground_overview, frame.photo_overview, angles, centre, 0.34));
     }
     detail.a *= frame.photo.x;
     return detail;

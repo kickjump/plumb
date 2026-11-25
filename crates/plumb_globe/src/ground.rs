@@ -73,11 +73,12 @@ impl GroundPhoto {
 		let rect = |image: &GroundImage| image.bounds.map(|angle| angle.to_radians() as f32);
 		let overview = self.meta.overview.as_ref();
 		let detail_mix = overview.map_or(1.0, |_| 1.0 - smooth(7_000.0, 22_000.0, altitude));
+		let visibility = 1.0 - smooth(27_000.0, MAX_GROUND_ALTITUDE, altitude);
 		[
 			rect(&self.meta.detail),
 			rect(overview.unwrap_or(&self.meta.detail)),
 			[
-				1.0 - smooth(27_000.0, MAX_GROUND_ALTITUDE, altitude),
+				visibility * visibility * visibility,
 				detail_mix,
 				f32::from(overview.is_some()),
 				f32::from(lighting == GroundLighting::ComputedShadows),
