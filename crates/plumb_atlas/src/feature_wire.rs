@@ -245,7 +245,10 @@ impl Shape {
 			Some(path)
 		})?;
 		let roof = if kind.building() {
-			let indices = input.list(3 * count, 1, |input| {
+			// Triangulating an n-vertex polygon with h holes takes at most
+			// n + 2h - 2 triangles. The first path is the exterior.
+			let max_triangles = (count + 2 * paths.len()).checked_sub(4)?;
+			let indices = input.list(3 * max_triangles, 1, |input| {
 				let index = u16::try_from(input.var()?).ok()?;
 				*budget = budget.checked_sub(size_of::<u32>())?;
 				(usize::from(index) < count).then_some(index)

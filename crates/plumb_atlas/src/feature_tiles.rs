@@ -230,7 +230,7 @@ async fn build(
 
 fn survey_metadata(coverage: &[AtlasCoverage]) -> (Vec<Survey>, String) {
 	let mut revision = Sha256::new();
-	revision.update(b"PLF v1 bounded build");
+	revision.update(b"PLF v1 bounded build with courtyard roofs");
 	let surveyed = coverage
 		.iter()
 		.filter_map(|row| {
@@ -489,6 +489,46 @@ fn encode(tile: &FeatureTile) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn roofs_with_multiple_courtyards_round_trip() {
+		let ring = |west, south, east, north| {
+			LineString::from(vec![
+				(west, south),
+				(east, south),
+				(east, north),
+				(west, north),
+				(west, south),
+			])
+		};
+		let polygon = Polygon::new(
+			ring(0.0, 0.0, 0.01, 0.01),
+			vec![
+				ring(0.001, 0.001, 0.003, 0.003),
+				ring(0.006, 0.005, 0.008, 0.008),
+			],
+		);
+		let (paths, roof) = footprint(&polygon).unwrap();
+		let points = paths.iter().map(Vec::len).sum::<usize>();
+		assert!(roof.len() > 3 * points);
+		let tile = FeatureTile {
+			surveys: vec![Survey {
+				bounds: [0, 0, 100_000, 100_000],
+				from: 0,
+				through: 10,
+			}],
+			shapes: vec![Shape {
+				id: 0,
+				kind: Kind::Building,
+				from: 0,
+				until: 11,
+				height_cm: 300,
+				paths,
+				roof,
+			}],
+		};
+		assert_eq!(FeatureTile::decode(&encode(&tile)), Some(tile));
+	}
 
 	#[test]
 	fn wire_round_trip_and_version() {
