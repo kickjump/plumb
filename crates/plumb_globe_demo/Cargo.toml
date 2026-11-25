@@ -1,0 +1,24 @@
+[package]
+name = "plumb_globe_demo"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+webgl = ["plumb_globe/webgl"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+plumb_globe = { path = "../plumb_globe", features = ["web"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlInputElement", "HtmlSelectElement", "EventTarget", "Event", "console"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,739 @@
+//! Browser canvas integration. Dropping the host cancels its frame and event subscriptions.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use glam::DVec2;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::Event;
+use web_sys::EventTarget;
+use web_sys::HtmlCanvasElement;
+use web_sys::ImageBitmap;
+use web_sys::ImageBitmapOptions;
+use web_sys::PointerEvent;
+use web_sys::Response;
+use web_sys::WheelEvent;
+use web_sys::Window;
+/// Graphics backend used by the browser host.
+pub use wgpu::Backend;
+
+use crate::Camera;
+use crate::Globe;
+use crate::Input;
+use crate::Quality;
+use crate::TextureSet;
+use crate::Viewpoint;
+use crate::render::image_texture;
+
+/// URLs for one equirectangular texture tier.
+#[derive(Clone, Copy)]
+pub struct TextureUrls<'a> {
+	/// sRGB day albedo image.
+	pub day: &'a str,
+	/// Grayscale night light intensity.
+	pub night: &'a str,
+	/// Linear RG normal and blue water coverage.
+	pub surface: &'a str,
+}
+
+/// Timing observed by the browser's main thread.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameTiming {
+	/// Time spent submitting and presenting the frame on the main thread.
+	pub submit_ms: f64,
+	/// Browser animation frame interval during active motion, when available.
+	pub interval_ms: Option<f64>,
+}
+
+/// A draw-on-demand globe attached to an HTML canvas.
+pub struct WebGlobe {
+	inner: Rc<RefCell<State>>,
+	_listeners: Vec<Listener>,
+	_observer: ResizeObserver,
+}
+
+struct State {
+	gpu: CanvasGpu,
+	globe: Globe,
+	window: Window,
+	canvas: HtmlCanvasElement,
+	pointers: [Option<Pointer>; 2],
+	pending: Option<i32>,
+	last_frame: Option<f64>,
+	frame: Option<Closure<dyn FnMut(f64)>>,
+	dpr: Option<Listener>,
+	configured: bool,
+	stopped: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Pointer {
+	id: i32,
+	pixel: DVec2,
+	moved_at: f64,
+}
+
+struct CanvasGpu {
+	instance: wgpu::Instance,
+	surface: wgpu::Surface<'static>,
+	config: wgpu::SurfaceConfiguration,
+	device: wgpu::Device,
+	queue: wgpu::Queue,
+	backend: wgpu::Backend,
+}
+
+impl WebGlobe {
+	/// Attaches to a CSS-sized canvas and loads its first texture set.
+	///
+	/// # Errors
+	///
+	/// Returns a browser error on unsupported graphics, invalid texture URLs,
+	/// or failed browser event registration.
+	pub async fn attach(
+		canvas: HtmlCanvasElement,
+		textures: TextureUrls<'_>,
+		initial: Viewpoint,
+		unix_seconds: f64,
+		on_frame: impl Fn(FrameTiming) + 'static,
+	) -> Result<Self, JsValue> {
+		let window = web_sys::window().ok_or_else(|| error("no browser window"))?;
+		let gpu = CanvasGpu::open(&canvas).await?;
+		let textures = load(&window, &gpu.device, &gpu.queue, textures).await?;
+		let camera = Camera::new(initial, 1, 1);
+		let globe = Globe::new(
+			&gpu.device,
+			&gpu.queue,
+			gpu.config.format,
+			camera,
+			unix_seconds,
+			&textures,
+		);
+
+		let state = Rc::new(RefCell::new(State {
+			gpu,
+			globe,
+			window,
+			canvas,
+			pointers: [None; 2],
+			pending: None,
+			last_frame: None,
+			frame: None,
+			dpr: None,
+			configured: false,
+			stopped: false,
+		}));
+		let weak = Rc::downgrade(&state);
+		state.borrow_mut().frame = Some(Closure::new(move |now| {
+			let timing = weak
+				.upgrade()
+				.and_then(|state| state.borrow_mut().draw(now));
+			if let Some(timing) = timing {
+				on_frame(timing);
+			}
+		}));
+
+		let listeners = controls(&state)?;
+		let observer = ResizeObserver::new(&state)?;
+		watch_dpr(&state);
+		state.borrow_mut().resize();
+		Ok(Self {
+			_listeners: listeners,
+			_observer: observer,
+			inner: state,
+		})
+	}
+
+	/// Returns the selected wgpu backend.
+	pub fn backend(&self) -> wgpu::Backend {
+		self.inner.borrow().gpu.backend
+	}
+
+	/// Changes the UTC illumination in Unix seconds.
+	pub fn set_time(&self, unix_seconds: f64) {
+		self.update(|globe| globe.set_time(unix_seconds));
+	}
+
+	/// Changes runtime quality.
+	pub fn set_quality(&self, quality: Quality) {
+		self.update(|globe| globe.set_quality(quality));
+	}
+
+	/// Flies to a new viewpoint.
+	pub fn fly_to(&self, viewpoint: Viewpoint, seconds: f64) {
+		self.update(|globe| globe.camera_mut().fly_to(viewpoint, seconds));
+	}
+
+	/// Loads another tier with the browser's image decoder and replaces the entire set.
+	///
+	/// # Errors
+	///
+	/// Returns an error for failed requests or image decoding.
+	pub async fn load_textures(&self, urls: TextureUrls<'_>) -> Result<(), JsValue> {
+		let (window, device, queue) = {
+			let state = self.inner.borrow();
+			(
+				state.window.clone(),
+				state.gpu.device.clone(),
+				state.gpu.queue.clone(),
+			)
+		};
+		let textures = load(&window, &device, &queue, urls).await?;
+		self.update(|globe| globe.set_textures(&textures));
+		Ok(())
+	}
+
+	fn update(&self, apply: impl FnOnce(&mut Globe)) {
+		let mut state = self.inner.borrow_mut();
+		apply(&mut state.globe);
+		state.request_frame();
+	}
+}
+
+impl Drop for WebGlobe {
+	fn drop(&mut self) {
+		let mut state = self.inner.borrow_mut();
+
+		if let Some(id) = state.pending.take() {
+			let _ = state.window.cancel_animation_frame(id);
+		}
+	}
+}
+
+impl CanvasGpu {
+	async fn open(canvas: &HtmlCanvasElement) -> Result<Self, JsValue> {
+		let instance = instance(wgpu::Backends::BROWSER_WEBGPU);
+
+		// A canvas cannot switch context types. Probe WebGPU before claiming it.
+		if let Ok(adapter) = instance
+			.request_adapter(&wgpu::RequestAdapterOptions::default())
+			.await
+			&& let Ok((device, queue)) = request_device(&adapter).await
+		{
+			let surface = instance
+				.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+				.map_err(error)?;
+			return Self::new(instance, surface, &adapter, device, queue);
+		}
+
+		#[cfg(feature = "webgl")]
+		{
+			let instance = instance_for_webgl();
+			let surface = instance
+				.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+				.map_err(error)?;
+			let adapter = instance
+				.request_adapter(&wgpu::RequestAdapterOptions {
+					compatible_surface: Some(&surface),
+					..wgpu::RequestAdapterOptions::default()
+				})
+				.await
+				.map_err(error)?;
+			let (device, queue) = request_device(&adapter).await.map_err(error)?;
+			Self::new(instance, surface, &adapter, device, queue)
+		}
+
+		#[cfg(not(feature = "webgl"))]
+		Err(error("WebGPU is unavailable"))
+	}
+
+	fn new(
+		instance: wgpu::Instance,
+		surface: wgpu::Surface<'static>,
+		adapter: &wgpu::Adapter,
+		device: wgpu::Device,
+		queue: wgpu::Queue,
+	) -> Result<Self, JsValue> {
+		let config = surface
+			.get_default_config(adapter, 1, 1)
+			.ok_or_else(|| error("canvas format unavailable"))?;
+		let backend = adapter.get_info().backend;
+		Ok(Self {
+			instance,
+			surface,
+			config,
+			device,
+			queue,
+			backend,
+		})
+	}
+
+	fn configure(&self) {
+		self.surface.configure(&self.device, &self.config);
+	}
+}
+
+impl State {
+	fn request_frame(&mut self) {
+		if self.stopped || self.pending.is_some() || !self.globe.needs_frame() {
+			return;
+		}
+
+		if let Some(frame) = &self.frame {
+			match self
+				.window
+				.request_animation_frame(frame.as_ref().unchecked_ref())
+			{
+				Ok(id) => self.pending = Some(id),
+				Err(failure) => web_sys::console::error_1(&failure),
+			}
+		}
+	}
+
+	fn draw(&mut self, now: f64) -> Option<FrameTiming> {
+		self.pending = None;
+		let interval = self.last_frame.replace(now).map(|then| now - then);
+		self.globe
+			.camera_mut()
+			.advance(interval.unwrap_or(0.0).min(50.0) / 1000.0);
+		let start = self.window.performance().map_or(now, |clock| clock.now());
+
+		let timing = match self.gpu.surface.get_current_texture() {
+			wgpu::CurrentSurfaceTexture::Success(frame) => {
+				Some(self.present(frame, start, interval))
+			}
+			wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+				let timing = self.present(frame, start, interval);
+				self.gpu.configure();
+				Some(timing)
+			}
+			wgpu::CurrentSurfaceTexture::Timeout => None,
+			wgpu::CurrentSurfaceTexture::Occluded => {
+				self.last_frame = None;
+				return None;
+			}
+			wgpu::CurrentSurfaceTexture::Outdated => {
+				self.gpu.configure();
+				None
+			}
+			wgpu::CurrentSurfaceTexture::Lost => {
+				self.recreate_surface();
+				None
+			}
+			wgpu::CurrentSurfaceTexture::Validation => {
+				self.stop(&error("globe surface validation failed"));
+				None
+			}
+		};
+
+		self.request_frame();
+
+		if self.pending.is_none() {
+			self.last_frame = None;
+		}
+
+		timing
+	}
+
+	fn present(
+		&mut self,
+		frame: wgpu::SurfaceTexture,
+		start: f64,
+		interval: Option<f64>,
+	) -> FrameTiming {
+		let target = frame
+			.texture
+			.create_view(&wgpu::TextureViewDescriptor::default());
+		self.globe.draw(&target);
+		self.gpu.queue.present(frame);
+		let end = self.window.performance().map_or(start, |clock| clock.now());
+		FrameTiming {
+			submit_ms: end - start,
+			interval_ms: interval,
+		}
+	}
+
+	fn recreate_surface(&mut self) {
+		match self
+			.gpu
+			.instance
+			.create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))
+		{
+			Ok(surface) => {
+				self.gpu.surface = surface;
+				self.gpu.configure();
+			}
+			Err(failure) => self.stop(&error(failure)),
+		}
+	}
+
+	fn stop(&mut self, failure: &JsValue) {
+		self.stopped = true;
+		web_sys::console::error_1(failure);
+	}
+
+	fn resize(&mut self) {
+		let bounds = self.canvas.get_bounding_client_rect();
+		let multiplier = self.window.device_pixel_ratio();
+		let max = f64::from(self.gpu.device.limits().max_texture_dimension_2d);
+		let ratio = multiplier.min(max / bounds.width().max(bounds.height()).max(1.0));
+		let width = (bounds.width() * ratio).round().max(1.0) as u32;
+		let height = (bounds.height() * ratio).round().max(1.0) as u32;
+
+		if !self.configured || (width, height) != (self.gpu.config.width, self.gpu.config.height) {
+			self.canvas.set_width(width);
+			self.canvas.set_height(height);
+			self.gpu.config.width = width;
+			self.gpu.config.height = height;
+			self.gpu.configure();
+			self.configured = true;
+			self.pointers = [None; 2];
+			self.globe.camera_mut().resize(width, height);
+		}
+
+		self.globe.camera_mut().invalidate();
+		self.request_frame();
+	}
+
+	fn pixel(&self, x: i32, y: i32) -> DVec2 {
+		let bounds = self.canvas.get_bounding_client_rect();
+		DVec2::new(
+			(f64::from(x) - bounds.left()) * f64::from(self.canvas.width())
+				/ bounds.width().max(1.0),
+			(f64::from(y) - bounds.top()) * f64::from(self.canvas.height())
+				/ bounds.height().max(1.0),
+		)
+	}
+
+	fn pointer(&mut self, kind: &str, event: &PointerEvent) {
+		let id = event.pointer_id();
+		let current = Pointer {
+			id,
+			pixel: self.pixel(event.client_x(), event.client_y()),
+			moved_at: event.time_stamp(),
+		};
+
+		match kind {
+			"pointerdown" if event.button() == 0 => {
+				if let Some(slot) = self.pointers.iter_mut().find(|slot| slot.is_none()) {
+					*slot = Some(current);
+					let _ = self.canvas.set_pointer_capture(id);
+					let input = if self.pointers[1].is_some() {
+						Input::Cancel
+					} else {
+						Input::PointerDown(current.pixel)
+					};
+					self.globe.camera_mut().input(input);
+				}
+			}
+			"pointermove" => self.move_pointer(current),
+			"pointerup" | "pointercancel" | "lostpointercapture" => {
+				self.release_pointer(current, kind != "pointerup");
+			}
+			_ => {}
+		}
+
+		self.request_frame();
+	}
+
+	fn move_pointer(&mut self, current: Pointer) {
+		let Some(index) = self
+			.pointers
+			.iter()
+			.position(|slot| slot.is_some_and(|point| point.id == current.id))
+		else {
+			return;
+		};
+		let Some(previous) = self.pointers[index].replace(current) else {
+			return;
+		};
+
+		let input = if let Some(other) = self.pointers[1 - index] {
+			let distance = (previous.pixel - other.pixel).length();
+			Input::Pinch {
+				from: 0.5 * (previous.pixel + other.pixel),
+				to: 0.5 * (current.pixel + other.pixel),
+				spread: (current.pixel - other.pixel).length().max(1.0) / distance.max(1.0),
+			}
+		} else {
+			Input::PointerMove {
+				pixel: current.pixel,
+				seconds: (current.moved_at - previous.moved_at) / 1000.0,
+			}
+		};
+
+		self.globe.camera_mut().input(input);
+	}
+
+	fn release_pointer(&mut self, current: Pointer, cancel: bool) {
+		let Some(index) = self
+			.pointers
+			.iter()
+			.position(|slot| slot.is_some_and(|point| point.id == current.id))
+		else {
+			return;
+		};
+		let previous = self.pointers[index].take();
+		self.pointers.swap(0, 1 - index);
+
+		let input = if let Some(active) = self.pointers[0] {
+			Input::PointerDown(active.pixel)
+		} else if cancel || previous.is_some_and(|point| current.moved_at - point.moved_at > 80.0) {
+			Input::Cancel
+		} else {
+			Input::PointerUp
+		};
+
+		self.globe.camera_mut().input(input);
+	}
+
+	fn wheel(&mut self, event: &WheelEvent) {
+		event.prevent_default();
+		let pixel = self.pixel(event.client_x(), event.client_y());
+		let unit = match event.delta_mode() {
+			WheelEvent::DOM_DELTA_LINE => 16.0,
+			WheelEvent::DOM_DELTA_PAGE => f64::from(self.canvas.client_height()),
+			_ => 1.0,
+		};
+		self.pointers = [None; 2];
+		self.globe.camera_mut().input(Input::Wheel {
+			pixel,
+			delta: event.delta_y() * unit / 420.0,
+		});
+		self.request_frame();
+	}
+}
+
+fn controls(state: &Rc<RefCell<State>>) -> Result<Vec<Listener>, JsValue> {
+	let target = EventTarget::from(state.borrow().canvas.clone());
+	let window = EventTarget::from(state.borrow().window.clone());
+	state
+		.borrow()
+		.canvas
+		.style()
+		.set_property("touch-action", "none")?;
+	let mut listeners = Vec::with_capacity(9);
+
+	for kind in [
+		"pointerdown",
+		"pointermove",
+		"pointerup",
+		"pointercancel",
+		"lostpointercapture",
+	] {
+		let weak = Rc::downgrade(state);
+		listeners.push(Listener::new(target.clone(), kind, true, move |event| {
+			if let Some(state) = weak.upgrade() {
+				state.borrow_mut().pointer(kind, event.unchecked_ref());
+			}
+		})?);
+	}
+
+	let weak = Rc::downgrade(state);
+	listeners.push(Listener::new(target, "wheel", false, move |event| {
+		if let Some(state) = weak.upgrade() {
+			state.borrow_mut().wheel(event.unchecked_ref());
+		}
+	})?);
+
+	for kind in ["resize", "pageshow"] {
+		let weak = Rc::downgrade(state);
+		listeners.push(Listener::new(window.clone(), kind, true, move |_| {
+			if let Some(state) = weak.upgrade() {
+				state.borrow_mut().resize();
+			}
+		})?);
+	}
+
+	if let Some(document) = state.borrow().window.document() {
+		let weak = Rc::downgrade(state);
+		listeners.push(Listener::new(
+			document.into(),
+			"visibilitychange",
+			true,
+			move |_| {
+				if let Some(state) = weak.upgrade() {
+					state.borrow_mut().request_frame();
+				}
+			},
+		)?);
+	}
+
+	Ok(listeners)
+}
+
+fn watch_dpr(state: &Rc<RefCell<State>>) {
+	let window = state.borrow().window.clone();
+	let query = format!("(resolution: {}dppx)", window.device_pixel_ratio());
+	let Ok(Some(media)) = window.match_media(&query) else {
+		return;
+	};
+	let weak = Rc::downgrade(state);
+	let watcher = Listener::new(media.into(), "change", true, move |_| {
+		if let Some(state) = weak.upgrade() {
+			state.borrow_mut().resize();
+			let weak = Rc::downgrade(&state);
+			wasm_bindgen_futures::spawn_local(async move {
+				if let Some(state) = weak.upgrade() {
+					watch_dpr(&state);
+				}
+			});
+		}
+	});
+	state.borrow_mut().dpr = watcher.ok();
+}
+
+struct Listener {
+	target: EventTarget,
+	kind: &'static str,
+	callback: Closure<dyn FnMut(Event)>,
+}
+
+impl Listener {
+	fn new(
+		target: EventTarget,
+		kind: &'static str,
+		passive: bool,
+		callback: impl FnMut(Event) + 'static,
+	) -> Result<Self, JsValue> {
+		let callback = Closure::new(callback);
+		let options = web_sys::AddEventListenerOptions::new();
+		options.set_passive(passive);
+		target.add_event_listener_with_callback_and_add_event_listener_options(
+			kind,
+			callback.as_ref().unchecked_ref(),
+			&options,
+		)?;
+		Ok(Self {
+			target,
+			kind,
+			callback,
+		})
+	}
+}
+
+impl Drop for Listener {
+	fn drop(&mut self) {
+		let _ = self
+			.target
+			.remove_event_listener_with_callback(self.kind, self.callback.as_ref().unchecked_ref());
+	}
+}
+
+struct ResizeObserver {
+	observer: web_sys::ResizeObserver,
+	_callback: Closure<dyn FnMut()>,
+}
+
+impl ResizeObserver {
+	fn new(state: &Rc<RefCell<State>>) -> Result<Self, JsValue> {
+		let weak = Rc::downgrade(state);
+		let callback = Closure::new(move || {
+			if let Some(state) = weak.upgrade() {
+				state.borrow_mut().resize();
+			}
+		});
+		let observer = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref())?;
+		observer.observe(&state.borrow().canvas);
+		Ok(Self {
+			observer,
+			_callback: callback,
+		})
+	}
+}
+
+impl Drop for ResizeObserver {
+	fn drop(&mut self) {
+		self.observer.disconnect();
+	}
+}
+
+async fn load(
+	window: &Window,
+	device: &wgpu::Device,
+	queue: &wgpu::Queue,
+	urls: TextureUrls<'_>,
+) -> Result<TextureSet, JsValue> {
+	let day = window.fetch_with_str(urls.day);
+	let night = window.fetch_with_str(urls.night);
+	let surface = window.fetch_with_str(urls.surface);
+	Ok(TextureSet {
+		day: upload(window, device, queue, day, true).await?,
+		night: upload(window, device, queue, night, false).await?,
+		surface: upload(window, device, queue, surface, false).await?,
+	})
+}
+
+async fn upload(
+	window: &Window,
+	device: &wgpu::Device,
+	queue: &wgpu::Queue,
+	fetching: js_sys::Promise,
+	srgb: bool,
+) -> Result<wgpu::TextureView, JsValue> {
+	let response: Response = JsFuture::from(fetching).await?.dyn_into()?;
+
+	if !response.ok() {
+		return Err(error(format!(
+			"{} returned HTTP {}",
+			response.url(),
+			response.status()
+		)));
+	}
+
+	let blob = JsFuture::from(response.blob()?).await?.dyn_into()?;
+	let options = ImageBitmapOptions::new();
+	options.set_color_space_conversion(web_sys::ColorSpaceConversion::None);
+	options.set_premultiply_alpha(web_sys::PremultiplyAlpha::None);
+	let decode = || window.create_image_bitmap_with_blob_and_image_bitmap_options(&blob, &options);
+	let mut bitmap: ImageBitmap = JsFuture::from(decode()?).await?.dyn_into()?;
+	let limit = device.limits().max_texture_dimension_2d;
+
+	if bitmap.width().max(bitmap.height()) > limit {
+		let factor = f64::from(limit) / f64::from(bitmap.width().max(bitmap.height()));
+		options.set_resize_width((f64::from(bitmap.width()) * factor).round().max(1.0) as u32);
+		options.set_resize_height((f64::from(bitmap.height()) * factor).round().max(1.0) as u32);
+		options.set_resize_quality(web_sys::ResizeQuality::High);
+		bitmap.close();
+		bitmap = JsFuture::from(decode()?).await?.dyn_into()?;
+	}
+
+	let texture = image_texture(device, bitmap.width(), bitmap.height(), srgb);
+	queue.copy_external_image_to_texture(
+		&wgpu::CopyExternalImageSourceInfo {
+			source: wgpu::ExternalImageSource::ImageBitmap(bitmap.clone()),
+			origin: wgpu::Origin2d::ZERO,
+			flip_y: false,
+		},
+		wgpu::CopyExternalImageDestInfo {
+			texture: &texture,
+			mip_level: 0,
+			origin: wgpu::Origin3d::ZERO,
+			aspect: wgpu::TextureAspect::All,
+			color_space: wgpu::PredefinedColorSpace::Srgb,
+			premultiplied_alpha: false,
+		},
+		texture.size(),
+	);
+	// The WebGL backend reads the ImageBitmap when its pending copy is submitted.
+	queue.submit([]);
+	bitmap.close();
+	Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+}
+
+fn instance(backends: wgpu::Backends) -> wgpu::Instance {
+	let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+	descriptor.backends = backends;
+	wgpu::Instance::new(descriptor)
+}
+
+#[cfg(feature = "webgl")]
+fn instance_for_webgl() -> wgpu::Instance {
+	instance(wgpu::Backends::GL)
+}
+
+async fn request_device(
+	adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+	adapter
+		.request_device(&wgpu::DeviceDescriptor {
+			required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+				.using_resolution(adapter.limits()),
+			..wgpu::DeviceDescriptor::default()
+		})
+		.await
+}
+
+fn error(message: impl std::fmt::Display) -> JsValue {
+	js_sys::Error::new(&message.to_string()).into()
+}
