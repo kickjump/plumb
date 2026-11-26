@@ -90,7 +90,11 @@ fn only_a_speed_limit_for_the_stated_equipment_can_break_a_route() {
 	for speed in [50.0, 100.0, 400.0] {
 		assert_eq!(check(car(speed)).verdict, Verdict::CantTell);
 	}
-	let porsche = |speed| car(speed).with("speed_evidence", 1.0);
+	let porsche = |speed| {
+		car(speed)
+			.with("speed_evidence", 1.0)
+			.with("route_length_error_bound", 0.1)
+	};
 	assert_eq!(check(porsche(100.0)).verdict, Verdict::Breaks);
 	assert_eq!(check(porsche(90.0)).verdict, Verdict::CantTell);
 	assert!(evaluate(I::RouteTime, &porsche(100.0).with("mode", 5.0)).is_err());
@@ -98,14 +102,23 @@ fn only_a_speed_limit_for_the_stated_equipment_can_break_a_route() {
 	let lorry = drive(2_000_000.0, 28_800.0, 5.0, 3.0);
 	assert_eq!(check(lorry.clone()).verdict, Verdict::CantTell);
 	assert_eq!(
-		check(lorry.with("speed_evidence", 2.0)).verdict,
+		check(
+			lorry
+				.with("speed_evidence", 2.0)
+				.with("route_length_error_bound", 0.1)
+		)
+		.verdict,
 		Verdict::Breaks
 	);
 
 	let ship = drive(5_334_000.0, 86_400.0, 6.0, 3.0);
 	assert_eq!(check(ship.clone()).verdict, Verdict::CantTell);
 	assert_eq!(
-		check(ship.with("speed_evidence", 3.0)).verdict,
+		check(
+			ship.with("speed_evidence", 3.0)
+				.with("route_length_error_bound", 0.1)
+		)
+		.verdict,
 		Verdict::Breaks
 	);
 }
@@ -138,6 +151,23 @@ fn ordinary_speed_estimates_stay_ordered_and_route_inputs_are_checked() {
 }
 
 #[test]
+fn a_suggested_shortcut_allowance_cannot_establish_a_minimum_route_length() {
+	// 50 km in five minutes needs 600 km/h. Taking the suggested 10% off still needs
+	// 540 km/h, but an available shortcut of 25 km could fit the car's 305 km/h limit.
+	let claim = drive(50_000.0, 300.0, 4.0, 1.0).with("speed_evidence", 1.0);
+	let evaluate_route = |inputs| evaluate(I::RouteTime, &inputs).unwrap().verdict;
+	assert_eq!(evaluate_route(claim.clone()), Verdict::CantTell);
+	assert_eq!(
+		evaluate_route(claim.clone().with("route_length_error_bound", 0.1)),
+		Verdict::Breaks
+	);
+	assert_eq!(
+		evaluate_route(claim.with("route_length_error_bound", 0.5)),
+		Verdict::CantTell
+	);
+}
+
+#[test]
 fn route_benchmarks_use_the_selected_course_and_shortest_route() {
 	let sprint = drive(100.0, 8.0, 2.0, 3.0)
 		.with("record_class", 2.0)
@@ -156,7 +186,7 @@ fn route_benchmarks_use_the_selected_course_and_shortest_route() {
 fn route_break_points_measure_the_shortest_path_against_the_vehicle_limit() {
 	let req: BreakPointRequest = serde_json::from_value(serde_json::json!({
 		"instrument": "route.time",
-		"inputs": drive(50_000.0, 1_800.0, 4.0, 3.0).with("speed_evidence", 1.0),
+		"inputs": drive(50_000.0, 1_800.0, 4.0, 3.0).with("speed_evidence", 1.0).with("route_length_error_bound", 0.1),
 		"key": "time_available",
 		"goal": "breaks"
 	}))

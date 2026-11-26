@@ -81,7 +81,8 @@ fn a_documented_cycle_ride_keeps_its_equipment_class() {
 		.with("route_length", 50_000.0)
 		.with("time_available", 300.0)
 		.with("road_type", 1.0)
-		.with("speed_evidence", 1.0);
+		.with("speed_evidence", 1.0)
+		.with("route_length_error_bound", 0.1);
 	let f = finding(I::RouteTime, &car);
 	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
 	assert!(f.summary.contains("Porsche"), "{}", f.summary);

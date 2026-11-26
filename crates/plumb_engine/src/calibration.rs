@@ -959,7 +959,8 @@ fn ground_cases() -> Vec<Case> {
 				.with("route_length", 50_000.0)
 				.with("time_available", 300.0)
 				.with("mode", 4.0)
-				.with("speed_evidence", 1.0),
+				.with("speed_evidence", 1.0)
+				.with("route_length_error_bound", 0.1),
 			Source::new(
 				"Porsche factory specification, Taycan Turbo GT with Weissach package",
 				"https://newsroom.porsche.com/en_PME/2025/products/listicle-the-new-porsche-taycan-turbo-gt.html",

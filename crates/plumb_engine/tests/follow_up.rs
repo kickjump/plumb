@@ -430,7 +430,8 @@ fn a_crossing_found_by_a_scan_says_how_finely_it_looked() {
 			.with("route_length", 42_195.0)
 			.with("time_available", 7_235.0)
 			.with("mode", 2.0)
-			.with("verified_speed_limit", 7.0),
+			.with("verified_speed_limit", 7.0)
+			.with("route_length_error_bound", 0.0),
 		"time_available",
 		"breaks",
 	))

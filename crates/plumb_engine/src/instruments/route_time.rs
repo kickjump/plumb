@@ -153,8 +153,9 @@ pub(crate) fn spec() -> InstrumentSpec {
 				.help("Estimated shortcut or measurement allowance. The favourable path uses at least the plausible high allowance.")
 				.source(Source::note("The engine's suggested allowance for map error and possible shortcuts")),
 			InputSpec::setting("route_length_error_bound", "Maximum possible route shortening", Unit::Fraction, (-1.0, 0.5), -1.0)
-				.help("Use −1 for the ordinary allowance. Zero fixes a certified distance. Otherwise give a documented upper bound on how much shorter this route could have been."),
-			InputSpec::setting("time_available", "Time available", Unit::Minute, (1.0, 1.0e7), 1_800.0),
+				.help("−1 means the possible shortening is unknown. Zero fixes a certified distance. Otherwise give a documented upper bound on how much shorter this route could have been."),
+			InputSpec::setting("time_available", "Time available", Unit::Minute, (1.0, 1.0e7), 1_800.0)
+				.help("Elapsed time from the start of the journey window until arrival."),
 			InputSpec::quantity("departure_delay", "Time before moving", Unit::Second, (0.0, 1.0e6), (0.0, 0.0, 0.0))
 				.help("Time before starting or spent stopped.")
 				.source(Source::note("Use the best available timing evidence. The default assumes no delay.")),
@@ -173,7 +174,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		],
 		limits: vec![
 			"Ordinary speeds are estimates. Records describe specific distances, equipment and conditions. A comparable record, when shown, is a benchmark.".to_owned(),
-			"A claim can Break when the shortest allowed path still exceeds a documented limit selected for the actual traveller and conditions. Generic travel modes alone supply no physical top speed.".to_owned(),
+			"A claim can Break when a documented minimum distance still requires more than the verified speed limit for the traveller and conditions. Generic travel modes supply no physical top speed. The ordinary shortcut allowance supplies no minimum distance.".to_owned(),
 			"The model has no route geometry beyond length and net elevation change. It cannot infer road closures, sharp turns, ocean conditions, wind, pacing or equipment from the mode alone.".to_owned(),
 			"Observed runs, rides and a historical drive check that real journeys survive. The stock-vehicle, governed-lorry and ship limits have not been checked against real journeys with independently verified applicable bounds.".to_owned(),
 		],
@@ -217,12 +218,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	}
 
 	let moving = total - delay;
-	let tolerance = if fixed_tolerance >= 0.0 {
+	let has_distance_bound = fixed_tolerance >= 0.0;
+	let tolerance = if has_distance_bound {
 		fixed_tolerance
 	} else {
 		r.v("route_length_tolerance").max(0.10)
 	};
 	let shortest = (length * (1.0 - tolerance)).max(height_lost.abs());
+	let minimum_distance = if has_distance_bound {
+		shortest
+	} else {
+		height_lost.abs()
+	};
 	let grade = height_lost / shortest;
 	let required = length / moving;
 	let favourable = shortest / moving;
@@ -238,6 +245,11 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		))
 	});
 	let mut b = FindingBuilder::new(InstrumentId::RouteTime, &spec().claim);
+	let short_route_label = if has_distance_bound {
+		"Shortest allowed route"
+	} else {
+		"Favourable route length estimate"
+	};
 
 	for (key, label, value, unit) in [
 		(
@@ -248,7 +260,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		),
 		(
 			"shortest_route_length",
-			"Shortest allowed route",
+			short_route_label,
 			shortest,
 			Unit::Kilometre,
 		),
@@ -317,19 +329,32 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		));
 	}
 	if let Some((speed, name)) = speed_limit {
-		b.margin(Margin::new(
-			"Shortest route's average speed against the documented limit",
-			favourable,
-			speed,
-			Unit::MetrePerSecond,
-		));
+		if minimum_distance > 0.0 {
+			b.margin(Margin::new(
+				"Minimum distance's average speed against the documented limit",
+				minimum_distance / moving,
+				speed,
+				Unit::MetrePerSecond,
+			));
+			b.fact(Fact::new(
+				"fastest_documented_time",
+				"Minimum time under the documented speed limit",
+				minimum_distance / speed,
+				Unit::Minute,
+			));
+		}
+		if !has_distance_bound {
+			b.margin(
+				Margin::new(
+					"Favourable route estimate against the documented speed limit",
+					favourable,
+					speed,
+					Unit::MetrePerSecond,
+				)
+				.as_estimate(),
+			);
+		}
 		b.fact(Fact::new("speed_limit", name, speed, Unit::MetrePerSecond));
-		b.fact(Fact::new(
-			"fastest_documented_time",
-			"Minimum time under the documented speed limit",
-			shortest / speed,
-			Unit::Minute,
-		));
 	} else if let Some((speed, source)) = benchmark(record_class, mode, length, moving, grade) {
 		b.fact(Fact::new(
 			"record_speed",
@@ -364,20 +389,31 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let name = MODE_NAMES[mode - 1];
 	let summary = move |verdict, _: &[Margin]| {
 		let base = format!(
-			"For {name}, {} in {} of moving time needs an average of {} ({} km/h). The shortest allowed route needs {}.",
+			"For {name}, {} in {} of moving time needs an average of {} ({} km/h). The {} needs {}.",
 			Unit::Kilometre.show(length),
 			duration(moving),
 			Unit::MetrePerSecond.show(required),
 			sig4(required * 3.6),
+			if has_distance_bound {
+				"shortest allowed route"
+			} else {
+				"estimated shorter route"
+			},
 			Unit::MetrePerSecond.show(favourable)
 		);
 		if let Some((speed, limit_name)) = speed_limit {
-			let detail = match verdict {
-				Verdict::Breaks => "The shortest route exceeds it.",
-				Verdict::CantTell => {
-					"The shortest route fits that limit. The ordinary journey estimate leaves the claim uncertain."
+			let detail = match (verdict, has_distance_bound) {
+				(Verdict::Breaks, true) => "The shortest allowed route exceeds it.",
+				(Verdict::Breaks, false) => {
+					"The elevation change alone requires more speed than that."
 				}
-				_ => "The shortest route fits that limit.",
+				(Verdict::CantTell, true) => {
+					"The shortest allowed route fits that limit. The ordinary journey estimate leaves the claim uncertain."
+				}
+				(_, true) => "The shortest allowed route fits that limit.",
+				(_, false) => {
+					"The possible shortcut is unknown. The shorter route uses an estimated distance."
+				}
 			};
 			return format!(
 				"{base} The speed limit is {} for {limit_name}. {detail}",
