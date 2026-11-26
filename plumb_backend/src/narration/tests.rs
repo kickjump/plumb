@@ -14,6 +14,8 @@ use leptoskit::server::axum::http::Request;
 use leptoskit::server::axum::response::Response;
 use plumb_db::NewCase;
 use plumb_db::User;
+use plumb_shared::case::PlaybackStep;
+use plumb_shared::narration::SpokenUnitKind;
 use plumb_shared::narration::walkthrough_audio_path;
 use serde_json::Value;
 use serde_json::json;
@@ -211,13 +213,20 @@ impl Harness {
 		.await
 	}
 
-	async fn clips(&self, slug: &str, token: Option<&str>) -> Vec<Option<String>> {
+	async fn manifest(&self, slug: &str, token: Option<&str>) -> WalkthroughAudioManifest {
 		let json = self
 			.post("/rpc/walkthrough_audio", token, json!({"slug": slug}), 200)
 			.await;
-		serde_json::from_value::<WalkthroughAudioManifest>(json)
-			.unwrap()
+		serde_json::from_value(json).unwrap()
+	}
+
+	async fn clips(&self, slug: &str, token: Option<&str>) -> Vec<Option<String>> {
+		self.manifest(slug, token)
+			.await
 			.clips
+			.into_iter()
+			.map(|clip| clip.hash)
+			.collect()
 	}
 }
 
@@ -244,14 +253,16 @@ async fn starship_voiceover_follows_playback_and_reuses_unchanged_audio() {
 		.as_array()
 		.unwrap()
 		.len();
-	assert_eq!(texts.len(), authored + 1);
+	// Eight authored stops, three contrary-evidence inserts, and one closing balance.
+	assert_eq!(authored, 8);
+	assert_eq!(texts.len(), authored + 4);
 	assert!(
 		texts
 			.last()
 			.unwrap()
 			.contains("I did a disservice to our booster GNC guys")
 	);
-	assert!(texts[2].contains("aborted itself for a GNC issue"));
+	assert!(texts[3].contains("aborted itself for a GNC issue"));
 	let mut row = server.insert_case(owner, document).await;
 	assert_private_case(&server, &reader_key).await;
 	assert_eq!(
@@ -323,6 +334,60 @@ async fn starship_voiceover_follows_playback_and_reuses_unchanged_audio() {
 	assert_eq!(updated[1..], original[1..]);
 	assert_ne!(updated[0], original[0]);
 	assert_public_clip(&server, &owner_key, &reader_key, &row.document.0, &updated).await;
+}
+
+#[tokio::test]
+async fn manifest_lists_one_clip_per_shown_step() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("manifest").await;
+	let document = CaseDocument::from_json(STARSHIP).unwrap();
+	let expected = {
+		let playback = document.walkthrough_playback().unwrap().unwrap();
+		let mut shown = Vec::new();
+		for (step_index, step) in playback.steps.iter().enumerate() {
+			match step {
+				PlaybackStep::Authored { step, balance } => {
+					if !step.narration.is_empty() {
+						shown.push((step_index, SpokenUnitKind::Authored));
+					}
+					if !balance.is_empty() {
+						shown.push((step_index, SpokenUnitKind::Insert));
+					}
+				}
+				PlaybackStep::ClosingBalance(balance) if !balance.is_empty() => {
+					shown.push((step_index, SpokenUnitKind::Closing));
+				}
+				PlaybackStep::ClosingBalance(_) => {}
+			}
+		}
+		shown
+	};
+	server.insert_case(owner, document).await;
+
+	let manifest = server.manifest(SLUG, Some(&token)).await;
+	let listed = manifest
+		.clips
+		.iter()
+		.map(|clip| (clip.step_index, clip.kind))
+		.collect::<Vec<_>>();
+	assert_eq!(listed, expected);
+	// The unmodified Starship case has eight authored stops and three inserts.
+	assert_eq!(manifest.clips.len(), 11);
+	assert!(manifest.clips.iter().all(|clip| clip.hash.is_none()));
+	for (position, clip) in manifest.clips.iter().enumerate() {
+		if clip.kind == SpokenUnitKind::Insert {
+			assert!(position > 0);
+			assert_eq!(manifest.clips[position - 1].step_index, clip.step_index);
+			assert_eq!(manifest.clips[position - 1].kind, SpokenUnitKind::Authored);
+		}
+	}
+
+	let quote = server.quote(SLUG, &token).await;
+	server.confirm(SLUG, &token, &quote, 200).await;
+	let manifest = server.manifest(SLUG, Some(&token)).await;
+	assert_eq!(manifest.clips.len(), 11);
+	assert!(manifest.clips.iter().all(|clip| clip.hash.is_some()));
 }
 
 async fn assert_private_case(server: &Harness, reader_key: &str) {

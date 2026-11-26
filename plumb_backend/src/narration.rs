@@ -44,10 +44,11 @@ use plumb_db::NarrationStoreError;
 use plumb_db::ReadCase;
 use plumb_db::WalkthroughAudio;
 use plumb_shared::case::CaseDocument;
-use plumb_shared::case::PlaybackStep;
 use plumb_shared::narration::DeferredNarration;
 use plumb_shared::narration::NarrateWalkthrough;
 use plumb_shared::narration::NarrationQuote;
+use plumb_shared::narration::SpokenUnit;
+use plumb_shared::narration::WalkthroughAudioClip;
 use plumb_shared::narration::WalkthroughAudioManifest;
 use plumb_shared::narration::narration_audio_hash;
 use plumb_shared::narration::narration_text_hash;
@@ -191,6 +192,12 @@ struct Utterance {
 	characters: usize,
 	request: SpeechRequest,
 	stops: Vec<usize>,
+}
+
+/// One spoken unit and the playback step that shows it.
+struct PlaybackUnit {
+	step_index: usize,
+	unit: SpokenUnit,
 }
 
 impl Utterance {
@@ -404,7 +411,7 @@ fn prepare_speech(text: &str, voice: StockVoice) -> rpc::Result<SpeechRequest> {
 		.map_err(|_| rpc::Error::server("could not prepare walkthrough narration"))
 }
 
-fn playback_texts(document: &CaseDocument) -> rpc::Result<Vec<String>> {
+fn playback_units(document: &CaseDocument) -> rpc::Result<Vec<PlaybackUnit>> {
 	let playback = document
 		.walkthrough_playback()
 		.map_err(crate::rpc::invalid)?;
@@ -413,9 +420,21 @@ fn playback_texts(document: &CaseDocument) -> rpc::Result<Vec<String>> {
 		playback
 			.steps
 			.iter()
-			.map(PlaybackStep::narration_text)
+			.enumerate()
+			.flat_map(|(step_index, step)| {
+				step.spoken_units()
+					.into_iter()
+					.map(move |unit| PlaybackUnit { step_index, unit })
+			})
 			.collect()
 	}))
+}
+
+fn playback_texts(document: &CaseDocument) -> rpc::Result<Vec<String>> {
+	Ok(playback_units(document)?
+		.into_iter()
+		.map(|item| item.unit.text)
+		.collect())
 }
 
 pub(crate) async fn manifest(
@@ -423,10 +442,10 @@ pub(crate) async fn manifest(
 	case: Id<Case>,
 	document: &CaseDocument,
 ) -> rpc::Result<WalkthroughAudioManifest> {
-	let texts = playback_texts(document)?;
-	let hashes = texts
+	let units = playback_units(document)?;
+	let hashes = units
 		.iter()
-		.map(|text| narration_text_hash(text))
+		.map(|item| narration_text_hash(&item.unit.text))
 		.collect::<Vec<_>>();
 	let matching = plumb_db::case_narration_hashes(
 		db,
@@ -437,9 +456,16 @@ pub(crate) async fn manifest(
 
 	Ok(WalkthroughAudioManifest {
 		revision: document.revision().map_err(crate::rpc::invalid)?,
-		clips: hashes
-			.iter()
-			.map(|hash| matching.get(hash).cloned())
+		clips: units
+			.into_iter()
+			.zip(hashes)
+			.map(|(item, hash)| {
+				WalkthroughAudioClip {
+					step_index: item.step_index,
+					kind: item.unit.kind,
+					hash: matching.get(&hash).cloned(),
+				}
+			})
 			.collect(),
 	})
 }
@@ -459,7 +485,12 @@ async fn serve_audio(
 	let (case, _, document) = crate::rpc::cases::find(&db, &slug).await?;
 	let current = manifest(&db, case, &document).await?;
 
-	if !current.clips.iter().flatten().any(|clip| clip == hash) {
+	if !current
+		.clips
+		.iter()
+		.filter_map(|clip| clip.hash.as_ref())
+		.any(|clip| clip == hash)
+	{
 		return Err(crate::rpc::not_found("walkthrough clip").into());
 	}
 

@@ -178,11 +178,13 @@ SQL
 ```
 
 Players call `POST /rpc/walkthrough_audio` with `{"slug":"…"}`. Check the
-returned `revision` against the current document, then use the matching
-index in `clips` for each stop from `walkthrough_playback()`. A null entry
-plays with captions alone. The shared `PlaybackStep::narration_text()`
-gives the text for spoken captions. Treat each returned hash as an opaque
-audio address and fetch it from
+returned `revision` against the current document. `clips` has one entry per
+step the player shows — the author's stop, the inserted contrary evidence,
+and the closing balance — in playback order. Each entry carries the
+`step_index` it belongs to and its `kind` (`authored`, `insert`, or
+`closing`). A null `hash` plays with captions alone. The shared
+`PlaybackStep::spoken_units()` gives the text for each spoken step. Treat
+each returned hash as an opaque audio address and fetch it from
 `GET /walkthrough-audio/{slug}/{hash}.mp3` using the same session as the
 case. Plumb checks case visibility and current playback text on each
 fetch. Draft audio is uncached. Browsers can keep released audio for a
