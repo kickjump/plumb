@@ -118,6 +118,7 @@ fn WalkthroughScreen(
 			View(),
 			vec![],
 			false,
+			None,
 		)
 	};
 	let offline = matches!(&load, Load::Offline(_));
@@ -388,6 +389,7 @@ fn WalkthroughScreen(
 			),
 		pins,
 		inserted,
+		(!inserted).then_some(stop.ordinal),
 	)
 }
 
@@ -761,6 +763,15 @@ mod tests {
 	}
 
 	fn screen(case: CaseDetail, route: WalkthroughRoute) -> WidgetTester {
+		screen_at(case, route, 1440.0, 900.0)
+	}
+
+	fn screen_at(
+		case: CaseDetail,
+		route: WalkthroughRoute,
+		width: f32,
+		height: f32,
+	) -> WidgetTester {
 		let navigation = Navigation::new(route);
 		let remembered = leptoskit::native::remember::ScreenState::new();
 		remembered.provide();
@@ -773,8 +784,8 @@ mod tests {
 					WalkthroughScreen(route, navigation.clone(), Load::Ready(case.clone()), || {})
 				})
 			},
-			1440.0,
-			900.0,
+			width,
+			height,
 		)
 		.unwrap()
 	}
@@ -900,6 +911,20 @@ mod tests {
 		tester
 			.get_by_text("Stop 8 of 8 · the author's words")
 			.unwrap();
+	}
+
+	#[test]
+	fn phone_readers_can_open_the_rest_of_an_authored_stop() {
+		let _owner = crate::ui::testing::owner();
+		let mut tester = screen_at(case(), route(Some("booster-loss")), 390.0, 844.0);
+		tester.tap(&Finder::label("The rest of stop 3")).unwrap();
+		tester.get_by_label("Show less").unwrap();
+		tester.tap(&Finder::label("Show less")).unwrap();
+		tester.get_by_label("The rest of stop 3").unwrap();
+		tester
+			.tap(&Finder::label("Next: what doesn't fit"))
+			.unwrap();
+		assert!(tester.get_by_test_id("walkthrough-more").is_err());
 	}
 
 	#[test]

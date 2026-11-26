@@ -3,6 +3,8 @@
 use leptoskit::prelude::*;
 use plumb_engine::Verdict;
 
+use super::controls::ActionButton;
+use super::controls::ButtonKind;
 use super::controls::Divider;
 use super::ink;
 use super::investigation::Caption;
@@ -27,6 +29,7 @@ pub(crate) fn WalkthroughFrame(
 	transport: Element,
 	pins: Vec<Element>,
 	inserted: bool,
+	authored_stop: Option<usize>,
 ) -> Element {
 	let frame = View()
 		.id("plumb-investigation")
@@ -41,11 +44,29 @@ pub(crate) fn WalkthroughFrame(
 			.aria_hidden(true),
 	);
 
+	let expanded = remember_keyed(&authored_stop, || false);
 	let slip_position = if inserted {
 		"top-[36%] bottom-[94px] min-[1000px]:top-[42%]"
+	} else if authored_stop.is_some() && expanded.get() {
+		"top-[34%] bottom-[84px] min-[1000px]:top-[48%]"
 	} else {
 		"top-[53%] bottom-[84px] min-[1000px]:top-[48%]"
 	};
+	let more = authored_stop.map(|ordinal| {
+		ActionButton(
+			if expanded.get() {
+				"Show less".into()
+			} else {
+				format!("The rest of stop {ordinal}")
+			},
+			ButtonKind::Quiet,
+			true,
+			move || expanded.update(|shown| *shown = !*shown),
+		)
+		.aria_expanded(expanded.get())
+		.class("mx-2 my-1 min-[1000px]:hidden")
+		.test_id("walkthrough-more")
+	});
 	let phone_transport = paper(
 		"absolute bottom-3 left-3 right-3 p-2 pb-safe-offset-2 min-[1000px]:hidden",
 		"walkthrough-transport",
@@ -82,6 +103,7 @@ pub(crate) fn WalkthroughFrame(
 				.children(inserted.then(tapes))
 				.children(head)
 				.child(ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption))
+				.children(more)
 				.child(desktop_transport)
 		)
 		.child(phone_transport)

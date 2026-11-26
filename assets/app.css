@@ -99,3 +99,15 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 #plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"], [data-testid="walkthrough-top"], [data-testid="walkthrough-transport"]) {
 	z-index: 3;
 }
+
+@media (width < 1000px) {
+	[data-testid="walkthrough-caption"]:has([data-testid="walkthrough-more"]) #plumb-walkthrough-copy {
+		padding-bottom: 12px;
+		mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+	}
+
+	[data-testid="walkthrough-transport"] button {
+		padding-inline: 7px;
+		font-size: 14px;
+	}
+}
