@@ -73,7 +73,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"Only the order and the least gap are checked: how the times were obtained, whether the clocks agree, and time zones and daylight saving are not modelled, so the caller must convert both times to UTC.".to_owned(),
 			"There is no largest gap: a gap far longer than the minimum is consistent with the order, however long.".to_owned(),
 			"The least time needed between the events comes from the caller and is only as good as it is.".to_owned(),
-			"Checked against one real case (the Chelyabinsk meteor's flash and shock wave), whose reported gap covers the least time needed; the judging of a shortfall against the two uncertainties has not been checked against a real, documented case.".to_owned(),
+			"The Chelyabinsk example uses a constructed pair of timestamps from a regional range of observations. The shortfall and clock-error comparison has not been checked against a real pair of timed observations with documented error bounds.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("shortfall = minimum − (t₂ − t₁)", "How much too close together the reported times are", wikipedia("Time")),
@@ -167,7 +167,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	);
 	b.assume(
 		None,
-		"The two timing errors are independent: the usual allowance combines them in quadrature, and the best case, used to decide between Breaks and Can't tell, lets them add up in the worst direction.",
+		"The two timing errors are independent: the usual allowance combines them in quadrature, and the best case, used to decide between Breaks and Can't tell, allows them to add in the direction most favourable to the reports.",
 	);
 	b.assume(
 		Some("min_gap"),
@@ -223,7 +223,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::CantTell => {
 				format!(
-					"{leave}: they fall short by {}, more than the usual allowance of {} but within the most the timing errors could make up ({}), so both times can be right only if each is wrong by close to the most it could be.",
+					"{leave}: they fall short by {}, more than the usual allowance of {} but within the most the timing errors could make up ({}), so the combined corrections would need to cover the shortfall.",
 					duration(shortfall),
 					duration(usual),
 					duration(most)

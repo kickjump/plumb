@@ -359,7 +359,7 @@ fn a_map_of_cases_by_instrument_is_complete() {
 	for c in cases() {
 		let e = counts.entry(c.instrument).or_default();
 		match c.expect {
-			Expectation::Consistent => e.0 += 1,
+			Expectation::Consistent | Expectation::NotBroken => e.0 += 1,
 			Expectation::Breaks => e.1 += 1,
 			Expectation::CantTell => {}
 		}

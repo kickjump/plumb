@@ -364,6 +364,10 @@ impl Resolved {
 		self.values.get(key).copied().unwrap_or(f64::NAN)
 	}
 
+	pub(crate) fn was_rounded(&self, key: &str) -> bool {
+		self.rounded.iter().any(|(rounded, _)| rounded == key)
+	}
+
 	/// All resolved values.
 	pub fn values(&self) -> &BTreeMap<String, f64> {
 		&self.values

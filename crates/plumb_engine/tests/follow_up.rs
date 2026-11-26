@@ -401,7 +401,8 @@ fn a_whole_number_dial_crosses_at_a_whole_number() {
 		.with("kind", 1.0)
 		.with("count", 7_000.0)
 		.with("time_available", 3_600.0)
-		.with("lanes", 4.0);
+		.with("lanes", 4.0)
+		.with("minimum_headway", 1.0);
 	let found =
 		break_point_search(&bp_request("flow.capacity", &inputs, "lanes", "breaks")).unwrap();
 	let c = found
@@ -428,7 +429,8 @@ fn a_crossing_found_by_a_scan_says_how_finely_it_looked() {
 		&Inputs::new()
 			.with("route_length", 42_195.0)
 			.with("time_available", 7_235.0)
-			.with("mode", 2.0),
+			.with("mode", 2.0)
+			.with("verified_speed_limit", 7.0),
 		"time_available",
 		"breaks",
 	))
@@ -471,7 +473,9 @@ fn a_crossing_outside_the_plausible_range_on_the_far_side_is_called_outside() {
 	// crossing was called "inside the plausible range" because only the near edge was checked.
 	let mut req = bp_request(
 		"sight.horizon",
-		&Inputs::new().with("distance", 30_000.0),
+		&Inputs::new()
+			.with("distance", 30_000.0)
+			.with("refraction_upper_bound", 0.2),
 		"distance",
 		"breaks",
 	);
@@ -570,8 +574,9 @@ fn the_summary_states_every_draw_in_the_denominator() {
 	let all = at(&r, &["share_of_all_samples_holding"]).as_f64().unwrap();
 	let judged = r.share_of_samples_holding.unwrap();
 	assert!((all - 0.2443).abs() < 0.001, "{all}");
-	assert!(judged > 0.97);
-	for needed in ["10000", "7501", "impossible", "24.43%", "97.76%"] {
+	assert!((judged - 1.0).abs() < f64::EPSILON);
+	assert_eq!(r.counts.cant_tell, 56);
+	for needed in ["10000", "7501", "impossible", "24.43%", "100%"] {
 		assert!(
 			r.summary.contains(needed),
 			"missing {needed}: {}",
@@ -618,13 +623,13 @@ fn small_rocket(propellant: f64) -> Inputs {
 fn a_high_orbit_costs_what_a_transfer_costs_not_just_what_energy_allows() {
 	// The review's case: a 100 000 km circular orbit needs about 11.5 km/s for an ideal flight (a
 	// low orbit, then a burn up and a burn to circularise) and 10.55 km/s is the energy bound.
-	// A rocket with between the two used to pass or strain; it must break.
+	// A rocket between the two has an inconclusive budget.
 	let mut ideal = None;
 	for (propellant, expected) in [
-		(15_000.0, Verdict::Breaks), // about 10.9 km/s: above the floor, below the transfer
-		(17_000.0, Verdict::Breaks), // about 11.4 km/s
+		(15_000.0, Verdict::CantTell), // Above the lossless floor, below the transfer estimate
+		(17_000.0, Verdict::CantTell), // About 11.4 km/s
 		(20_300.0, Verdict::Strained), // about 12.0 km/s
-		(27_000.0, Verdict::Holds),  // about 13.1 km/s
+		(27_000.0, Verdict::Holds),    // about 13.1 km/s
 	] {
 		let f = evaluate(I::LaunchDeltaV, &small_rocket(propellant)).unwrap();
 		let required = f.fact("required_delta_v").unwrap();
@@ -697,7 +702,7 @@ fn a_low_orbit_is_not_billed_for_a_parking_orbit_and_a_transfer() {
 }
 
 #[test]
-fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
+fn the_requirement_is_an_estimate_and_only_the_energy_floor_can_break() {
 	// A 100 000 km orbit with the losses left to the engine's defaults: 1 650 m/s likely and 1 070
 	// at least. A rocket that can add more than the low end of the range but less than its middle
 	// cannot be told apart from one that makes it.
@@ -730,14 +735,14 @@ fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
 	let between = evaluate(I::LaunchDeltaV, &target(solve(f64::midpoint(low, mid)))).unwrap();
 	assert_eq!(between.verdict, Verdict::CantTell, "{}", between.summary);
 	assert!(
-		between.summary.contains("cannot tell"),
+		between.summary.contains("cannot rule out"),
 		"{}",
 		between.summary
 	);
-	let below = evaluate(I::LaunchDeltaV, &target(solve(low - 50.0))).unwrap();
+	let floor = fact(&probe, "energy_floor");
+	let below = evaluate(I::LaunchDeltaV, &target(solve(floor - 50.0))).unwrap();
 	assert_eq!(below.verdict, Verdict::Breaks, "{}", below.summary);
-	// Losses the caller gives are taken as given: the range then has no room below the middle, and
-	// the same rocket Breaks.
+	// Writing the same estimates explicitly keeps their uncertainty.
 	let given = |p: f64| {
 		target(p)
 			.with("gravity_loss", 1_400.0)
@@ -746,7 +751,7 @@ fn the_requirement_is_a_range_and_only_its_low_end_can_break() {
 	};
 	let at = solve(f64::midpoint(low, mid));
 	let stated = evaluate(I::LaunchDeltaV, &given(at)).unwrap();
-	assert_eq!(stated.verdict, Verdict::Breaks, "{}", stated.summary);
+	assert_eq!(stated.verdict, Verdict::CantTell, "{}", stated.summary);
 }
 
 #[test]

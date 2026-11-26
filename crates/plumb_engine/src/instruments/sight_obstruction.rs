@@ -63,6 +63,7 @@ use crate::instrument::InstrumentSpec;
 use crate::instruments::sight_horizon::distance_margin;
 use crate::instruments::sight_horizon::effective_radius;
 use crate::instruments::sight_horizon::horizon_distance;
+use crate::instruments::sight_horizon::refraction_bound;
 use crate::instruments::wikipedia;
 use crate::math::atan2;
 use crate::math::cos;
@@ -73,9 +74,7 @@ use crate::unit::Unit;
 /// the surface at ground distance 0 and a point at height `h_b` at ground distance `d_b`, at ground
 /// distance `x` from the first point, on a sphere of radius `re`. Metres.
 ///
-/// A line that passes so far from the Earth's centre that it never comes back down to the angle
-/// asked for (only possible over distances of a quarter of the way round the Earth or more) is
-/// reported as `-re`, far below the surface.
+/// Returns NaN when the ray does not reach the requested radial direction.
 pub fn line_height(re: f64, h_a: f64, h_b: f64, d_b: f64, x: f64) -> f64 {
 	let (r_a, r_b) = (re + h_a, re + h_b);
 	let theta = d_b / re;
@@ -83,7 +82,7 @@ pub fn line_height(re: f64, h_a: f64, h_b: f64, d_b: f64, x: f64) -> f64 {
 	let alpha = atan2(r_a - r_b * cos(theta), r_b * sin(theta));
 	let c = cos(phi - alpha);
 	if c <= 1e-9 {
-		return -re;
+		return f64::NAN;
 	}
 	(r_a * cos(alpha) / c - re).max(-re)
 }
@@ -91,6 +90,7 @@ pub fn line_height(re: f64, h_a: f64, h_b: f64, d_b: f64, x: f64) -> f64 {
 pub(crate) fn spec() -> InstrumentSpec {
 	let wanted = [
 		"refraction_coefficient",
+		"refraction_upper_bound",
 		"bearing_to_target",
 		"observer_latitude",
 		"observer_longitude",
@@ -116,13 +116,12 @@ pub(crate) fn spec() -> InstrumentSpec {
 			.help("How far along the way to the target the thing in the middle is, along the ground from the observer. It must be nearer than the target."),
 		InputSpec::setting("obstruction_height", "Height of the obstruction", Unit::Metre, (0.0, 9_000.0), 10.0)
 			.help("How high the top of the thing in the way is above sea level, from a map's height data. Zero means nothing is in the way but the curve of the Earth."),
-		InputSpec::setting("height_uncertainty", "How well the obstruction's height is known", Unit::Metre, (0.0, 500.0), 4.0)
-			.help("The most the map's height for the obstruction could be wrong by: about 4 m for the Copernicus 30 m model in open ground, 16 m or more for SRTM, forest or steep ground. It is itself a bound, so it is a choice and not a spread: in the best case the obstruction is this much lower.")
-			.source(Source::new(
-				"terrabyte (LRZ) page on the Copernicus DEM: absolute accuracy \"< 6m (90% circular error) and < 4m (90% linear error)\" (the 4 m is vertical). The page does not say that the model is of the surface, buildings and trees included; that, and the SRTM figure of 16 m (90%), were not checked at a source",
-				"https://docs.terrabyte.lrz.de/datasets/dem/cop-dem/",
-			))
-			.source(Source::note("Heights from a surface model include buildings and tree tops, and its error in forest and steep ground is larger than 4 m: the range runs to 16 m for that reason")),
+		InputSpec::setting("height_uncertainty", "Estimated height error", Unit::Metre, (0.0, 500.0), 4.0)
+			.help("Use the accuracy of the map as an estimate. Copernicus GLO-30 gives less than four metres at the 90th percentile. SRTM's mission requirement was 16 m at 90%. Larger errors can occur.")
+			.source(Source::new("Copernicus DEM Product Handbook: surface model, absolute vertical accuracy < 4 m LE90", "https://dataspace.copernicus.eu/sites/default/files/media/files/2024-06/geo1988-copernicusdem-spe-002_producthandbook_i5.0.pdf"))
+			.source(Source::new("USGS SRTM, 16 m absolute vertical error at 90% confidence", "https://pubs.usgs.gov/of/2011/1127/srtm.html")),
+		InputSpec::setting("height_error_bound", "Documented maximum error in obstruction height", Unit::Metre, (-1.0, 500.0), -1.0)
+			.help("−1 means unknown. Give a supported worst-case error for this specific obstruction. Use zero only for an exact height. A map percentile does not supply a bound."),
 	]);
 	InstrumentSpec {
 		id: InstrumentId::SightObstruction,
@@ -132,7 +131,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		inputs,
 		limits: vec![
 			"The obstruction is a single point at one distance and one height; a long ridge, a forest or a city is checked only at the point given, so the caller should give the point that comes closest to the line.".to_owned(),
-			"The heights of the obstruction, the observer and the target are all above sea level (the ground's height plus anything standing on it); they must come from the same height data, or a height datum difference of a few metres can decide a close result. Only the obstruction's height is treated as uncertain; the observer's and the target's are taken as given.".to_owned(),
+			"The heights of the obstruction, the observer and the target are all above sea level (the ground's height plus anything standing on it); they must come from the same height data, or a height datum difference of a few metres can decide a close result. The observer's and target's heights are taken as given. A map percentile helps describe a close result. To rule out a sighting at the obstruction, provide a documented maximum height error and refraction bound.".to_owned(),
 			"The obstruction margin has not been checked against a real, documented sight line past a known obstruction.".to_owned(),
 			"Bending of light is one average coefficient, and unusual bending (mirages, ducting) can lift the line well beyond the plausible range.".to_owned(),
 			"Haze, rain, brightness and whether anything that far away could be noticed are not modelled.".to_owned(),
@@ -172,7 +171,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		.map_or(0.2, |i| i.plausible.high);
 	// The best case bends light as strongly as the plausible range allows, or as the value given if
 	// that is stronger: a "best case" weaker than the usual reading would be no best case.
-	let k_best = k.max(k_hi);
+	let bound = refraction_bound(r)?;
+	let error = r.v("height_error_bound");
+	if error < 0.0 && error != -1.0 {
+		return Err(EngineError::inconsistent(
+			"use −1 for an unknown height-error bound or give a nonnegative bound",
+		));
+	}
+	let k_best = bound.unwrap_or(k.max(k_hi));
 	let h_big = h_o.max(h_t);
 	let re = effective_radius(h_big, k);
 	let re_best = effective_radius(h_big, k_best);
@@ -187,15 +193,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let budget = u + (line_at_best - line_at).max(0.0);
 
 	let mut b = FindingBuilder::new(InstrumentId::SightObstruction, &sp.claim);
-	let curve = distance_margin(h_o, h_t, k, k_hi, dist);
+	let verified_reach = bound.map(|k| horizon_distance(h_o, k) + horizon_distance(h_t, k));
+	let curve = distance_margin(dist, reach, verified_reach);
 	let curve_status = curve.status;
 	b.margin(curve);
 	let mut obstruction_status = Verdict::Holds;
 	let datum = h_ob - 9.0 * budget.max(1e-3);
 	if has_obstruction {
 		let available = line_at - datum;
-		let best_clearance = line_at_best - (h_ob - u);
-		let m = Margin::new(
+		let verified_clearance = bound
+			.filter(|_| error >= 0.0)
+			.map(|_| line_at_best - (h_ob - error).max(0.0));
+		let mut m = Margin::new(
 			&format!(
 				"Height of the obstruction against the height of the line of sight over it, both measured from {} above sea level (nine times the error in the heights below the obstruction's top, so that the verdict turns on the clearance against that error and not on the height of the scene)",
 				Unit::Metre.show(datum)
@@ -203,8 +212,17 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			h_ob - datum,
 			available,
 			Unit::Metre,
-		)
-		.with_best_case(available - best_clearance, Unit::Metre);
+		);
+		if verified_clearance.is_some_and(|clearance| clearance < 0.0) {
+			m = Margin::new(
+				"Lowest documented obstruction top against highest line of sight at the obstruction",
+				(h_ob - error).max(0.0),
+				line_at_best,
+				Unit::Metre,
+			);
+		} else {
+			m = m.as_estimate();
+		}
 		obstruction_status = m.status;
 		b.margin(m);
 		b.fact(Fact::new(
@@ -227,12 +245,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		line_at - h_ob,
 		Unit::Metre,
 	));
-	b.fact(Fact::new(
-		"lowest_visible_target_height",
-		"Lowest height at the target that would show over the obstruction",
-		least_visible,
-		Unit::Metre,
-	));
+	if least_visible.is_finite() && has_obstruction {
+		b.fact(Fact::new(
+			"lowest_visible_target_height",
+			"Lowest height at the target that would show over the obstruction",
+			least_visible,
+			Unit::Metre,
+		));
+	}
 	b.fact(Fact::new(
 		"max_sight_distance",
 		"Farthest the top of the target could be seen over the curve alone",
@@ -325,6 +345,20 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		.push(marker(GeometryRole::Place, "Observer", lat, lon, h_o, 0.0));
 
 	let summary = move |verdict: Verdict, _m: &[Margin]| {
+		let grazing = if least_visible.is_finite() {
+			format!(
+				" A target at {} would need to reach {} to clear the obstruction in the stated geometry.",
+				Unit::Kilometre.show(dist),
+				Unit::Metre.show(least_visible)
+			)
+		} else {
+			" There is no finite target height in that direction along the grazing ray.".to_owned()
+		};
+		if has_obstruction && !line_at.is_finite() {
+			return format!(
+				"The model cannot draw the stated sightline through this geometry.{grazing}"
+			);
+		}
 		let over = Unit::Metre.show(clearance);
 		if !has_obstruction && matches!(verdict, Verdict::Holds | Verdict::Strained) {
 			return format!(
@@ -341,7 +375,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		let curve_words = |status: Verdict| -> &'static str {
 			match status {
 				Verdict::CantTell => {
-					" The target is past the farthest its top could be seen with the usual bending of light, but within it with the strongest plausible bending, so the curve of the Earth alone leaves it open."
+					" The target is also beyond the usual estimated horizon. Refraction remains uncertain."
 				}
 				Verdict::Strained => {
 					" The target is also near the edge of what the curve of the Earth allows."
@@ -352,7 +386,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		match verdict {
 			Verdict::Holds => {
 				format!(
-					"Nothing blocks the view: the line of sight is {} above sea level at the obstruction, {} from the observer, which clears its {} top by {over}, more than the {} the heights could be wrong by, and the target is within the {} the curve of the Earth allows.",
+					"The line of sight clears the supplied obstruction: the line is {} above sea level at the obstruction, {} from the observer, which clears its {} top by {over}, more than the estimated favourable correction of {}, and the target is within the {} the curve of the Earth allows.",
 					Unit::Metre.show(line_at),
 					Unit::Kilometre.show(x_o),
 					Unit::Metre.show(h_ob),
@@ -380,17 +414,16 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::CantTell if obstruction_status == Verdict::CantTell => {
 				format!(
-					"The line of sight is {} above sea level at the obstruction, whose top is {}: blocked by {} as given, but open if the obstruction is {} lower (the map's uncertainty) and light bends as strongly as is plausible, so the check cannot tell.{}",
+					"The nominal line is {} relative to sea level at the obstruction, below its {} top by {}. The estimated height and refraction do not establish a blockage.{grazing}{}",
 					Unit::Metre.show(line_at),
 					Unit::Metre.show(h_ob),
 					Unit::Metre.show(-clearance),
-					Unit::Metre.show(u),
 					curve_words(curve_status),
 				)
 			}
 			Verdict::CantTell => {
 				format!(
-					"{}The target is {} away: past the farthest its top could be seen with the usual bending of light ({}), but within it with the strongest plausible bending, so the check cannot tell.",
+					"{}The target is {} away: beyond the usual estimated horizon ({}). The available bounds do not settle visibility.",
 					if has_obstruction {
 						format!("The line of sight clears the obstruction by {over}. ")
 					} else {
@@ -404,21 +437,16 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				if curve_status == Verdict::Breaks && obstruction_status != Verdict::Breaks =>
 			{
 				format!(
-					"The target is beyond the horizon: the farthest its top could be seen over the curve of the Earth is {}, and it is {} away, whatever is or is not in the way.",
-					Unit::Kilometre.show(reach),
+					"The target is beyond the horizon: the farthest its top could be seen under the documented refraction bound is {}, and it is {} away, whatever is or is not in the way.",
+					Unit::Kilometre.show(verified_reach.unwrap_or(reach)),
 					Unit::Kilometre.show(dist),
 				)
 			}
 			Verdict::Breaks => {
 				format!(
-					"The obstruction blocks the view: its top is {} above sea level, {} from the observer, and the line of sight is only {} above sea level there, {} below it, more than the {} the heights and the bending of light could be wrong by. A target at {} would have to have its top above {} to show over it.",
-					Unit::Metre.show(h_ob),
-					Unit::Kilometre.show(x_o),
-					Unit::Metre.show(line_at),
-					Unit::Metre.show(-clearance),
-					Unit::Metre.show(budget),
-					Unit::Kilometre.show(dist),
-					Unit::Metre.show(least_visible),
+					"The documented lowest obstruction top is {}. The line reaches only {} there under the documented refraction bound, so the obstruction blocks the view.{grazing}",
+					Unit::Metre.show((h_ob - error).max(0.0)),
+					Unit::Metre.show(line_at_best),
 				)
 			}
 		}

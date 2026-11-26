@@ -541,6 +541,24 @@ pub fn starship_v3() -> VehiclePreset {
 	let ss = || wiki("SpaceX_Starship_(spacecraft)");
 	let raptor = || wiki("SpaceX_Raptor");
 	let f15 = || wiki("Starship_flight_15");
+	let raptor_targets = || {
+		Source::new(
+			"SpaceX April 2024 presentation: 280 tf sea-level Raptor 3 and 306 tf RVac design targets",
+			"https://cdn.arstechnica.net/wp-content/uploads/2024/04/raptor-1.jpg",
+		)
+	};
+	let ship_plan = || {
+		Source::new(
+			"SpaceX April 2024 presentation: 2,700 tf initial thrust for a planned ship with three sea-level and six vacuum engines",
+			"https://cdn.arstechnica.net/wp-content/uploads/2024/04/starship-3.jpg",
+		)
+	};
+	let flight_engines = || {
+		Source::new(
+			"SpaceX June 2026 EU prospectus: the flown V3 upper stage has three sea-level and three vacuum Raptor engines",
+			"https://content.spacex.com/cms-assets/FINAL_Documents%20and%20Updates/SpaceX%20-%20EU%20Prospectus%20%28Approved%20by%20Bafin%29%20-%20June%205%2C%202026.pdf",
+		)
+	};
 	let nse = || {
 		Source::new(
 			"New Space Economy: detailed review of Starship V3 (16 Apr 2026)",
@@ -562,12 +580,12 @@ pub fn starship_v3() -> VehiclePreset {
 		values: vec![
 			v("stage1_dry_mass", (250_000.0, 280_000.0, 340_000.0), vec![sh(), est("V3 booster dry mass is not published; 275 t is the V1/V2 figure, widened")], "Not published for V3."),
 			v("stage1_prop_mass", (3_400_000.0, 3_650_000.0, 3_700_000.0), vec![sh(), nse()], "3 650 t on Wikipedia for Block 3; 3 400 t in a trade review. The high end is a small allowance."),
-			v("stage1_thrust_vac", (85_800_000.0, 90_800_000.0, 96_100_000.0), vec![raptor(), nse(), est("sea-level thrust of 33 Raptor 3 engines (80.9 to 90.6 MN) scaled by vacuum/sea-level specific impulse 350/330")], "Derived. The sea-level figures per engine are SpaceX's May 2026 V3 specification (250 tf, 2 452 kN) and its April 2024 target (280 tf, about 2 746 kN), as Wikipedia's Raptor page gives them; the range spans both."),
+			v("stage1_thrust_vac", (85_800_000.0, 90_800_000.0, 96_100_000.0), vec![raptor(), raptor_targets(), nse(), est("sea-level thrust of 33 Raptor 3 engines (80.9 to 90.6 MN) scaled by vacuum/sea-level specific impulse 350/330")], "Derived. The sea-level figures per engine are SpaceX's May 2026 V3 specification (250 tf, 2 452 kN) as relayed by Wikipedia and unverified at the original source. The 280 tf April 2024 target is published. The modeled range spans both."),
 			v("stage1_isp_sl", (327.0, 330.0, 335.0), vec![raptor()], "Wikipedia: 327 s to 330 s for V3."),
 			v("stage1_isp_vac", (345.0, 350.0, 355.0), vec![raptor()], "Wikipedia: 350 s for V3."),
 			v("stage2_dry_mass", (85_000.0, 100_000.0, 150_000.0), vec![ss(), est("Block 2 was about 85 t; V3 is not published")], "Not published for V3."),
 			v("stage2_prop_mass", (1_500_000.0, 1_600_000.0, 1_700_000.0), vec![ss()], "1 500 t (Block 2) to 1 600 t (SpaceX figure relayed by press). The high end is a small allowance."),
-			v("stage2_thrust_vac", (15_400_000.0, 15_890_000.0, 17_750_000.0), vec![raptor(), ss(), spacex_ship()], "Derived from per-engine figures. Wikipedia's ship page (read November 2026) gives the ship three sea-level Raptors and three vacuum Raptors; its Raptor page gives SpaceX's May 2026 V3 flight-engine figures of 250 tf (2 452 kN) at sea level and 275 tf (2 697 kN) in vacuum. Three sea-level engines scaled to vacuum by 350/330 s plus three vacuum engines is 15.89 MN, the likely value. The high end, 17.75 MN, is the same six engines at SpaceX's April 2024 targets (280 tf and 306 tf); the low end allows for a lower vacuum gain of the sea-level engines. The ship page also says thrust rises 'up to 26.48 MN with the Block 3 vehicle', but six engines at even the 2024 targets reach only 17.75 MN, so that figure cannot be the six-engine ship's and is not used. A search summary of SpaceX's own page gave 1 614 tf (15.83 MN), close to the derived value; the page itself could not be read."),
+			v("stage2_thrust_vac", (15_400_000.0, 15_890_000.0, 17_750_000.0), vec![raptor(), flight_engines(), raptor_targets(), ship_plan(), spacex_ship()], "Estimated vacuum thrust of the flown six-engine configuration. The May 2026 figures of 250 tf and 275 tf are unverified at the original per-engine source. Assuming 350/330 s to scale the sea-level engines to vacuum gives 15.89 MN. The documented April 2024 design targets of 280 and 306 tf give 17.74 MN by the same calculation. The separate 26.48 MN initial-thrust figure was for a nine-engine design in the April presentation. The indexed SpaceX vehicle page gives 1,614 tf (15.83 MN), without specifying the vacuum condition."),
 			v("stage2_isp_sl", (327.0, 330.0, 335.0), vec![raptor()], "Not used: the ship ignites in near-vacuum."),
 			v("stage2_isp_vac", (350.0, 365.0, 380.0), vec![raptor(), est("average of three sea-level Raptors (about 350 s) and three vacuum Raptors (about 380 s, recalled from public data, not re-checked)")], "Average for six engines."),
 			v("vertical_rise_time", (4.0, 8.0, 12.0), vec![Source::note("Tuned by this engine so that the simulated flight reaches orbit; not a published figure")], "Seconds of straight-up climb in the steering plan."),
@@ -576,7 +594,7 @@ pub fn starship_v3() -> VehiclePreset {
 			v("diameter", (9.0, 9.0, 9.0), vec![sh()], "Both stages are 9 m wide."),
 			v("drag_coefficient", (0.25, 0.35, 0.50), vec![Source::note("Modelling estimate for a blunt-nosed cylinder; not published")], "How much the air resists the rocket (the drag coefficient)."),
 			v("propellant_at_staging", (300_000.0, 600_000.0, 900_000.0), vec![est("not published. Thirty-three engines at full thrust burn about 25 to 28 t/s (80.9 to 90.6 MN at sea level over g0 times 330 s), so a 139 s burn at full thrust would use about 3 470 to 3 890 t against the 3 650 t loaded: that alone says neither that propellant was left nor how much. The range rests on what a return needs: the boostback (about 36 s by roughly 13 engines) about 350 t and the landing burn about 100 t, so a booster that flew back, as Flight 15's did, kept at least about 450 t; the low end of 300 t is below that and stands for a booster that could not have returned")], "Propellant left in the booster when the ship separates. A weak estimate."),
-			v("engine_thrust_sl", (2_452_000.0, 2_600_000.0, 2_746_000.0), vec![raptor(), nse()], "One Raptor 3 at sea level. Wikipedia's Raptor page (read November 2026) gives 250 tf (2 452 kN) as SpaceX's May 2026 specification for the V3 flight engine and 280 tf (2 746 kN) as SpaceX's April 2024 target: the likely value lies between the specification and the target, and the range spans both."),
+			v("engine_thrust_sl", (2_452_000.0, 2_600_000.0, 2_746_000.0), vec![raptor(), raptor_targets(), nse()], "One Raptor 3 at sea level. The April 2024 slide gives 280 tf as a target. The flown engine's reported 250 tf remains unverified at the original source. This range is an estimate."),
 			v("engine_min_throttle", (0.30, 0.40, 0.50), vec![est("lowest throttle setting is not published")], "Lowest thrust as a fraction of full thrust."),
 			v("boostback_engines", (13.0, 13.0, 32.0), vec![f15(), est("13 is the number the engine's 36 s burn is consistent with; Flight 15 relit 32 of 33, so the range now reaches 32")], "Engines lit for the boostback burn. Wikipedia's Flight 15 timeline: \"32 of 33 engines re-lit\" in the boostback; the likely value stays at 13, the figure a 36 s burn fits, and a burn on many more engines would be shorter and harder, so the high end is a bound on what flew, not a typical value."),
 			v("landing_engines_max", (13.0, 13.0, 13.0), vec![f15()], "Flight 15: 13 engines lit for the landing burn."),

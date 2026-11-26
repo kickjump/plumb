@@ -173,11 +173,7 @@ fn an_orbit_never_costs_less_speed_than_energy_allows() {
 		0.0,
 		"no payload at all gets there",
 	);
-	// The summary names the route and the losses it counts: a climb to the parking orbit, the two
-	// burns, and the (zero) losses entered.
-	assert!(f.summary.contains("parking orbit"), "{}", f.summary);
-	assert!(f.summary.contains("two burns"), "{}", f.summary);
-	assert!(f.summary.contains("0 km/s of losses"), "{}", f.summary);
+	assert!(f.summary.contains("lossless flight"), "{}", f.summary);
 
 	// The rule: whatever losses are entered, the requirement is the larger of the two-burn estimate
 	// and the energy bound, so it is never below the bound. (This rocket's 2.7 km/s reaches none of
@@ -498,10 +494,13 @@ fn a_record_is_never_faster_than_the_ceiling_taken_from_it() {
 		}
 	}
 
-	// Beyond the allowance, faster than the record breaks: 1 500 m in 202 s is 2 % up on the
+	// Beyond the allowance, a faster claim remains undecided without a verified cap: 1 500 m in 202 s is 2 % up on the
 	// record, and the marathon in 7 000 s is 3 % up.
-	assert_eq!(straight_run(1_500.0, 202.0, 2).verdict, Verdict::Breaks);
-	assert_eq!(straight_run(42_195.0, 7_000.0, 2).verdict, Verdict::Breaks);
+	assert_eq!(straight_run(1_500.0, 202.0, 2).verdict, Verdict::CantTell);
+	assert_eq!(
+		straight_run(42_195.0, 7_000.0, 2).verdict,
+		Verdict::CantTell
+	);
 	assert_eq!(straight_run(1_500.0, 240.0, 2).verdict, Verdict::Holds);
 }
 
@@ -660,6 +659,7 @@ fn sight_from(eye: f64, top: f64, k: f64, distance: f64) -> Finding {
 			("target_height", top),
 			("distance", distance),
 			("refraction_coefficient", k),
+			("refraction_upper_bound", k),
 		]),
 	)
 	.unwrap()
@@ -685,8 +685,8 @@ fn a_sight_distance_is_measured_along_the_ground() {
 		"R·arccos(R / (R + h))",
 	);
 	close(
-		margin(&f, "Distance claimed").available,
-		horizon_arc(40.0e6),
+		margin(&f, "Claimed distance").available,
+		horizon_arc(40.0e6) + horizon_arc(110.0),
 		1e-6,
 		"the verdict uses that limit",
 	);
@@ -798,14 +798,14 @@ fn check_sight_hidden(eye: f64, top: f64, k: f64, limit: f64, own: f64) {
 		);
 	}
 	// Beyond the limit no ray reaches the top, so nothing of it shows. The verdict only breaks
-	// once the claim is past the reach at the strongest plausible bending of light as well.
+	// once the claim is past the reach with the favourable heights and stated refraction bound.
 	let beyond = sight_from(eye, top, k, limit * (1.0 + 1e-6));
 	assert!(
 		!beyond.verdict.is_consistent(),
 		"{what}: {}",
 		beyond.summary
 	);
-	let strongest = horizon_distance(eye, 0.2) + horizon_distance(top, 0.2);
+	let strongest = horizon_distance(eye.max(1.9), k) + horizon_distance(top.max(110.0), k);
 	let out_of_sight = sight_from(eye, top, k, strongest * (1.0 + 1e-6));
 	assert_eq!(
 		out_of_sight.verdict,

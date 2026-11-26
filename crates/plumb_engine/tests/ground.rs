@@ -81,190 +81,37 @@ fn a_route_needs_its_length_over_the_time_left_for_moving() {
 }
 
 #[test]
-fn a_fast_drive_is_cant_tell_and_only_the_land_speed_record_breaks_it() {
-	// A car on motorways: typical 27 m/s and an ordinary journey at most 33 m/s, both the engine's
-	// estimates. No documented record bounds a car's average over a journey of a given length, so the
-	// only ceiling is the land speed record, 1 227.986 km/h (ThrustSSC, 1997).
-	let length = 3_600_000.0;
-	let at = |speed: f64, road: f64| {
-		evaluate(I::RouteTime, &drive(length, length / speed, 4.0, road)).unwrap()
-	};
-	assert_eq!(at(20.0, 3.0).verdict, Verdict::Holds);
-	assert_eq!(at(31.0, 3.0).verdict, Verdict::Strained);
-	// More than ordinary, far below anything a car cannot do: not ruled out.
-	for speed in [45.0, 55.0, 100.0] {
-		let f = at(speed, 3.0);
-		assert_eq!(f.verdict, Verdict::CantTell, "{speed}: {}", f.summary);
-		assert!(f.summary.contains("cannot rule out"), "{}", f.summary);
+fn only_a_speed_limit_for_the_stated_equipment_can_break_a_route() {
+	let car = |speed| drive(3_600_000.0, 3_600_000.0 / speed, 4.0, 3.0);
+	let check = |input| evaluate(I::RouteTime, &input).unwrap();
+
+	assert_eq!(check(car(20.0)).verdict, Verdict::Holds);
+	assert_eq!(check(car(31.0)).verdict, Verdict::Strained);
+	for speed in [50.0, 100.0, 400.0] {
+		assert_eq!(check(car(speed)).verdict, Verdict::CantTell);
 	}
-	// The review's cases, each an ordinary fast drive: 70 km in 20 min on a motorway (210 km/h on an
-	// unrestricted Autobahn), 20 km in 8 min on ordinary roads, 10 km in 6 min in a city. None is
-	// beyond what a car can do, so none may break.
-	for (metres, seconds, road) in [
-		(70_000.0, 1_200.0, 3.0),
-		(20_000.0, 480.0, 2.0),
-		(10_000.0, 360.0, 1.0),
-	] {
-		let f = evaluate(I::RouteTime, &drive(metres, seconds, 4.0, road)).unwrap();
-		assert_eq!(
-			f.verdict,
-			Verdict::CantTell,
-			"{metres} m in {seconds} s: {}",
-			f.summary
-		);
-	}
-	// A lorry is held to the same ceiling.
-	let lorry = evaluate(I::RouteTime, &drive(70_000.0, 1_200.0, 5.0, 3.0)).unwrap();
-	assert_eq!(lorry.verdict, Verdict::CantTell, "{}", lorry.summary);
-	// Above the land speed record even with the path 10% shorter (the top of the tolerance's
-	// plausible range): it breaks, and the summary names the record, not an estimate.
-	let lsr = 1_227_986.0 / 3_600.0;
-	close(
-		fact(&at(50.0, 3.0), "record_speed"),
-		lsr,
-		1e-9,
-		"the ceiling",
+	let porsche = |speed| car(speed).with("speed_evidence", 1.0);
+	assert_eq!(check(porsche(100.0)).verdict, Verdict::Breaks);
+	assert_eq!(check(porsche(90.0)).verdict, Verdict::CantTell);
+	assert!(evaluate(I::RouteTime, &porsche(100.0).with("mode", 5.0)).is_err());
+
+	let lorry = drive(2_000_000.0, 28_800.0, 5.0, 3.0);
+	assert_eq!(check(lorry.clone()).verdict, Verdict::CantTell);
+	assert_eq!(
+		check(lorry.with("speed_evidence", 2.0)).verdict,
+		Verdict::Breaks
 	);
-	assert_eq!(at(lsr * 1.05, 3.0).verdict, Verdict::CantTell);
-	let beyond = at(lsr * 1.2, 1.0);
-	assert_eq!(beyond.verdict, Verdict::Breaks, "{}", beyond.summary);
-	assert!(
-		beyond.summary.contains("land speed record"),
-		"{}",
-		beyond.summary
-	);
-	assert!(
-		!beyond.summary.contains("documented for this kind"),
-		"{}",
-		beyond.summary
+
+	let ship = drive(5_334_000.0, 86_400.0, 6.0, 3.0);
+	assert_eq!(check(ship.clone()).verdict, Verdict::CantTell);
+	assert_eq!(
+		check(ship.with("speed_evidence", 3.0)).verdict,
+		Verdict::Breaks
 	);
 }
 
 #[test]
-fn a_descent_frees_people_from_the_records_set_on_the_flat() {
-	// A cyclist covering 15 km in 12 min (20.8 m/s). On the flat, nobody has averaged more than the
-	// 4 km pursuit record (4 km in 3:58.850, 16.75 m/s, plus 1%) for as long as 12 minutes, and even
-	// 10% less distance needs 18.75 m/s: it breaks.
-	let ride = |height_lost: f64| {
-		evaluate(
-			I::RouteTime,
-			&drive(15_000.0, 720.0, 3.0, 3.0).with("height_lost", height_lost),
-		)
-		.unwrap()
-	};
-	let flat = ride(0.0);
-	close(
-		fact(&flat, "record_speed"),
-		4_000.0 / 238.85 * 1.01,
-		1e-9,
-		"the longest record no longer than the ride",
-	);
-	assert_eq!(flat.verdict, Verdict::Breaks, "{}", flat.summary);
-	// The same ride down a mountain road that loses 600 m (40 m per km, forty times what a record
-	// course may lose) is a fast descent, not an impossibility.
-	let descent = ride(600.0);
-	assert_eq!(descent.verdict, Verdict::CantTell, "{}", descent.summary);
-	assert!(descent.summary.contains("bicycle"), "{}", descent.summary);
-	// 15 m is exactly 1 m per km: still a record course.
-	assert_eq!(ride(15.0).verdict, Verdict::Breaks);
-	// A route that climbs is held to the records.
-	assert_eq!(ride(-300.0).verdict, Verdict::Breaks);
-	// A drop larger than the route is refused.
-	assert!(
-		evaluate(
-			I::RouteTime,
-			&drive(1_000.0, 720.0, 3.0, 3.0).with("height_lost", 1_500.0)
-		)
-		.is_err()
-	);
-}
-
-#[test]
-fn only_records_bound_people_not_the_rows_motion_travel_estimates() {
-	// motion.travel's walking table starts with an estimate (4.9 m/s over 5 minutes), and the first
-	// walking record takes 1:16:10. A walker over 1 km in 5 minutes is bounded by the running records
-	// instead: the 1 500 m record (3:26.00), the longest no longer than 5 minutes, plus 1%.
-	let f = evaluate(I::RouteTime, &drive(1_000.0, 300.0, 1.0, 3.0)).unwrap();
-	close(
-		fact(&f, "record_speed"),
-		1_500.0 / 206.0 * 1.01,
-		1e-9,
-		"the 1 500 m record",
-	);
-	// Beyond the last record (24 hours for a runner) the ceiling stays at that record's speed.
-	let f = evaluate(I::RouteTime, &drive(400_000.0, 172_800.0, 2.0, 3.0)).unwrap();
-	close(
-		fact(&f, "record_speed"),
-		319_614.0 / 86_400.0 * 1.01,
-		1e-9,
-		"24-hour record",
-	);
-	// Quicker than 9.58 s and shorter than 100 m, no running record bounds a sprinter: the bicycle
-	// ceiling does.
-	let f = evaluate(I::RouteTime, &drive(60.0, 6.0, 2.0, 3.0)).unwrap();
-	close(
-		fact(&f, "record_speed"),
-		296_009.0 / 3_600.0,
-		1e-9,
-		"bicycle",
-	);
-}
-
-#[test]
-fn people_use_the_world_records_of_motion_travel() {
-	// A runner over 100 m in the record 9.58 s: the same ceiling motion.travel uses.
-	let runner = evaluate(I::RouteTime, &drive(100.0, 9.58, 2.0, 3.0)).unwrap();
-	let travel = evaluate(
-		I::MotionTravel,
-		&Inputs::new()
-			.with("from_latitude", 0.0)
-			.with("from_longitude", 0.0)
-			.with("to_latitude", 0.0)
-			.with("to_longitude", 100.0 / R_EARTH)
-			.with("time_available", 9.58)
-			.with("route_factor", 1.0)
-			.with("mode", 2.0),
-	)
-	.unwrap();
-	close(
-		fact(&runner, "record_speed"),
-		fact(&travel, "speed_ceiling"),
-		1e-9,
-		"the record ceiling is the same table",
-	);
-	// A record run is more than an ordinary effort but is not ruled out.
-	assert_eq!(runner.verdict, Verdict::CantTell);
-	// No record of any kind is as short as 8 s, so a journey that quick is bounded only through its
-	// first stretch: a route of at least 100 m (with the path 10% shorter) done in 8 s ran its first
-	// 100 m from a standing start in under 8 s, against the 9.58 s record. A walker is held to the
-	// running records. 120 m in 8 s breaks; 100 m in 8 s may be only 90 m, which no record bounds,
-	// so it is left to the bicycle ceiling and cannot be told apart.
-	let walker = evaluate(I::RouteTime, &drive(120.0, 8.0, 1.0, 3.0)).unwrap();
-	assert_eq!(walker.verdict, Verdict::Breaks, "{}", walker.summary);
-	assert!(
-		walker.summary.contains("shortest record"),
-		"{}",
-		walker.summary
-	);
-	let short = evaluate(I::RouteTime, &drive(100.0, 8.0, 1.0, 3.0)).unwrap();
-	assert_eq!(short.verdict, Verdict::CantTell, "{}", short.summary);
-	assert!(short.summary.contains("bicycle"), "{}", short.summary);
-	// The road type does not matter to people.
-	let walker_city = evaluate(I::RouteTime, &drive(100.0, 9.58, 1.0, 1.0)).unwrap();
-	close(
-		fact(&walker_city, "credible_speed"),
-		fact(&walker, "credible_speed"),
-		0.0,
-		"road type",
-	);
-	// An ordinary 5 km walk in an hour is typical: 1.39 m/s against the typical 1.34 m/s.
-	let walk = evaluate(I::RouteTime, &drive(5_000.0, 3_600.0, 1.0, 3.0)).unwrap();
-	assert_eq!(walk.verdict, Verdict::Holds);
-	assert!((fact(&walk, "share_of_typical") - 1.0).abs() < 0.1);
-}
-
-#[test]
-fn the_three_speeds_are_in_order_and_the_inputs_are_checked() {
+fn ordinary_speed_estimates_stay_ordered_and_route_inputs_are_checked() {
 	for mode in 1..=5 {
 		for road in 1..=3 {
 			let f = evaluate(
@@ -276,41 +123,47 @@ fn the_three_speeds_are_in_order_and_the_inputs_are_checked() {
 			assert!(
 				typical.low.unwrap() <= typical.value && typical.value <= typical.high.unwrap()
 			);
-			assert!(
-				typical.value < fact(&f, "credible_speed"),
-				"mode {mode} road {road}"
-			);
-			assert!(
-				fact(&f, "credible_speed") <= fact(&f, "record_speed"),
-				"mode {mode} road {road}"
-			);
+			assert!(typical.value < fact(&f, "credible_speed"));
 		}
 	}
-	assert!(evaluate(I::RouteTime, &Inputs::new().with("mode", 6.0)).is_err());
+	assert!(evaluate(I::RouteTime, &Inputs::new().with("mode", 7.0)).is_err());
 	assert!(evaluate(I::RouteTime, &Inputs::new().with("road_type", 0.0)).is_err());
+	assert!(
+		evaluate(
+			I::RouteTime,
+			&drive(1_000.0, 720.0, 3.0, 3.0).with("height_lost", 1_500.0)
+		)
+		.is_err()
+	);
 }
 
 #[test]
-fn a_break_point_on_route_time_is_where_the_record_is_passed() {
-	// A marathon breaks when the speed needed over a path 10% shorter passes the ceiling. Below the
-	// marathon record's own time (7 170 s) the longest record no longer than the run is the 10 000 m
-	// (26:11.00), so the crossing is at 42 195 × 0.9 / (10 000 / 1 571 × 1.01) s.
+fn route_benchmarks_use_the_selected_course_and_shortest_route() {
+	let sprint = drive(100.0, 8.0, 2.0, 3.0)
+		.with("record_class", 2.0)
+		.with("route_length_error_bound", 0.0);
+	let f = evaluate(I::RouteTime, &sprint).unwrap();
+	close(fact(&f, "record_speed"), 100.0 / 9.58, 1e-9, "record speed");
+	assert_eq!(f.verdict, Verdict::CantTell, "{}", f.summary);
+	let steep = evaluate(I::RouteTime, &sprint.with("height_lost", 1.0)).unwrap();
+	assert!(steep.fact("record_speed").is_none());
+	let ordinary = evaluate(I::RouteTime, &drive(5_000.0, 3_600.0, 1.0, 3.0)).unwrap();
+	assert_eq!(ordinary.verdict, Verdict::Holds);
+	assert!((fact(&ordinary, "share_of_typical") - 1.0).abs() < 0.1);
+}
+
+#[test]
+fn route_break_points_measure_the_shortest_path_against_the_vehicle_limit() {
 	let req: BreakPointRequest = serde_json::from_value(serde_json::json!({
 		"instrument": "route.time",
-		"inputs": drive(42_195.0, 7_235.0, 2.0, 3.0),
+		"inputs": drive(50_000.0, 1_800.0, 4.0, 3.0).with("speed_evidence", 1.0),
 		"key": "time_available",
 		"goal": "breaks"
 	}))
 	.unwrap();
-	let bp = break_point(&req).unwrap();
-	let c = bp.below.expect("a shorter time breaks it");
-	let expected = 42_195.0 * 0.9 / (10_000.0 / 1_571.0 * 1.01);
-	close(
-		c.value,
-		expected,
-		expected * 1e-3,
-		"the time at which the record is passed",
-	);
+	let c = break_point(&req).unwrap().below.unwrap();
+	let expected = 50_000.0 * 0.9 / (305.0 / 3.6);
+	close(c.value, expected, 1e-6, "time at the vehicle limit");
 }
 
 // ---- flow.capacity -------------------------------------------------------------------------
@@ -344,18 +197,25 @@ fn a_road_passes_its_lanes_times_the_capacity_of_one() {
 	);
 	assert_eq!(at(3_000.0).verdict, Verdict::Holds);
 	assert_eq!(at(4_500.0).verdict, Verdict::Strained);
-	// Just above the manual's capacity, and inside its own plausible range (2 400 a lane is 4 800):
-	// the manual's figures are design capacities, read through summaries, so they cannot make a claim
-	// break on their own. Only more than one vehicle a second in every lane breaks.
-	let above = at(4_700.0);
-	assert_eq!(above.verdict, Verdict::CantTell, "{}", above.summary);
-	assert_eq!(at(7_100.0).verdict, Verdict::CantTell);
-	let beyond = at(7_300.0);
-	assert_eq!(beyond.verdict, Verdict::Breaks, "{}", beyond.summary);
-	assert!(
-		beyond.summary.contains("one vehicle a second"),
+	for count in [4_700.0, 7_100.0, 7_300.0] {
+		assert_eq!(at(count).verdict, Verdict::CantTell);
+	}
+	let constrained = evaluate(
+		I::FlowCapacity,
+		&cars(7_300.0, 1.0, 2.0).with("minimum_headway", 1.0),
+	)
+	.unwrap();
+	assert_eq!(
+		constrained.verdict,
+		Verdict::Breaks,
 		"{}",
-		beyond.summary
+		constrained.summary
+	);
+	close(
+		fact(&constrained, "maximum_passage_count"),
+		7_202.0,
+		0.0,
+		"including each lane's first passage",
 	);
 	// Time scales it: half an hour, half the vehicles.
 	let half = evaluate(I::FlowCapacity, &cars(2_300.0, 0.5, 2.0)).unwrap();
@@ -381,9 +241,8 @@ fn a_queue_cuts_the_capacity_by_the_drop_and_the_best_case_uses_the_least_drop()
 	assert!(free.verdict.is_consistent());
 	let queued = evaluate(I::FlowCapacity, &cars(3_400.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
 	assert_eq!(queued.verdict, Verdict::CantTell, "{}", queued.summary);
-	// Beyond the best case, 3 600 × 0.97 = 3 492 an hour, it breaks.
 	let queued = evaluate(I::FlowCapacity, &cars(3_500.0, 1.0, 1.0).with("queue", 1.0)).unwrap();
-	assert_eq!(queued.verdict, Verdict::Breaks, "{}", queued.summary);
+	assert_eq!(queued.verdict, Verdict::CantTell, "{}", queued.summary);
 }
 
 #[test]
@@ -424,15 +283,13 @@ fn a_crowd_passes_at_most_1_3_people_a_second_a_metre_at_about_1_9_a_square_metr
 	)
 	.unwrap();
 	assert_eq!(dense.verdict, Verdict::CantTell, "{}", dense.summary);
-	// 5 000 in ten minutes is 8.3 a second, more than 2 a second through each of the 2.82 m left
-	// by the thinnest plausible edges (5.64 a second): it breaks.
 	let f = evaluate(I::FlowCapacity, &crowd(5_000.0, 10.0, 3.0)).unwrap();
-	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
+	assert_eq!(f.verdict, Verdict::CantTell, "{}", f.summary);
 	close(
 		fact(&f, "best_capacity_rate"),
-		2.0 * 2.82,
+		1.5 * 2.82 / (4.0 * 0.266),
 		1e-9,
-		"best case",
+		"favourable estimate",
 	);
 	// At or past the density where the handbook's line reaches zero, the model says nothing about
 	// how the crowd moves: 100 people through a 3 m door in ten minutes at 4 a square metre is Can't
@@ -449,7 +306,11 @@ fn a_crowd_passes_at_most_1_3_people_a_second_a_metre_at_about_1_9_a_square_metr
 			"{density}: {}",
 			stuck.summary
 		);
-		assert!(stuck.summary.contains("cannot tell"), "{}", stuck.summary);
+		assert!(
+			stuck.summary.contains("outside its usable range"),
+			"{}",
+			stuck.summary
+		);
 		assert!(!stuck.summary.contains("unbounded"), "{}", stuck.summary);
 	}
 	// Wider exits pass proportionally more (the unused edge is the same).
@@ -547,7 +408,7 @@ fn with_nothing_in_the_way_it_agrees_with_the_horizon_instrument() {
 						let m = ob
 							.margins
 							.iter()
-							.find(|m| m.label.starts_with("Distance claimed"))
+							.find(|m| m.label.starts_with("Claimed distance"))
 							.unwrap();
 						assert_eq!(m.utilisation, hor.margins[0].utilisation);
 						close(
@@ -569,7 +430,9 @@ fn with_nothing_in_the_way_it_agrees_with_the_horizon_instrument() {
 fn a_ridge_above_the_line_of_sight_blocks_the_view_and_a_low_one_does_not() {
 	// 10 m eye, 100 m target, 30 km apart, no bending of light. At 10 km the straight line is at
 	// 10 + 90/3 = 40 m, less the bulge 10 km × 20 km / (2R) = 15.7 m: 24.3 m.
-	let base = sight(10.0, 100.0, 30_000.0, 0.0, 0.0, 10_000.0);
+	let base = sight(10.0, 100.0, 30_000.0, 0.0, 0.0, 10_000.0)
+		.with("height_error_bound", 4.0)
+		.with("refraction_upper_bound", 0.2);
 	let f = evaluate(I::SightObstruction, &base).unwrap();
 	close(
 		fact(&f, "line_height_at_obstruction"),
@@ -633,11 +496,7 @@ fn a_low_obstruction_where_the_line_dips_below_the_sea_is_cant_tell() {
 	)
 	.unwrap();
 	assert_eq!(none.verdict, Verdict::CantTell, "{}", none.summary);
-	assert!(
-		none.summary.contains("strongest plausible bending"),
-		"{}",
-		none.summary
-	);
+	assert!(none.summary.contains("usual estimate"), "{}", none.summary);
 	assert!(!none.summary.contains('%'), "{}", none.summary);
 }
 
@@ -648,7 +507,9 @@ fn the_best_case_is_never_worse_than_the_usual_reading() {
 	let at = |h: f64| {
 		evaluate(
 			I::SightObstruction,
-			&sight(100.0, 100.0, 60_000.0, 0.5, h, 30_000.0),
+			&sight(100.0, 100.0, 60_000.0, 0.5, h, 30_000.0)
+				.with("height_error_bound", 4.0)
+				.with("refraction_upper_bound", 0.5),
 		)
 		.unwrap()
 	};

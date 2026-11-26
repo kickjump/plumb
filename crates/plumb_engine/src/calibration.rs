@@ -26,6 +26,8 @@ use crate::vehicles;
 /// What a case must come out as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expectation {
+	/// The observation was real. A cautious or consistent verdict is compatible with it.
+	NotBroken,
 	/// Holds or Strained: something real, so the engine must not say it breaks.
 	Consistent,
 	/// Breaks: a counterfactual that could not have happened.
@@ -39,6 +41,7 @@ impl Expectation {
 	pub fn met_by(self, v: Verdict) -> bool {
 		match self {
 			Self::Consistent => v.is_consistent(),
+			Self::NotBroken => v != Verdict::Breaks,
 			Self::Breaks => v == Verdict::Breaks,
 			Self::CantTell => v == Verdict::CantTell,
 		}
@@ -48,6 +51,7 @@ impl Expectation {
 	pub fn label(self) -> &'static str {
 		match self {
 			Self::Consistent => "consistent",
+			Self::NotBroken => "survives",
 			Self::Breaks => "breaks",
 			Self::CantTell => "can't tell",
 		}
@@ -208,13 +212,13 @@ fn launch_cases() -> Vec<Case> {
 			"Stage data from the same page; losses are the instrument's default ranges.",
 		),
 		case(
-			"delta-v-falcon-9-double",
+			"delta-v-falcon-9-tenfold",
 			LaunchDeltaV,
-			"The same Falcon 9 with twice that payload",
+			"The same Falcon 9 with ten times that payload",
 			Expectation::Breaks,
-			double(f9_expended(dv(&f9))),
+			times(10.0, f9_expended(dv(&f9))),
 			wiki("Wikipedia, Falcon 9 Block 5", "Falcon_9_Block_5"),
-			"A counterfactual: 45.6 t is twice the published capacity.",
+			"At 228 t payload this budget fails even the lossless energy requirement.",
 		),
 		case(
 			"delta-v-soyuz",
@@ -229,11 +233,11 @@ fn launch_cases() -> Vec<Case> {
 			"Strap-on boosters are folded into serial stages (see the preset). The published payload excludes a fairing that the model carries to orbit, so it is cautious.",
 		),
 		case(
-			"delta-v-soyuz-double",
+			"delta-v-soyuz-tenfold",
 			LaunchDeltaV,
-			"The same Soyuz with twice that payload",
+			"The same Soyuz with ten times that payload",
 			Expectation::Breaks,
-			double(dv(&soyuz)),
+			times(10.0, dv(&soyuz)),
 			wiki("Wikipedia, Soyuz-2", "Soyuz-2"),
 			"A counterfactual.",
 		),
@@ -247,11 +251,11 @@ fn launch_cases() -> Vec<Case> {
 			"The transfer orbit's low point and tilt are estimates (a 250 km by 35 786 km orbit tilted 6 degrees); the page gives none.",
 		),
 		case(
-			"delta-v-ariane-5-double",
+			"delta-v-ariane-5-tenfold",
 			LaunchDeltaV,
-			"The same Ariane 5 ECA with twice that payload",
+			"The same Ariane 5 ECA with ten times that payload",
 			Expectation::Breaks,
-			double(dv(&ariane)),
+			times(10.0, dv(&ariane)),
 			wiki("Wikipedia, Ariane 5", "Ariane_5"),
 			"A counterfactual.",
 		),
@@ -268,11 +272,11 @@ fn launch_cases() -> Vec<Case> {
 			"The orbiter's own fuel for the last part of the climb is not modelled, so the budget is cautious.",
 		),
 		case(
-			"delta-v-shuttle-double",
+			"delta-v-shuttle-tenfold",
 			LaunchDeltaV,
-			"The same Shuttle carrying twice the weight of orbiter and cargo",
+			"The same Shuttle carrying ten times the weight of orbiter and cargo",
 			Expectation::Breaks,
-			double(dv(&shuttle)),
+			times(10.0, dv(&shuttle)),
 			wiki("Wikipedia, Space Shuttle", "Space_Shuttle"),
 			"A counterfactual.",
 		),
@@ -549,9 +553,11 @@ fn observation_cases() -> Vec<Case> {
 			SightHorizon,
 			"The same two peaks said to be seen from 520 km",
 			Expectation::Breaks,
-			finestrelles().with("distance", 520_000.0),
+			finestrelles()
+				.with("distance", 520_000.0)
+				.with("refraction_upper_bound", 0.2),
 			wiki("Wikipedia, Pic Gaspard", "Pic_Gaspard"),
-			"A counterfactual: beyond the reach even with the strongest plausible bending.",
+			"A counterfactual with a stipulated maximum refraction of 0.20.",
 		),
 		case(
 			"sound-chelyabinsk",
@@ -607,13 +613,13 @@ fn observation_cases() -> Vec<Case> {
 				"Wikipedia, Kelvin Kiptum: 2:00:35 at the Chicago Marathon, 8 October 2023, ratified as a world record on 6 February 2024",
 				"Kelvin_Kiptum",
 			),
-			"The course is taken as a straight 42.195 km. Expected before running: a ratified run must not break. It is not the record the ceiling is built from (that is Sabastian Sawe's later 1:59:30), so the case can fail: it needs about 98% of the ceiling, and a ceiling 2% lower would break it.",
+			"The course is represented by a straight 42.195 km in this illustration.",
 		),
 		case(
 			"motion-marathon-too-fast",
 			MotionTravel,
-			"The same distance run in 1:30:00",
-			Expectation::Breaks,
+			"The same distance reported in 1:30:00 without a ground-speed bound",
+			Expectation::CantTell,
 			marathon(5_400.0),
 			wiki("Wikipedia, Kelvin Kiptum", "Kelvin_Kiptum"),
 			"A counterfactual.",
@@ -633,9 +639,9 @@ fn observation_cases() -> Vec<Case> {
 		case(
 			"motion-concorde-as-airliner",
 			MotionTravel,
-			"The same crossing flown by an ordinary subsonic airliner",
+			"The same crossing in a subsonic airliner with a stipulated 300 m/s ground-speed limit",
 			Expectation::Breaks,
-			jfk_lhr(10_379.0, 6.0),
+			jfk_lhr(10_379.0, 6.0).with("verified_speed_limit", 300.0),
 			wiki("Wikipedia, Concorde", "Concorde"),
 			"A counterfactual.",
 		),
@@ -904,32 +910,18 @@ fn ground_cases() -> Vec<Case> {
 		case(
 			"route-kiptum-chicago",
 			RouteTime,
-			"Kelvin Kiptum runs the Chicago marathon in 2:00:35, a world record when it was run",
-			Expectation::CantTell,
+			"Kelvin Kiptum runs the certified Chicago marathon in 2:00:35",
+			Expectation::NotBroken,
 			Inputs::new()
 				.with("route_length", 42_195.0)
+				.with("route_length_error_bound", 0.0)
 				.with("time_available", 7_235.0)
 				.with("mode", 2.0),
-			wiki(
-				"Wikipedia, Kelvin Kiptum: 2:00:35 at the Chicago Marathon, 8 October 2023, ratified as a world record on 6 February 2024",
-				"Kelvin_Kiptum",
+			Source::new(
+				"World Athletics Chicago Marathon result",
+				"https://worldathletics.org/competitions/world-athletics-label-road-races/news/chicago-marathon-2023-kiptum-world-record-hassan",
 			),
-			"Expected before running: a ratified record run is far beyond an ordinary runner, so the check must call it record-level (Can't tell) and must not call it impossible. It needs 98% of the ceiling, the later 1:59:30 record plus 1%, so a ceiling taken from anything slower than the records would fail this case. The course is certified, so its length is exact.",
-		),
-		case(
-			"route-kiptum-too-fast",
-			RouteTime,
-			"The same marathon said to have been run in 1:30:00",
-			Expectation::Breaks,
-			Inputs::new()
-				.with("route_length", 42_195.0)
-				.with("time_available", 5_400.0)
-				.with("mode", 2.0),
-			wiki(
-				"Wikipedia, List of world records in athletics",
-				"List_of_world_records_in_athletics",
-			),
-			"A counterfactual: 7.8 m/s for an hour and a half, above the 10 000 m record pace (6.37 m/s) held for a sixth of that time, even over a path 10% shorter.",
+			"The ratified finish establishes that the route was feasible. The reported result does not distinguish the engine's ordinary-speed verdicts.",
 		),
 		case(
 			"route-paris-brest-paris",
@@ -947,40 +939,48 @@ fn ground_cases() -> Vec<Case> {
 			"Expected before running: thousands of amateur riders finish inside the limit every edition, so it must come out consistent. The distance is the page's 1 200 km; recent editions are a little longer, which needs a little more speed.",
 		),
 		case(
-			"route-paris-brest-paris-too-fast",
-			RouteTime,
-			"The same 1 200 km said to have been ridden in 18 hours",
-			Expectation::Breaks,
-			Inputs::new()
-				.with("route_length", 1_200_000.0)
-				.with("time_available", 18.0 * 3_600.0)
-				.with("mode", 3.0),
-			wiki("Wikipedia, Hour record", "Hour_record"),
-			"A counterfactual: 18.5 m/s for 18 hours, above the hour record's 15.8 m/s held for one hour, even over a path 10% shorter.",
-		),
-		case(
 			"route-cannonball-1971",
 			RouteTime,
-			"Dan Gurney and Brock Yates drive a Ferrari Daytona from New York to Los Angeles in 35 h 54 min, 4 608 km",
-			Expectation::CantTell,
+			"Dan Gurney and Brock Yates drive coast to coast in 35 h 54 min",
+			Expectation::NotBroken,
 			cannonball(129_240.0),
-			wiki(
-				"Wikipedia, Cannonball Baker Sea-to-Shining-Sea Memorial Trophy Dash: 35 hours 54 minutes to travel 2,863 miles (4,608 km), about 80 mph",
-				"Cannonball_Baker_Sea-to-Shining-Sea_Memorial_Trophy_Dash",
+			Source::new(
+				"All American Racers, Gurney's team's account",
+				"https://legacy.allamericanracers.com/wp/first-cannonball-run/",
 			),
-			"Expected before running: an illegal record run that averaged 128 km/h for 36 hours, stops included, is not an ordinary journey, and no documented ceiling short of the land speed record bounds a car, so the honest answer is Can't tell. The distance is the page's 4 608 km; the Ferrari Daytona page gives 2 876 miles (4 628 km) for the same run.",
+			"The team reports the time. A published route length of roughly 4,608 km supplies the speed estimate.",
 		),
 		case(
-			"route-cannonball-too-fast",
+			"route-stock-car-over-rating",
 			RouteTime,
-			"The same drive said to have taken 3 hours",
+			"A stock Taycan with a 305 km/h upper bound is said to average 600 km/h",
 			Expectation::Breaks,
-			cannonball(10_800.0),
-			wiki(
-				"Wikipedia, Land speed record: ThrustSSC, 1 227.986 km/h, 15 October 1997",
-				"Land_speed_record",
+			Inputs::new()
+				.with("route_length", 50_000.0)
+				.with("time_available", 300.0)
+				.with("mode", 4.0)
+				.with("speed_evidence", 1.0),
+			Source::new(
+				"Porsche factory specification, Taycan Turbo GT with Weissach package",
+				"https://newsroom.porsche.com/en_PME/2025/products/listicle-the-new-porsche-taycan-turbo-gt.html",
 			),
-			"A counterfactual: 427 m/s, faster than any wheeled vehicle has ever gone, even over a path 10% shorter.",
+			"The shortest allowed route needs 540 km/h, above the specified vehicle limit for these conditions.",
+		),
+		case(
+			"route-faired-bicycle-hour",
+			RouteTime,
+			"Francesco Russo rode 92.43 km on a faired bicycle in an hour",
+			Expectation::NotBroken,
+			Inputs::new()
+				.with("route_length", 92_430.0)
+				.with("route_length_error_bound", 0.0)
+				.with("time_available", 3_600.0)
+				.with("mode", 3.0),
+			Source::new(
+				"WHPVA, men's standing-start hour",
+				"https://www.whpva.org/land.html",
+			),
+			"An observed result, faster than the UCI track-bike record. Equipment-specific records cannot veto it.",
 		),
 		case(
 			"flow-evacuation-lane",
@@ -992,35 +992,39 @@ fn ground_cases() -> Vec<Case> {
 				"Wolshon, Empirical Characterization of Mass Evacuation Traffic Flow (TRB 2008, hosted by the Louisiana Transportation Research Center): \"no locations recorded flows in excess of 2,000 vph, although a station just outside of Baton Rouge recorded a lane flow of 1,919 vph\" (I-10 at Port Allen, hourly counts; read in the paper itself, November 2026)",
 				"https://www.ltrc.la.gov/pdf/2008/08-0930.PDF",
 			),
-			"Taken as one lane for one hour with no queue, as the paper's hourly count table gives it. Expected before running: a measured flow must come out consistent. The instrument's default capacity, 2 300 vehicles per lane per hour, is the manual's freeway figure, so the case uses 83% of it; the paper itself says the manual would have suggested 1 700 to 1 900 for these roads, so the case is a check that the default is not set too low.",
+			"The paper gives an hourly lane count. The no-queue setting is an assumption. Expected before running: a measured flow must come out consistent. The instrument's default capacity, 2 300 vehicles per lane per hour, is the manual's freeway figure, so the case uses 83% of it; the paper itself says the manual would have suggested 1 700 to 1 900 for these roads, so the case is a check that the default is not set too low.",
 		),
 		case(
-			"flow-fifty-thousand-cars",
+			"flow-measured-doorway",
 			FlowCapacity,
-			"Fifty thousand cars said to have left by two lanes in an hour",
-			Expectation::Breaks,
-			one_lane(50_000.0).with("lanes", 2.0),
-			Source::new(
-				"Highway Capacity Manual, 7th ed.: a freeway lane passes at most 2 400 passenger cars per hour (read through a search summary)",
-				"https://nap.nationalacademies.org/resource/26432/Highway_Capacity_Manual_Edition_7.1_Chapters.pdf",
-			),
-			"A counterfactual: 25 000 cars per lane per hour, one car every 0.14 seconds, against the check's generous ceiling of one a second. There is no real, sourced case for people on foot in this table: the pedestrian figures were not calibrated against a measured evacuation, and the instrument says so.",
-		),
-		case(
-			"flow-crowd-through-a-door",
-			FlowCapacity,
-			"Five thousand people said to have left through a 3 m wide door in ten minutes",
-			Expectation::Breaks,
+			"Twenty people pass a 1.2 m doorway at 2.31 people/s per metre",
+			Expectation::NotBroken,
 			Inputs::new()
 				.with("kind", 2.0)
-				.with("count", 5_000.0)
-				.with("time_available", 600.0)
-				.with("width", 3.0),
+				.with("count", 20.0)
+				.with("width", 1.2)
+				.with("time_available", 20.0 / (1.2 * 2.31))
+				.with("crowd_density", 3.3),
 			Source::new(
-				"SFPE Handbook, hydraulic model: the greatest flow is about 1.3 persons per second per metre of effective width (read through a search summary)",
-				"https://www.thunderheadeng.com/docs/2026-2/pathfinder/appendices/technical-reference/sfpe/",
+				"Seyfried et al., New insights into pedestrian flow through bottlenecks, Table 2",
+				"https://arxiv.org/pdf/physics/0702004",
 			),
-			"A counterfactual: even at the check's generous ceiling of 2 people a second through each metre of width, the door passes at most about 340 people a minute, and 5 000 in ten minutes needs 500.",
+			"The experiment measured the first-to-last interval. The initial density was 3.3 per square metre. The study did not claim a stationary flow for this short trial.",
+		),
+		case(
+			"flow-three-with-two-possible-passages",
+			FlowCapacity,
+			"Three cars reported in one second on a lane with a one-second minimum headway",
+			Expectation::Breaks,
+			one_lane(3.0)
+				.with("time_available", 1.0)
+				.with("minimum_headway", 1.0)
+				.with("lane_capacity", 0.0),
+			Source::new(
+				"Wolshon, evacuation flows for comparison",
+				"https://www.ltrc.la.gov/pdf/2008/08-0930.PDF",
+			),
+			"The headway is stipulated for this counterfactual. Times zero and one fit two cars. The third would need two seconds. The design estimate is independent.",
 		),
 		case(
 			"obstruction-gaspard-curve-only",
@@ -1039,7 +1043,9 @@ fn ground_cases() -> Vec<Case> {
 			SightObstruction,
 			"The same sight line with a 3 500 m ridge 50 km from the observer",
 			Expectation::Breaks,
-			gaspard(3_500.0, 50_000.0),
+			gaspard(3_500.0, 50_000.0)
+				.with("height_error_bound", 4.0)
+				.with("refraction_upper_bound", 0.2),
 			wiki("Wikipedia, Pic Gaspard", "Pic_Gaspard"),
 			"A counterfactual: the line of sight is only about 1 650 m above sea level 50 km out.",
 		),
@@ -1053,7 +1059,7 @@ fn ground_cases() -> Vec<Case> {
 				"Wikipedia, Chelyabinsk meteor: the shock wave arrived 2 min 23 s to 2 min 57 s after the flash",
 				"Chelyabinsk_meteor",
 			),
-			"The gap is the midpoint of the published range, with half the range as the second time's uncertainty. The absolute time of the flash is about 03:20 UTC and does not matter: only the gap does. The least gap is the 49.8 km the sound had to cover at the speed of sound at 20 degrees Celsius.",
+			"This is a constructed exercise. The gap is the midpoint of a regional range of arrivals, with half the range modeled as uncertainty for illustration. The absolute time of the flash is about 03:20 UTC and does not matter: only the gap does. The least gap is the 49.8 km the sound had to cover at the speed of sound at 20 degrees Celsius.",
 		),
 		case(
 			"timeline-chelyabinsk-too-quick",

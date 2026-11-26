@@ -37,7 +37,6 @@ use crate::instruments::wikipedia;
 use crate::math::interp;
 use crate::math::ln;
 use crate::unit::Unit;
-use crate::unit::pct;
 
 /// The ceilings are records, which fall: marathon records, for example, have been lowered by about
 /// half a percent at a time. A performance equal to a record is real, and a table can lag behind
@@ -176,6 +175,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 		InputSpec::quantity("route_factor", "How much longer the route is than the straight line", Unit::Ratio, (1.0, 5.0), (1.0, 1.25, 1.6))
 			.help("Roads and paths wind. 1 means perfectly straight; city streets are about 1.25 on average. Aircraft are fixed at 1.05.")
 			.source(Source::new("Boscoe, Henry & Zdeb (2012), The Professional Geographer: circuity of US road networks", "https://www.tandfonline.com/doi/abs/10.1080/00330124.2012.700499")),
+		InputSpec::setting("verified_speed_limit", "Verified top speed for the actual traveller", Unit::MetrePerSecond, (0.0, 1.0e6), 0.0)
+			.help("Zero means unknown. Supply a documented ground-speed upper bound including favourable conditions. Choose the specific mode it applies to."),
 		InputSpec::setting("mode", "How the traveller moved", Unit::Count, (0.0, 7.0), 0.0)
 			.help("0 any (find the slowest that could do it), 1 walking, 2 running, 3 cycling, 4 car, 5 train, 6 airliner, 7 supersonic aircraft."),
 	]);
@@ -187,7 +188,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		inputs,
 		limits: vec![
 			"Real routes are not known: a single route factor stands in for them, and traffic, hills, terrain and closures are ignored.".to_owned(),
-			"Speed ceilings are the best that people have achieved (plus 1%, because records fall and a table can lag behind them) or that vehicles are sold to do; most travellers are far slower, so a result near the ceiling means the claim needs an elite athlete or a record-speed vehicle.".to_owned(),
+			"Reference speeds combine records and estimates. They describe how unusual a journey would be. Only a verified speed bound for the stated traveller can rule it out, using the straight-line distance in the claim's favour.".to_owned(),
 			"Time to reach a station, an airport or a vehicle is only counted if you enter it as time spent not moving.".to_owned(),
 			"Mixed journeys (run, then ride) are not modelled: pick the one kind that does the most of it.".to_owned(),
 			"Acceleration, braking and fatigue beyond the duration-based ceiling are ignored.".to_owned(),
@@ -214,6 +215,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	}
 	let moving = total - lost;
 	let straight = distance(la1, lo1, la2, lo2);
+	let verified = r.v("verified_speed_limit");
+	if verified > 0.0 && mode_code == 0.0 {
+		return Err(EngineError::inconsistent(
+			"a verified speed limit needs a specified travel mode",
+		));
+	}
+	if straight <= 0.0 {
+		return Err(EngineError::inconsistent(
+			"coincident endpoints give no lower bound on journey length",
+		));
+	}
+
 	let sp = spec();
 	let mut b = FindingBuilder::new(InstrumentId::MotionTravel, &sp.claim);
 	b.fact(Fact::new(
@@ -238,7 +251,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		rows.push((m, factor, need, cap, need / cap));
 		b.fact(Fact::new(
 			&format!("utilisation_{}", m.code),
-			&format!("Share of {}'s best speed this journey needs", m.name),
+			&format!("Share of {}'s reference speed this journey needs", m.name),
 			need / cap,
 			Unit::Fraction,
 		));
@@ -258,15 +271,32 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		));
 	};
 	let slowest_ok = rows.iter().find(|row| row.4 <= 1.0).map(|row| row.0.name);
-	b.margin(Margin::new(
-		&format!(
-			"Average speed needed against the best average speed {} has managed over this time",
-			mode.name
-		),
-		need,
-		cap,
-		Unit::MetrePerSecond,
-	));
+	b.margin(
+		Margin::new(
+			&format!(
+				"Average speed needed against the reference speed for {}",
+				mode.name
+			),
+			need,
+			cap,
+			Unit::MetrePerSecond,
+		)
+		.as_estimate(),
+	);
+	if verified > 0.0 {
+		b.margin(Margin::new(
+			"Straight-line speed against verified ground-speed limit",
+			straight / moving,
+			verified,
+			Unit::MetrePerSecond,
+		));
+		b.fact(Fact::new(
+			"verified_speed_limit",
+			"Verified upper bound supplied for the traveller",
+			verified,
+			Unit::MetrePerSecond,
+		));
+	}
 	b.fact(Fact::new(
 		"required_speed",
 		"Average speed the journey needs",
@@ -275,7 +305,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"speed_ceiling",
-		"Best average speed of this kind of traveller over this time",
+		"Reference speed for this kind of traveller over this time",
 		cap,
 		Unit::MetrePerSecond,
 	));
@@ -296,7 +326,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.assume(
 		None,
 		&format!(
-			"The ceiling for {} is {}: {}.",
+			"The reference speed for {} is {}: {}.",
 			mode.name,
 			Unit::MetrePerSecond.show(cap),
 			mode.source
@@ -324,7 +354,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	});
 	b.geometry.rings.push(ring(
 		GeometryRole::Reach,
-		format!("Farthest {} could get in the time", mode.name),
+		format!("Reach at the reference speed for {}", mode.name),
 		la1,
 		lo1,
 		cap * moving / factor,
@@ -349,35 +379,29 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		match (verdict, any) {
 			(Verdict::Holds | Verdict::Strained, true) => {
 				format!(
-					"{base}; the slowest kind of traveller that could manage it is {}.",
+					"{base}. The slowest mode whose reference speed fits is {}.",
 					slowest_ok.unwrap_or(mode.name)
 				)
 			}
 			(Verdict::Holds | Verdict::Strained, false) => {
 				format!(
-					"{base}, which is {} of the best {} has managed over that time{}.",
-					pct(util),
-					mode.name,
-					if verdict == Verdict::Strained {
-						", so only a record-level effort would do"
-					} else {
-						""
-					}
+					"{base}. This fits the reference speed of {} for {}.",
+					Unit::MetrePerSecond.show(cap),
+					mode.name
 				)
 			}
-			(Verdict::Breaks, true) => {
-				format!("{base}: faster than even the fastest kind of traveller modelled.")
-			}
-			(Verdict::Breaks, false) => {
+			(Verdict::Breaks, _) => {
 				format!(
-					"{base}, but the best {} has managed over that time is {}: the journey needs {} of that.",
-					mode.name,
-					Unit::MetrePerSecond.show(cap),
-					pct(util)
+					"{base}. Even the straight-line speed exceeds the verified limit of {}.",
+					Unit::MetrePerSecond.show(verified)
 				)
 			}
 			(Verdict::CantTell, _) => {
-				"The journey could not be judged from these values.".to_owned()
+				format!(
+					"{base}. The required average exceeds the reference speed of {} for {}. The reference speed alone cannot rule it out.",
+					Unit::MetrePerSecond.show(cap),
+					mode.name
+				)
 			}
 		}
 	};

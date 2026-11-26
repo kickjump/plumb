@@ -92,22 +92,35 @@ pub fn hidden_height(h_obs: f64, h_target: f64, d: f64, k: f64) -> f64 {
 	r_target / cos(angle) - r_target
 }
 
-/// The margin of a claimed distance against the farthest the top of the object could be seen.
-///
-/// Light bends more in cold, still air than the usual coefficient `k` says, so a claim only breaks
-/// if it is beyond the reach at the top of the plausible range `k_hi` as well. Shared with
-/// `sight.obstruction`, so that with nothing in the way the two instruments cannot disagree.
-pub(crate) fn distance_margin(h_o: f64, h_t: f64, k: f64, k_hi: f64, dist: f64) -> Margin {
-	let reach = horizon_distance(h_o, k) + horizon_distance(h_t, k);
-	let reach_bent = horizon_distance(h_o, k_hi) + horizon_distance(h_t, k_hi);
-	let best_reach = reach.max(reach_bent);
-	Margin::new(
-		"Distance claimed against the farthest the top could be seen",
-		dist,
-		reach,
-		Unit::Kilometre,
-	)
-	.with_best_case(dist * reach / best_reach.max(1e-9), Unit::Kilometre)
+pub(crate) fn refraction_bound(r: &Resolved) -> Result<Option<f64>> {
+	let bound = r.v("refraction_upper_bound");
+	if bound == -1.0 {
+		return Ok(None);
+	}
+	if bound < r.v("refraction_coefficient") {
+		return Err(EngineError::inconsistent(
+			"the refraction upper bound is below the stated coefficient",
+		));
+	}
+	Ok(Some(bound))
+}
+
+pub(crate) fn distance_margin(
+	distance: f64,
+	ordinary_reach: f64,
+	verified_reach: Option<f64>,
+) -> Margin {
+	let limit = verified_reach.filter(|&reach| distance > reach);
+	let label = "Claimed distance against the estimated horizon";
+	if let Some(reach) = limit {
+		return Margin::new(
+			"Claimed distance against the horizon under the stated upper bounds",
+			distance,
+			reach,
+			Unit::Kilometre,
+		);
+	}
+	Margin::new(label, distance, ordinary_reach, Unit::Kilometre).as_estimate()
 }
 
 pub(crate) fn spec() -> InstrumentSpec {
@@ -118,7 +131,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		)
 	};
 	let mut inputs = vec![
-		InputSpec::quantity("observer_height", "Height of the eye above the ground", Unit::Metre, (0.0, 4.0e7), (1.5, 1.7, 1.9))
+		InputSpec::quantity("observer_height", "Height of the eye above sea level", Unit::Metre, (0.0, 4.0e7), (1.5, 1.7, 1.9))
 			.help("How high above sea level the observer's eyes (or camera) are.")
 			.source(Source::note("Typical standing adult eye height")),
 		InputSpec::quantity("target_height", "Height of the top of the object", Unit::Metre, (0.0, 4.0e7), (90.0, 100.0, 110.0))
@@ -126,6 +139,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 			.source(Source::note("Example value")),
 		InputSpec::setting("distance", "Claimed distance to the object", Unit::Kilometre, (0.0, 2.0e7), 30_000.0)
 			.help("How far away, along the ground, the object is said to have been. Use 0 if no distance is claimed."),
+		InputSpec::setting("refraction_upper_bound", "Documented upper bound on refraction", Unit::Ratio, (-1.0, 0.8), -1.0)
+			.help("−1 means unknown. Supply a supported upper bound for this particular sightline. Use zero for confirmed straight rays."),
 		InputSpec::quantity("refraction_coefficient", "How much air bends light downward", Unit::Ratio, (-0.5, 0.8), (0.0, 0.13, 0.20))
 			.help("Air is thicker near the ground, so light curves slightly toward the Earth, letting you see a little farther than straight lines allow (refraction). 0.13 is typical; cold air over water can reach 0.2 or more, and a hot surface can push it below zero.")
 			.source(bomford()),
@@ -141,7 +156,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 		inputs,
 		limits: vec![
 			"Buildings, hills, trees and haze are ignored: only the curve of the Earth and the bending of light are modelled. Real sight lines are shorter whenever anything else is in the way.".to_owned(),
-			"The bending of light is a single average coefficient; real air has layers and can bend light much more (mirages, ducting) or less.".to_owned(),
+			"The bending of light is a single average coefficient. Mirages and ducting can exceed the estimate. A documented upper bound is required to rule out a sighting on curvature grounds.".to_owned(),
 			"The Earth is a sphere; sea level is used throughout, so land heights must be given above sea level.".to_owned(),
 			"Whether something is bright enough or large enough to be noticed at that distance is not modelled.".to_owned(),
 		],
@@ -174,7 +189,20 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let d_t = horizon_distance(h_t, k);
 	let reach = d_o + d_t;
 	let reach_straight = horizon_distance(h_o, 0.0) + horizon_distance(h_t, 0.0);
-	let reach_bent = horizon_distance(h_o, k_hi) + horizon_distance(h_t, k_hi);
+	let bound = refraction_bound(r)?;
+	let favourable_height = |key: &str, shown: f64| {
+		sp.inputs
+			.iter()
+			.find(|input| input.key == key)
+			.map_or(shown, |input| shown.max(input.plausible.high))
+	};
+	let h_o_high = favourable_height("observer_height", h_o);
+	let h_t_high = favourable_height("target_height", h_t);
+	let reach_at = |coefficient: f64| {
+		horizon_distance(h_o_high, coefficient) + horizon_distance(h_t_high, coefficient)
+	};
+	let reach_bent = reach_at(bound.unwrap_or(k.max(k_hi)));
+	let verified_reach = bound.map(reach_at);
 
 	let mut b = FindingBuilder::new(InstrumentId::SightHorizon, &sp.claim);
 	let hidden = hidden_height(h_o, h_t, dist, k);
@@ -186,7 +214,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(1.0 - hidden / h_t).clamp(0.0, 1.0)
 	};
 	if dist > 0.0 {
-		b.margin(distance_margin(h_o, h_t, k, k_hi, dist));
+		b.margin(distance_margin(dist, reach, verified_reach));
 		b.fact(Fact::new(
 			"hidden_height",
 			"Height of the object hidden behind the curve at the claimed distance",
@@ -326,18 +354,17 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			}
 			Verdict::Breaks => {
 				format!(
-					"From {} away the whole object would be below the horizon: the farthest its top could be seen is {} (with unusually strong bending of light, {}).",
+					"From {} away the whole object would be below the horizon. The greatest reach with the favourable heights and documented refraction bound is {}.",
 					Unit::Kilometre.show(dist),
-					Unit::Kilometre.show(reach),
 					Unit::Kilometre.show(reach_bent)
 				)
 			}
 			Verdict::CantTell => {
 				format!(
-					"From {} away the top of the object is past the farthest it could be seen with the usual bending of light ({}), but within the farthest with the strongest plausible bending ({}): whether it showed depends on the air on the day, so the check cannot tell.",
+					"From {} away the top lies beyond the usual estimated reach of {}. The favourable heights and bending give {}. The estimate alone cannot settle the sighting.",
 					Unit::Kilometre.show(dist),
 					Unit::Kilometre.show(reach),
-					Unit::Kilometre.show(reach_bent.max(reach))
+					Unit::Kilometre.show(reach_bent)
 				)
 			}
 		}

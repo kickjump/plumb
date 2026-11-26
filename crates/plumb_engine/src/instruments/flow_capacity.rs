@@ -28,21 +28,7 @@
 //!
 //! # The verdict
 //!
-//! The margin compares what the claim needs per second with what the road or exit can pass at the
-//! values given. The best case (used to decide between Breaks and Can't tell) does not rest on the
-//! published capacities, because they are design figures, read through summaries and not in the
-//! manuals themselves, and measured flows can exceed them:
-//!
-//! * for vehicles it takes [`LANE_FLOW_CEILING`], one vehicle a second in every lane, and the
-//!   smallest plausible queue drop;
-//! * for people it takes [`PEOPLE_FLOW_CEILING`], half as much again as the handbook's peak flow
-//!   per metre, whatever the crowd density, and the thinnest plausible unused edge.
-//!
-//! So a claim Breaks only when it needs more than those generous ceilings. A crowd at or above the
-//! density where the handbook's straight line reaches zero ([`jam_density`]) is outside what the line
-//! describes, and the check says Can't tell rather than judging a flow of zero.
-//!
-//! The pedestrian half has not been checked against a real, measured evacuation.
+//! Capacity estimates describe typical flow. A documented headway or count limit can rule it out.
 
 use crate::error::EngineError;
 use crate::error::Result;
@@ -65,15 +51,6 @@ use crate::unit::sig4;
 /// The slope of the fall of walking speed with crowd density, m² per person (SFPE).
 pub const SPEED_DENSITY_SLOPE: f64 = 0.266;
 
-/// The most vehicles a lane is taken to pass in the best case, per second: one a second, 3 600 an
-/// hour, half as much again as the manual's 2 400 for the best freeway lane. The engine's own bound,
-/// not a published figure: the manual's capacities are for design and were not read at the source.
-pub const LANE_FLOW_CEILING: f64 = 1.0;
-
-/// The most people a metre of effective width is taken to pass in the best case, per second: half as
-/// much again as the handbook's peak of about 1.3. The engine's own bound, not a published figure.
-pub const PEOPLE_FLOW_CEILING: f64 = 2.0;
-
 const HCM: &str = "https://nap.nationalacademies.org/resource/26432/Highway_Capacity_Manual_Edition_7.1_Chapters.pdf";
 
 /// Flow of people through one metre of effective width at crowd density `density` (per square
@@ -94,6 +71,8 @@ pub fn jam_density() -> f64 {
 }
 
 pub(crate) fn spec() -> InstrumentSpec {
+	let passage_limit = InputSpec::setting("verified_passage_limit", "Documented maximum count in the time available", Unit::Count, (-1.0, 1.0e9), -1.0)
+		.help("−1 means unknown. Use a documented maximum for the actual opening or road in this interval, allowing favourable conditions. Zero describes a closed opening.");
 	let hcm = || {
 		Source::new(
 			"Highway Capacity Manual 7th ed. (Transportation Research Board): freeway lane capacity 2 250 to 2 400 passenger cars per hour per lane, two-lane highway 1 700 per hour per direction, queue discharge 2 000 to 2 300 per lane, 7% capacity drop in its examples (read through search summaries of the manual and agency guides, not in the manual itself)",
@@ -118,13 +97,15 @@ pub(crate) fn spec() -> InstrumentSpec {
 				.help("The number of vehicles, or of people, said to have passed in the time available."),
 			InputSpec::setting("time_available", "Time available", Unit::Minute, (1.0, 1.0e7), 3600.0)
 				.help("How long they had, from the first passing to the last."),
+			InputSpec::setting("minimum_headway", "Documented minimum time between consecutive passages in a lane", Unit::Second, (0.0, 1.0e7), 0.0)
+				.help("Vehicles only. Zero means unknown. Enter a documented minimum gap that applies throughout this count, even under favourable conditions. The count includes a passage at either end of the measured interval."),
+			passage_limit,
 			InputSpec::setting("lanes", "Number of lanes (vehicles)", Unit::Count, (1.0, 40.0), 2.0)
 				.help("How many lanes carry traffic the same way. Only used for vehicles."),
 			InputSpec::quantity("lane_capacity", "Vehicles one lane can pass (vehicles)", Unit::PerHour, (0.0, 1.0), (1_700.0 / 3600.0, 2_300.0 / 3600.0, 2_400.0 / 3600.0))
-				.help("The most vehicles one lane passes in an hour with no queue. Published figures: 2 400 for a freeway lane at best, 1 700 for one direction of a two-lane road, and for a lane in a city about 900 once the red light's share of each cycle is counted (a signalised lane passes up to 1 900 per hour of green). Only used for vehicles.")
+				.help("Estimated vehicles one lane can pass in an hour without a queue. Design figures reported for freeways and two-lane roads are unchecked against the manual. The city estimate also allows for red lights. Only used for vehicles.")
 				.source(hcm())
-				.source(Source::note("The city figure is the engine's own estimate from the 1 900 per hour of green and a green share of 40 to 55%"))
-				.source(Source::note("The best case does not use this range: it takes one vehicle a second per lane (3 600 an hour), because the manual's figures are for design and were not read at the source")),
+				.source(Source::note("The city figure is the engine's own estimate from the 1 900 per hour of green and a green share of 40 to 55%")),
 			InputSpec::setting("queue", "A queue has formed (vehicles)", Unit::Flag, (0.0, 1.0), 0.0)
 				.help("1 if cars were queuing at the narrowest point, 0 if traffic ran freely. A queue makes the lane pass less than it did before the queue formed. Only used for vehicles."),
 			InputSpec::quantity("capacity_drop", "How much a queue cuts the flow (vehicles)", Unit::Fraction, (0.0, 0.5), (0.03, 0.07, 0.15))
@@ -134,7 +115,7 @@ pub(crate) fn spec() -> InstrumentSpec {
 			InputSpec::setting("width", "Width of the gate or exit (people)", Unit::Metre, (0.3, 100.0), 3.0)
 				.help("The clear width people pass through, wall to wall. Only used for people."),
 			InputSpec::quantity("crowd_density", "How crowded it is (people)", Unit::PerSquareMetre, (0.05, 10.0), (1.0, 1.9, 3.0))
-				.help("People per square metre in the crowd at the exit. Flow is greatest at about 1.9; a denser crowd moves slower, and at about 3.8 it stops. Only used for people.")
+				.help("People per square metre in the crowd at the exit. Flow is greatest at about 1.9; the handbook estimate declines to zero at about 3.8. Its dense-crowd predictions are unchecked. Only used for people.")
 				.source(sfpe()),
 			InputSpec::quantity("free_walking_speed", "Walking speed with no crowd (people)", Unit::MetrePerSecond, (0.2, 3.0), (1.1, 1.38, 1.5))
 				.help("How fast people walk when nothing slows them (k in the model). Only used for people.")
@@ -149,8 +130,9 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"A queue is a yes or a no: how long it was, and how the flow changed as it formed and cleared, is not modelled. Nor is a bottleneck further along that the road could not clear.".to_owned(),
 			"For people the model is steady flow of a single crowd of ordinary adults through a level opening; stairs, ramps, children, people with limited mobility, panic and crowd crushes are not modelled, and a crowd near the stopping density is not safe even where it moves.".to_owned(),
 			"Vehicles are counted as ordinary cars; heavy vehicles, buses and motorbikes change the capacity.".to_owned(),
-			"The figures are published for design, not measured on the day: they are read through search summaries and not checked against the manuals themselves. So the best case, which alone can make a claim Break, uses the engine's own wider ceilings: one vehicle a second per lane, and 2 people a second per metre of width.".to_owned(),
-			"The pedestrian half has not been checked against a real, measured evacuation; the vehicle half only against one lane's measured flow in a hurricane evacuation.".to_owned(),
+			"The design figures estimate typical flow. A documented minimum headway or passage limit for the actual site can establish a maximum count, even where there is no design estimate.".to_owned(),
+			"The handbook design figures for vehicles and pedestrians have been read through secondary sources and remain unchecked against the handbooks.".to_owned(),
+			"Compared with measured freeway evacuation and experimental doorway flows. The documented passage-limit comparison has not been checked against a real site with an independently established hard limit.".to_owned(),
 		],
 		formulas: vec![
 			Formula::new("capacity = lanes × lane capacity × (1 − drop if a queue has formed)", "Vehicles per hour a road passes", Source::new("Highway Capacity Manual, 7th ed.", HCM)),
@@ -169,6 +151,28 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			"the kind must be 1 (vehicles) or 2 (people on foot)",
 		));
 	}
+	let headway = r.v("minimum_headway");
+	let total_limit = r.v("verified_passage_limit");
+	if r.was_rounded("verified_passage_limit") {
+		return Err(EngineError::inconsistent(
+			"choose −1 for an unknown passage limit or enter a whole nonnegative count",
+		));
+	}
+	if kind == 2 && headway > 0.0 {
+		return Err(EngineError::inconsistent(
+			"lane headway applies only to vehicles",
+		));
+	}
+	let headway_limit = (headway > 0.0).then(|| {
+		// Each lane can contribute a passage at the start, then one per full headway.
+		let gaps = time / headway;
+		(r.v("lanes") * (1.0 + (gaps + 4.0 * f64::EPSILON * gaps).floor())).min(1e9)
+	});
+	let passage_limit = match (total_limit >= 0.0, headway_limit) {
+		(true, Some(limit)) => Some(total_limit.min(limit)),
+		(true, None) => Some(total_limit),
+		(false, limit) => limit,
+	};
 	let required = count / time;
 	let r_density = r.v("crowd_density");
 	let sp = spec();
@@ -185,7 +189,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		let factor = if queue { 1.0 - drop } else { 1.0 };
 		let best_factor = if queue { 1.0 - drop_low } else { 1.0 };
 		let available = lanes * cap * factor;
-		let best = lanes * cap.max(LANE_FLOW_CEILING) * best_factor;
+		let best =
+			lanes * input("lane_capacity").map_or(cap, |i| cap.max(i.plausible.high)) * best_factor;
 		b.fact(Fact::new(
 			"capacity_per_lane",
 			"Vehicles one lane can pass",
@@ -233,8 +238,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			f64::NAN
 		};
 		let available = flow_per_metre * effective;
-		let best = PEOPLE_FLOW_CEILING.max(k / (4.0 * SPEED_DENSITY_SLOPE))
-			* (width - 2.0 * edge_lo).max(0.0);
+		let speed_high = input("free_walking_speed").map_or(k, |i| k.max(i.plausible.high));
+		let best = speed_high / (4.0 * SPEED_DENSITY_SLOPE) * (width - 2.0 * edge_lo).max(0.0);
 		b.fact(Fact::new(
 			"effective_width",
 			"Width actually used",
@@ -261,14 +266,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		));
 		b.fact(Fact::new(
 			"jam_density",
-			"Crowd density at which the crowd stops moving",
+			"Density at which the handbook fit reaches zero",
 			jam_density(),
 			Unit::PerSquareMetre,
 		));
 		b.assume(
 			Some("crowd_density"),
 			&format!(
-				"The crowd at the opening is {} people per square metre; the flow is greatest at {} and the crowd stops at {}.",
+				"The crowd at the opening is {} people per square metre; the flow is greatest at {} and the handbook fit stops at {}.",
 				sig4(density),
 				sig4(peak_density()),
 				sig4(jam_density())
@@ -286,20 +291,29 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(available, best, Unit::PerMinute, "people")
 	};
 
-	let margin = Margin::new(
-		&format!(
-			"{} that must pass in the time available against the most the road or opening can pass",
-			capital(who)
-		),
-		required,
-		available,
-		per,
+	b.margin(
+		Margin::new(
+			"Required rate against the design estimate",
+			required,
+			available,
+			per,
+		)
+		.as_estimate(),
 	);
-	b.margin(if best_available > 0.0 && available.is_finite() {
-		margin.with_best_case(required * available / best_available, per)
-	} else {
-		margin
-	});
+	if let Some(limit) = passage_limit {
+		b.margin(Margin::new(
+			"Claimed count against the documented maximum count",
+			count,
+			limit,
+			Unit::Count,
+		));
+		b.fact(Fact::new(
+			"maximum_passage_count",
+			"Maximum count under the documented constraint",
+			limit,
+			Unit::Count,
+		));
+	}
 	let beyond_line = kind == 2 && !available.is_finite();
 	let most = available * time;
 	b.fact(Fact::new(
@@ -310,25 +324,25 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"capacity_rate",
-		"Most that can pass, at this crowding or queue",
+		"Design estimate at the stated crowding or queue",
 		available,
 		per,
 	));
 	b.fact(Fact::new(
 		"best_capacity_rate",
-		"Most that could pass in the best case",
+		"Favourable estimate of flow",
 		best_available,
 		per,
 	));
 	b.fact(Fact::new(
 		"most_that_could_pass",
-		"The most that could pass in the time available",
+		"Estimated count at the design rate",
 		most,
 		Unit::Count,
 	));
 	b.fact(Fact::new(
 		"time_needed",
-		"Shortest time the number claimed would take",
+		"Estimated time at the design rate",
 		if available > 0.0 {
 			count / available
 		} else {
@@ -338,14 +352,10 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"best_time_needed",
-		"Shortest time the number claimed would take in the best case",
+		"Estimated time at the favourable design rate",
 		count / best_available,
 		Unit::Minute,
 	));
-	b.assume(
-		None,
-		"The best case, used to decide between Breaks and Can't tell, does not rest on the published capacities: it takes one vehicle a second per lane and the smallest plausible queue drop, or 2 people a second per metre of width at any crowd density and the thinnest plausible unused edge, and scales what is needed by the ratio.",
-	);
 	b.assume(
 		None,
 		"The flow is steady for the whole time available, with nothing further along holding it up.",
@@ -370,72 +380,35 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		);
 	}
 
-	let summary = move |verdict: Verdict, _m: &[Margin]| {
-		let opening = if kind == 1 { "road" } else { "opening" };
-		if beyond_line {
-			return format!(
-				"{} {who} in {} is {}. A crowd of {} people per square metre is at or past the density where the handbook's model of crowd flow stops ({}), so the model cannot say how fast it moves and the check cannot tell; in the best case, at any density, the opening could pass {}, so the number claimed would take at least {}.",
-				sig4(count),
-				duration(time),
-				per.show(required),
-				sig4(r_density),
-				sig4(jam_density()),
-				per.show(best_available),
-				duration(count / best_available),
-			);
-		}
+	let summary = move |verdict, _: &[Margin]| {
 		let base = format!(
-			"{} {who} in {} is {}; the {opening} can pass {}, so at most about {} could pass in that time, and the number claimed would take at least {}",
+			"{} {who} in {} needs {}.",
 			sig4(count),
 			duration(time),
-			per.show(required),
-			per.show(available),
-			sig4(most.floor()),
-			if available > 0.0 {
-				duration(count / available)
-			} else {
-				"longer than any time".to_owned()
-			},
+			per.show(required)
 		);
+		if let Some(limit) = passage_limit.filter(|_| verdict == Verdict::Breaks) {
+			return format!(
+				"{base} The documented passage constraint allows at most {} in that interval.",
+				sig4(limit)
+			);
+		}
+		if beyond_line {
+			return format!(
+				"{base} At {} people per square metre the handbook's flow estimate is outside its usable range.",
+				sig4(r_density)
+			);
+		}
+		let basis = format!(" The design estimate is {}.", per.show(available));
 		match verdict {
-			Verdict::Holds => {
+			Verdict::Holds => format!("{base}{basis} The reported rate fits the estimate."),
+			Verdict::Strained => format!("{base}{basis} The comparison is close to its limit."),
+			_ => {
 				format!(
-					"{base}: it needs {} of what can pass.",
-					pct(required / available.max(1e-12))
-				)
-			}
-			Verdict::Strained => {
-				format!(
-					"{base}: it needs {} of what can pass, so only if everything ran at its best.",
-					pct(required / available.max(1e-12))
-				)
-			}
-			Verdict::CantTell => {
-				format!(
-					"{base}: more than the usual capacity, but within the most the {opening} could pass at the generous ceiling the check allows ({}), so the check cannot rule it out.",
-					per.show(best_available)
-				)
-			}
-			Verdict::Breaks => {
-				format!(
-					"{base}: more than even the generous ceiling the check allows ({}, {}) could pass, at which it would still take {}.",
-					per.show(best_available),
-					if kind == 1 {
-						"one vehicle a second in every lane"
-					} else {
-						"2 people a second through each metre of width"
-					},
-					duration(count / best_available)
+					"{base}{basis} The design estimate cannot establish whether this rate was possible."
 				)
 			}
 		}
 	};
 	Ok(b.finish(summary, limits, r))
-}
-
-fn capital(s: &str) -> String {
-	let mut c = s.chars();
-	c.next().map_or_else(String::new, |f| {
-		f.to_uppercase().collect::<String>() + c.as_str()
-	})
 }

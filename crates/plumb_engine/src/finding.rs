@@ -141,6 +141,16 @@ impl Margin {
 		}
 	}
 
+	/// An estimated comparison can express fit or uncertainty. Only a separate, supported
+	/// limit can rule the claim out. Preserve the estimated quantities and their utilisation.
+	#[must_use]
+	pub fn as_estimate(mut self) -> Self {
+		if self.status == Verdict::Breaks {
+			self.status = Verdict::CantTell;
+		}
+		self
+	}
+
 	/// Attach the best case (see the module documentation). If the usual reading breaks but the
 	/// best case fits, the margin becomes [`Verdict::CantTell`].
 	#[must_use]

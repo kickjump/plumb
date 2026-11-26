@@ -470,6 +470,12 @@ fn exact_search(
 			continue;
 		};
 		if !changed(mid_verdict) {
+			// A sentinel input such as a zero sound delay can change the verdict at the
+			// boundary itself, while the adjoining open interval has a constant verdict.
+			if let Some(verdict) = eval(to).filter(|&v| changed(v)) {
+				let (before, _) = nudge(to, from, eval, &|v| !changed(v))?;
+				return Some((to, before, verdict));
+			}
 			continue;
 		}
 		let (value, verdict) = nudge(from, to, eval, changed)?;
