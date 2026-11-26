@@ -80,8 +80,16 @@ export function layoutSceneLabels() {
 	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
 	if (!layer) return;
 	const viewport = frame.getBoundingClientRect();
-	const occupied = [...frame.querySelectorAll('#plumb-map-moment, [data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')]
-		.map(node => node.getBoundingClientRect())
+	const controls = [...frame.querySelectorAll('[data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')];
+	const bounds = controls.map(node => node.getBoundingClientRect());
+	const moment = frame.querySelector("#plumb-map-moment");
+	if (moment) {
+		const omnibox = bounds[controls.findIndex(node => node.dataset.testid === "sheet-omnibox")];
+		const top = omnibox?.width ? `${omnibox.bottom - viewport.top + 8}px` : "";
+		if (moment.style.top !== top) moment.style.top = top;
+		bounds.push(moment.getBoundingClientRect());
+	}
+	const occupied = bounds
 		.filter(rect => rect.width && rect.height)
 		.map(rect => ({
 			x: rect.left - viewport.left,
