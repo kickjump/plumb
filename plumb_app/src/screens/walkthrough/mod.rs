@@ -37,6 +37,8 @@ use crate::routes::Navigation;
 use crate::routes::WalkthroughRoute;
 use crate::ui::controls::ActionButton;
 use crate::ui::controls::ButtonKind;
+use crate::ui::icon::Glyph;
+use crate::ui::icon::Icon;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::Caption;
 use crate::ui::investigation::CopyText;
@@ -92,7 +94,10 @@ fn WalkthroughScreen(
 		slug: route.slug.clone(),
 		tab: None,
 	};
-	let close = case_link(&navigation, &case, "Close walkthrough");
+	let close = navigation
+		.link(case, "Close walkthrough")
+		.class("w-11 h-11 shrink-0 items-center justify-center")
+		.child(Icon(Glyph::Close, 20, crate::ui::theme::Tone::Ink));
 	let status = |caption| {
 		if globe::ready() {
 			globe::present(globe::scene(
@@ -156,10 +161,6 @@ fn WalkthroughScreen(
 	let stop_link = |i: usize, rail: bool| {
 		let stop = stops[i];
 		let label = stop.label();
-		let target = WalkthroughRoute {
-			slug: route.slug.clone(),
-			stop: Some(schedule[i].id.clone()),
-		};
 		let seek_schedule = std::sync::Arc::clone(&schedule);
 		let rows = match stop.content {
 			Content::Author => None,
@@ -183,30 +184,28 @@ fn WalkthroughScreen(
 					.join(" · ")
 			}
 		};
-		let link = navigation
-			.link_replace(
-				target,
-				if rail {
-					label.clone()
-				} else {
-					format!("Jump to {label}")
-				},
-			)
-			.test_id(if rail {
-				format!("walkthrough-rail-{i}")
-			} else {
-				format!("walkthrough-list-{i}")
-			})
-			.on_press(move || {
-				timer.set(Timer::default());
-				state.update(|cursor| cursor.seek(i, &seek_schedule));
-			})
-			.aria_current(if i == index {
-				leptoskit::native::Current::Step
-			} else {
-				leptoskit::native::Current::False
-			})
-			.child(stop_label(label, detail, rows, rail, i == index));
+		// The rail seeks within this cursor. Router links register their own
+		// press handler which would restart it at the destination URL.
+		let link = Pressable(if rail {
+			label.clone()
+		} else {
+			format!("Jump to {label}")
+		})
+		.test_id(if rail {
+			format!("walkthrough-rail-{i}")
+		} else {
+			format!("walkthrough-list-{i}")
+		})
+		.on_press(move || {
+			timer.set(Timer::default());
+			state.update(|cursor| cursor.seek(i, &seek_schedule));
+		})
+		.aria_current(if i == index {
+			leptoskit::native::Current::Step
+		} else {
+			leptoskit::native::Current::False
+		})
+		.child(stop_label(label, detail, rows, rail, i == index));
 		match (rail, rows) {
 			(true, None) => {
 				link.class("basis-0 min-w-[20px]").with_style(|style| {
@@ -339,10 +338,18 @@ fn WalkthroughScreen(
 	);
 	let controls = View()
 		.class("gap-1")
-		.child(close)
+		.child(
+			View()
+				.class("flex-row items-center gap-1")
+				.child(close)
+				.child(
+					View()
+						.class("flex-1 gap-1")
+						.child(CopyText(playback.title.into()).class("font-semibold"))
+						.child(Caption("The author's account, not a Plumb finding".into())),
+				),
+		)
 		.child(Title("Walkthrough".into()).class("hidden min-[1000px]:flex"))
-		.child(CopyText(playback.title.into()).class("font-semibold"))
-		.child(Caption("The author's account, not a Plumb finding".into()))
 		.child(Caption(author))
 		.child(Caption(facts))
 		.children(offline.then(|| Caption("Offline · bundled case".into())));
@@ -386,13 +393,6 @@ fn WalkthroughScreen(
 
 fn control_label(label: &str) -> String {
 	label.to_ascii_lowercase()
-}
-
-fn case_link(navigation: &Navigation, case: &CaseRoute, label: &str) -> Element {
-	navigation
-		.link(case.clone(), label)
-		.class("min-h-11 justify-center px-2")
-		.child(citation_label(label.into()))
 }
 
 fn mmss(duration: std::time::Duration) -> String {

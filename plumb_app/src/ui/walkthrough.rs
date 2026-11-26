@@ -58,18 +58,19 @@ pub(crate) fn WalkthroughFrame(
 	frame.children(globe_status()).children(pins)
 		.child(
 			paper(
-				"absolute top-3 left-3 right-3 pt-safe-offset-2 px-3 pb-2 min-[1000px]:top-6 min-[1000px]:bottom-6 min-[1000px]:left-6 min-[1000px]:right-auto min-[1000px]:w-[450px] min-[1000px]:p-4",
+				"hidden min-[1000px]:flex absolute top-6 bottom-6 left-6 w-[450px] p-4",
 				"walkthrough-stops",
 			)
-			.child(controls)
+			.child(controls.clone())
 			.child(
 				ScrollView().class("hidden min-[1000px]:flex min-[1000px]:flex-1")
 					.child(View().class("gap-1").children(list))
 			)
 		)
 		.child(
-			View().class("absolute top-[156px] left-3 right-3 min-[1000px]:top-6 min-[1000px]:left-[506px] min-[1000px]:right-6 gap-1")
+			View().class("absolute top-3 left-3 right-3 min-[1000px]:top-6 min-[1000px]:left-[506px] min-[1000px]:right-6 gap-1")
 				.test_id("walkthrough-top")
+				.child(paper("pt-safe-offset-2 px-3 pb-2 min-[1000px]:hidden", "walkthrough-phone-header").child(controls))
 				.child(paper("px-2", "walkthrough-rail").child(View().class("flex-row items-center gap-1").children(rail)))
 				.children(moment.map(|element| paper("self-start px-2 py-1", "walkthrough-moment").child(element)))
 		)
