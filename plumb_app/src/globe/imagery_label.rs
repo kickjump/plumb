@@ -54,7 +54,7 @@ fn format_photo(
 	let acquired = date_at(photo.captured);
 	let short_date = capture_date(photo.captured, photo.capture_through);
 	let date = if photo.capture_through.is_some() {
-		format!("{short_date} · exact flight dates unknown")
+		format!("{short_date} · exact flight dates unknown · time of day not published")
 	} else if photo.date_only {
 		format!("{short_date} · time of day not published")
 	} else {
