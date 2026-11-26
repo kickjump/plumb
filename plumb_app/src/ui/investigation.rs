@@ -367,7 +367,7 @@ fn GroundPhotoTag(
 					View()
 						.class("flex-row items-center gap-2")
 						.child(GapRing(photo.gap.clone()))
-						.child(Caption(photo.relation.clone())),
+						.child(Caption(photo.relation.clone()).class("flex-1 min-w-0")),
 				)
 				.child(Text(photo.date.clone()).class(classes(&[
 					Step::Sm.class(),
@@ -484,7 +484,7 @@ fn GroundPhotoDetails(
 		}))
 		.child(Caption(format!("Moment · {}", photo.moment)))
 		.child(Caption(format!("Photo · {}", photo.date)))
-		.child(View().class("flex-row items-center gap-3").child(GapRing(photo.gap.clone())).child(Caption(photo.relation.clone())))
+		.child(View().class("flex-row items-center gap-3").child(GapRing(photo.gap.clone())).child(Caption(photo.relation.clone()).class("flex-1 min-w-0")))
 		.child(CaptureRuler(photo.timeline, photo.gap))
 		.child(
 			View()
