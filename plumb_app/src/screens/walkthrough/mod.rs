@@ -571,6 +571,7 @@ fn InsertDetails<'a>(
 			};
 			View()
 				.class("gap-1")
+				.test_id("walkthrough-balance")
 				.child(
 					CopyText(format!(
 						"Against “{}” · {count_label}",
@@ -581,7 +582,6 @@ fn InsertDetails<'a>(
 					.aria_level(2),
 				)
 				.children(rows)
-				.test_id("walkthrough-balance")
 		})
 		.collect();
 	let when = if closing {
