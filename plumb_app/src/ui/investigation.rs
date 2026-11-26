@@ -299,7 +299,7 @@ pub fn MomentStamp(
 					.id("plumb-map-moment")
 					.class(classes(&[
 						&position,
-						"gap-2 px-4 py-3 max-w-[calc(100vw-1.5rem)] min-[760px]:max-w-80",
+						"gap-2 px-4 py-3 max-w-[90%] min-[760px]:max-w-80",
 					]))
 					.child(ink::dashed_slip())
 					.child(lettering::lettering(
@@ -319,7 +319,7 @@ pub fn MomentStamp(
 			&position,
 			"px-3 py-2 flex-row items-center gap-2",
 			if web_viewport {
-				"max-w-[calc(100vw-1.5rem)] min-[760px]:max-w-72"
+				"max-w-[90%] min-[760px]:max-w-72"
 			} else {
 				""
 			},
@@ -383,7 +383,7 @@ fn GroundPhotoTag(
 		.child(Caption("Capture timeline and light".into()));
 	let card = View()
 		.id("plumb-map-moment")
-		.class(classes(&[&position, "w-80 max-w-[calc(100vw-1.5rem)]"]))
+		.class(classes(&[&position, "w-80 max-w-[90%]"]))
 		.child(ink::frame(320.0, 132.0, ink::NOTE, 72, None))
 		.child(summary)
 		.children(photo.mixed.as_ref().map(|mix| {
@@ -465,7 +465,7 @@ fn GroundPhotoDetails(
 	View()
 		.test_id("ground-photo-readout")
 		.class(classes(&[
-			"relative gap-3 overflow-y-auto max-h-[56dvh] w-full min-[760px]:max-h-[calc(100dvh-3rem)] min-[760px]:w-[452px] px-6 py-5",
+			"relative gap-3 overflow-scroll max-h-[56%] w-full min-[760px]:max-h-full min-[760px]:w-[452px] px-6 py-5",
 			color::SURFACE.bg,
 		]))
 		.child(ink::frame(452.0, 680.0, ink::SHEET, 226, None))
@@ -567,6 +567,78 @@ fn CaptureRuler(strip: crate::globe::CaptureStrip, gap: String) -> Element {
 		.child(View().class("relative h-16").child(leptoskit_skribble::ink::layer(&drawing).aria_hidden(true)))
 		.child(View().class("flex-row justify-between").child(Caption(strip.start)).child(Caption(strip.end)))
 		.child(Caption("Each mark is a collected photograph. The taller the mark, the sharper the photograph. The ringed C is the selected moment.".into()))
+}
+
+#[cfg(test)]
+mod ground_photo_tests {
+	use leptoskit_testing::Finder;
+	use leptoskit_testing::Queries;
+	use leptoskit_testing::WidgetTester;
+
+	use super::*;
+	use crate::globe::CaptureStrip;
+	use crate::globe::GlobeHandle;
+	use crate::globe::PhotoReadout;
+
+	#[test]
+	fn the_mobile_ground_tag_opens_the_capture_and_light_controls() {
+		let _owner = crate::ui::testing::owner();
+		crate::globe::provide();
+		let globe = GlobeHandle::current().unwrap();
+		let expanded = RwSignal::new(false);
+		let photo = PhotoReadout {
+			gap: "27 days".into(),
+			relation: "27 d 5 h 31 m before the moment".into(),
+			date: "17 Oct 2026, 17:16:41 UTC".into(),
+			source: "Sentinel-2 MSI".into(),
+			sharpness: "10 m a pixel".into(),
+			cloud: "4.1% cloud over this cut-out".into(),
+			credit: "Contains modified Copernicus Sentinel data 2026".into(),
+			moment: "22:47:36 UTC · 13 Nov 2026".into(),
+			shadow_time: "22:47 UTC".into(),
+			solar_position: "Sun 10° up in the south-west".into(),
+			shadows: false,
+			earlier: Some("12 Oct 2026".into()),
+			later: None,
+			timeline: CaptureStrip {
+				marks: vec![(15, 15, 18), (63, 63, 18)],
+				moment: 305,
+				photo: 63,
+				start: "Oct 2026".into(),
+				end: "Nov 2026".into(),
+			},
+			mixed: None,
+		};
+		let mut tester = WidgetTester::new(
+			move || {
+				GroundPhotoTag(
+					"absolute top-[68px]".into(),
+					"Starbase".into(),
+					photo.clone(),
+					globe,
+					expanded,
+					Detent::Tall,
+				)
+			},
+			390.0,
+			844.0,
+		)
+		.unwrap();
+		tester
+			.tap(&Finder::test_id("ground-photo-details"))
+			.unwrap();
+		assert!(
+			tester
+				.find(&Finder::test_id("ground-capture-strip"))
+				.is_ok()
+		);
+		assert!(tester.find(&Finder::label("Earlier: 12 Oct 2026")).is_ok());
+		assert!(
+			tester
+				.find(&Finder::test_id("ground-computed-shadows"))
+				.is_ok()
+		);
+	}
 }
 
 #[component]
