@@ -76,7 +76,15 @@ pub(crate) fn WalkthroughFrame(
 		.class("hidden min-[1000px]:flex px-2 pb-2 pt-1")
 		.child(Divider(0))
 		.child(transport);
-	frame.children(globe_status()).children(pins)
+	frame
+		.child(
+			// The web globe writes visibility and transforms directly on each pin.
+			// Keep those nodes from being recycled as any of the paper regions.
+			View()
+				.class("absolute inset-0")
+				.test_id("walkthrough-pins")
+				.children(pins),
+		)
 		.child(
 			paper(
 				"hidden min-[1000px]:flex absolute top-6 bottom-6 left-6 w-[450px] p-4",
@@ -109,6 +117,7 @@ pub(crate) fn WalkthroughFrame(
 				)
 				.child(phone_transport)
 		)
+		.children(globe_status())
 }
 
 fn paper(extra: &str, id: &'static str) -> Element {

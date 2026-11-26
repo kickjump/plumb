@@ -100,6 +100,14 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	z-index: 3;
 }
 
+#plumb-investigation [data-testid="walkthrough-pins"] {
+	pointer-events: none;
+}
+
+[data-testid="walkthrough-pins"] [data-testid="map-pin"] {
+	pointer-events: auto;
+}
+
 @media (width < 1000px) {
 	[data-testid="walkthrough-caption"]:has([data-testid="walkthrough-more"]) #plumb-walkthrough-copy {
 		padding-bottom: 12px;
