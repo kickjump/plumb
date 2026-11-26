@@ -11,11 +11,15 @@ CREATE TABLE "case_walkthrough_audio" (
 	CONSTRAINT "case_walkthrough_audio_clip_id_fkey" FOREIGN KEY ("clip_id") REFERENCES "walkthrough_audio" ("id") ON DELETE CASCADE
 ) STRICT;
 
+CREATE INDEX "case_walkthrough_audio_clip_id_idx" ON "case_walkthrough_audio" ("clip_id");
+
 CREATE UNIQUE INDEX "case_walkthrough_audio_case_id_text_hash_key" ON "case_walkthrough_audio" ("case_id", "text_hash");
 
 CREATE TABLE "walkthrough_audio" (
 	"id" BLOB NOT NULL CHECK (length("id") = 16),
+	"account" TEXT NOT NULL,
 	"hash" TEXT NOT NULL,
+	"audio_hash" TEXT,
 	"voice_id" TEXT NOT NULL,
 	"model" TEXT NOT NULL,
 	"output_format" TEXT NOT NULL,
@@ -23,14 +27,33 @@ CREATE TABLE "walkthrough_audio" (
 	"attempted" INTEGER NOT NULL CHECK ("attempted" IN (0, 1)),
 	"claim" TEXT,
 	"expires_at" INTEGER,
+	"retry_at" INTEGER,
+	"unreferenced_since" INTEGER,
 	"audio" BLOB,
 	CONSTRAINT "walkthrough_audio_pkey" PRIMARY KEY ("id"),
 	CONSTRAINT "walkthrough_audio_hash_length" CHECK (length("hash") >= 64 AND length("hash") <= 64)
 ) STRICT;
 
-CREATE UNIQUE INDEX "walkthrough_audio_hash_key" ON "walkthrough_audio" ("hash");
-
 CREATE INDEX "walkthrough_audio_claim_idx" ON "walkthrough_audio" ("claim");
+
+CREATE INDEX "walkthrough_audio_audio_hash_idx" ON "walkthrough_audio" ("audio_hash");
+
+CREATE UNIQUE INDEX "walkthrough_audio_account_hash_key" ON "walkthrough_audio" ("account", "hash");
+
+CREATE TABLE "walkthrough_narration_confirmations" (
+	"id" BLOB NOT NULL CHECK (length("id") = 16),
+	"account" TEXT NOT NULL,
+	"case_id" BLOB NOT NULL CHECK (length("case_id") = 16),
+	"token" TEXT NOT NULL,
+	"binding" TEXT NOT NULL,
+	"expires_at" INTEGER NOT NULL,
+	CONSTRAINT "walkthrough_narration_confirmations_pkey" PRIMARY KEY ("id"),
+	CONSTRAINT "walkthrough_narration_confirmations_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "cases" ("id") ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX "walkthrough_narration_confirmations_expires_at_idx" ON "walkthrough_narration_confirmations" ("expires_at");
+
+CREATE UNIQUE INDEX "walkthrough_narration_confirmations_account_case_id_key" ON "walkthrough_narration_confirmations" ("account", "case_id");
 
 CREATE TABLE "walkthrough_narration_leases" (
 	"id" BLOB NOT NULL CHECK (length("id") = 16),

@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use http_body_util::BodyExt;
 use leptoskit::auth::Auth;
 use leptoskit::auth::Keys;
 use leptoskit::auth::Mailbox;
+use leptoskit::db::Connection;
 use leptoskit::db::Json as DbJson;
+use leptoskit::db::Statement;
 use leptoskit::server::axum::body::Body;
 use leptoskit::server::axum::http::Method;
 use leptoskit::server::axum::http::Request;
@@ -84,6 +87,10 @@ struct Harness {
 impl Harness {
 	async fn new(narrator: Narrator) -> Self {
 		let db = Db::connect("sqlite::memory:").await.unwrap();
+		Self::with_db(narrator, db).await
+	}
+
+	async fn with_db(narrator: Narrator, db: Db) -> Self {
 		db.migrate_startup(plumb_db::MIGRATIONS, plumb_db::MIGRATION_SCHEMA)
 			.await
 			.unwrap();
@@ -94,10 +101,12 @@ impl Harness {
 			.origin("https://plumb.example")
 			.build()
 			.unwrap();
-		let router = crate::operations(db.clone())
+		let rates = AppRates::default();
+		let router = leptoskit::rpc::server::Server::new(db.clone())
+			.rate_limit(rates.rpc())
 			.identify(auth.clone())
 			.router()
-			.merge(routes(narrator))
+			.merge(routes(narrator, rates))
 			.merge(auth.router())
 			.layer(auth.layer());
 		Self {
@@ -268,7 +277,7 @@ async fn starship_voiceover_follows_playback_and_reuses_unchanged_audio() {
 	assert_eq!(original.len(), texts.len());
 	assert!(original.iter().all(Option::is_some));
 	let old_clip = walkthrough_audio_path(SLUG, original[0].as_ref().unwrap());
-	assert_private_clip(&server, &old_clip, &owner_key).await;
+	assert_private_clip(&server, &old_clip, &owner_key, &reader_key).await;
 
 	let replay = server.quote(SLUG, &owner_key).await;
 	assert_eq!(replay.characters_to_send, 0);
@@ -333,9 +342,16 @@ async fn assert_private_case(server: &Harness, reader_key: &str) {
 		.await;
 }
 
-async fn assert_private_clip(server: &Harness, clip: &str, owner_key: &str) {
+async fn assert_private_clip(server: &Harness, clip: &str, owner_key: &str, reader_key: &str) {
 	let denied = server.http(Method::GET, clip, None, Body::empty()).await;
 	assert_eq!(denied.status(), 404);
+	assert_eq!(
+		server
+			.http(Method::GET, clip, Some(reader_key), Body::empty())
+			.await
+			.status(),
+		404
+	);
 	let private = server
 		.http(Method::GET, clip, Some(owner_key), Body::empty())
 		.await;
@@ -405,6 +421,13 @@ async fn assert_public_clip(
 			.status(),
 		404
 	);
+	assert_eq!(
+		server
+			.http(Method::GET, &current_clip, Some(reader_key), Body::empty())
+			.await
+			.status(),
+		404
+	);
 }
 
 #[tokio::test]
@@ -463,6 +486,7 @@ async fn narrator_closes_without_a_key_and_refuses_walkthrough_and_daily_limits(
 		daily: NarrationBudgets {
 			account: maximum,
 			server: maximum,
+			..Limits::default().daily
 		},
 		..Limits::default()
 	};
@@ -500,7 +524,7 @@ async fn narrator_closes_without_a_key_and_refuses_walkthrough_and_daily_limits(
 }
 
 #[tokio::test]
-async fn concurrent_accounts_cannot_duplicate_a_clip_or_run_two_jobs() {
+async fn one_account_cannot_run_two_jobs_and_matching_text_does_not_block_other_accounts() {
 	let speech = Arc::new(RecordedSpeech {
 		pause: Some((Notify::new(), Notify::new())),
 		..RecordedSpeech::default()
@@ -521,25 +545,20 @@ async fn concurrent_accounts_cannot_duplicate_a_clip_or_run_two_jobs() {
 	tokio::time::timeout(Duration::from_secs(5), entered.notified())
 		.await
 		.unwrap();
+	let busy_quote = server.quote(SLUG, &token).await;
 	assert_eq!(
-		server.confirm(SLUG, &token, &quote, 409).await["error"],
+		server.confirm(SLUG, &token, &busy_quote, 409).await["error"],
 		"narration_account_busy"
 	);
 	let other_quote = server.quote("same-words", &other_token).await;
 	assert_eq!(
 		server
-			.confirm("same-words", &other_token, &other_quote, 409)
-			.await["error"],
-		"narration_clip_busy"
+			.confirm("same-words", &other_token, &other_quote, 200)
+			.await["characters_to_send"],
+		quote.characters_to_send,
 	);
 	resume.notify_one();
 	job.await.unwrap();
-	assert_eq!(
-		server
-			.confirm("same-words", &other_token, &other_quote, 200)
-			.await["characters_to_send"],
-		0,
-	);
 	assert_eq!(
 		server.clips(SLUG, Some(&token)).await,
 		server.clips("same-words", Some(&other_token)).await
@@ -547,7 +566,7 @@ async fn concurrent_accounts_cannot_duplicate_a_clip_or_run_two_jobs() {
 }
 
 #[tokio::test]
-async fn failed_provider_attempt_cannot_be_billed_again() {
+async fn failed_provider_attempt_is_skipped_then_can_be_retried() {
 	let speech = Arc::new(RecordedSpeech {
 		fail_at: Some(2),
 		..RecordedSpeech::default()
@@ -567,7 +586,316 @@ async fn failed_provider_attempt_cannot_be_billed_again() {
 	assert!(clips[1..].iter().all(Option::is_none));
 	assert_eq!(
 		server.confirm(SLUG, &token, &quote, 409).await["error"],
-		"narration_clip_already_attempted"
+		"narration_confirmation_required"
 	);
 	assert_eq!(speech.texts().len(), 2);
+
+	let deferred = server.quote(SLUG, &token).await;
+	assert_eq!(deferred.deferred.len(), 1);
+	assert_eq!(deferred.deferred[0].stop, 1);
+	server.confirm(SLUG, &token, &deferred, 200).await;
+	assert!(server.clips(SLUG, Some(&token)).await[1].is_none());
+	server
+		.db
+		.system("advance the retry clock")
+		.execute(Statement {
+			sql:
+				"UPDATE walkthrough_audio SET retry_at = unixepoch() - 1 WHERE retry_at IS NOT NULL"
+					.to_owned(),
+			args: Vec::new(),
+		})
+		.await
+		.unwrap();
+	let retry = server.quote(SLUG, &token).await;
+	assert!(retry.deferred.is_empty());
+	assert!(retry.characters_to_send > 0);
+	server.confirm(SLUG, &token, &retry, 200).await;
+	assert!(
+		server
+			.clips(SLUG, Some(&token))
+			.await
+			.iter()
+			.all(Option::is_some)
+	);
+}
+
+#[tokio::test]
+async fn confirmation_must_be_issued_by_a_preview() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("forge").await;
+	let document = CaseDocument::from_json(STARSHIP).unwrap();
+	// A fixed input calculates the former client-derivable confirmation.
+	let mut seed = document.revision().unwrap();
+	let mut seen = BTreeSet::new();
+	for text in playback_texts(&document).unwrap() {
+		if seen.insert(text.clone()) {
+			seed.push_str(&prepare_speech(&text, StockVoice::Elara).unwrap().hash);
+		}
+	}
+	server.insert_case(owner, document).await;
+	server
+		.post(
+			NARRATE,
+			Some(&token),
+			json!({
+				"slug": SLUG, "dry_run": false, "confirmation": narration_text_hash(&seed)
+			}),
+			409,
+		)
+		.await;
+	assert!(speech.texts().is_empty());
+}
+
+#[tokio::test]
+async fn confirmation_cannot_be_replayed_or_used_after_expiry() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("expiry").await;
+	server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let expired = server.quote(SLUG, &token).await;
+	let db = server.db.system("simulate confirmation expiry");
+	db.execute(Statement {
+		sql: "UPDATE walkthrough_narration_confirmations SET expires_at = unixepoch() - 1"
+			.to_owned(),
+		args: Vec::new(),
+	})
+	.await
+	.unwrap();
+	server.confirm(SLUG, &token, &expired, 409).await;
+	let quote = server.quote(SLUG, &token).await;
+	server.confirm(SLUG, &token, &quote, 200).await;
+	server.confirm(SLUG, &token, &quote, 409).await;
+}
+
+#[tokio::test]
+async fn private_narration_has_no_effect_on_another_owners_quote() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (first, owner) = server.sign_in("isolated-first").await;
+	let (second, other) = server.sign_in("isolated-second").await;
+	let mut document = CaseDocument::from_json(STARSHIP).unwrap();
+	server.insert_case(owner, document.clone()).await;
+	document.slug = "same-words".to_owned();
+	server.insert_case(other, document).await;
+	let quote = server.quote(SLUG, &first).await;
+	server.confirm(SLUG, &first, &quote, 200).await;
+	let other_quote = server.quote("same-words", &second).await;
+	assert_eq!(other_quote.characters_to_send, quote.characters_to_send);
+	assert_eq!(other_quote.characters_already_stored, 0);
+	let first_clip = server.clips(SLUG, Some(&first)).await[0].clone().unwrap();
+	let guessed = walkthrough_audio_path("same-words", &first_clip);
+	assert_eq!(
+		server
+			.http(Method::GET, &guessed, Some(&second), Body::empty())
+			.await
+			.status(),
+		404
+	);
+}
+
+#[tokio::test]
+async fn narration_disclosure_names_the_generated_text_and_provider_terms() {
+	let server =
+		Harness::new(Arc::new(RecordedSpeech::default()).narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("disclosure").await;
+	server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let quote = server.quote(SLUG, &token).await;
+	assert!(quote.disclosure.contains("contrary-evidence"));
+	assert!(
+		quote
+			.disclosure
+			.contains("https://elevenlabs.io/terms-of-use")
+	);
+}
+
+#[tokio::test]
+async fn paid_recordings_guard_the_database_rollback() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("rollback").await;
+	server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let quote = server.quote(SLUG, &token).await;
+	server.confirm(SLUG, &token, &quote, 200).await;
+	assert!(server.db.rollback(plumb_db::MIGRATIONS, 1).await.is_err());
+	assert!(
+		server
+			.clips(SLUG, Some(&token))
+			.await
+			.iter()
+			.all(Option::is_some)
+	);
+}
+
+#[tokio::test]
+async fn custom_audio_routes_limit_callers() {
+	let server =
+		Harness::new(Arc::new(RecordedSpeech::default()).narrator(Limits::default())).await;
+	for _ in 0..90 {
+		server
+			.post(
+				"/rpc/walkthrough_audio",
+				None,
+				json!({"slug": "missing"}),
+				404,
+			)
+			.await;
+	}
+	let mut limited = false;
+	for _ in 0..90 {
+		let response = server
+			.http(
+				Method::GET,
+				"/walkthrough-audio/missing/invalid.mp3",
+				None,
+				Body::empty(),
+			)
+			.await;
+		if response.status() == 429 {
+			assert!(response.headers().contains_key(header::RETRY_AFTER));
+			limited = true;
+			break;
+		}
+	}
+	assert!(limited);
+}
+
+#[tokio::test]
+async fn reverting_an_edit_does_not_reinstate_its_preview() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("reverted").await;
+	let document = CaseDocument::from_json(STARSHIP).unwrap();
+	let mut row = server.insert_case(owner, document.clone()).await;
+	let quote = server.quote(SLUG, &token).await;
+	let db = server.db.system("edit and revert a case");
+	row.document.0.title.push_str(" edited");
+	row.save(&db).await.unwrap();
+	row.document = DbJson(document);
+	row.save(&db).await.unwrap();
+	server.confirm(SLUG, &token, &quote, 409).await;
+	assert!(speech.texts().is_empty());
+}
+
+#[tokio::test]
+async fn storage_budget_refuses_before_provider_contact() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let mut limits = Limits::default();
+	limits.daily.storage = limits.daily.max_clip_bytes - 1;
+	let server = Harness::new(speech.narrator(limits)).await;
+	let (token, owner) = server.sign_in("storage").await;
+	server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let quote = server.quote(SLUG, &token).await;
+	assert_eq!(
+		server.confirm(SLUG, &token, &quote, 507).await["error"],
+		"narration_storage_full"
+	);
+	assert!(speech.texts().is_empty());
+}
+
+#[tokio::test]
+async fn case_edits_prune_only_obsolete_audio_after_the_grace_period() {
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (token, owner) = server.sign_in("cleanup").await;
+	let mut row = server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let quote = server.quote(SLUG, &token).await;
+	server.confirm(SLUG, &token, &quote, 200).await;
+	let old = server.clips(SLUG, Some(&token)).await[0].clone().unwrap();
+
+	let mut changed: Value = serde_json::from_str(STARSHIP).unwrap();
+	changed["walkthrough"]["steps"][0]["narration"][0]["text"] = json!("The words have changed.");
+	row.document = DbJson(CaseDocument::from_json(&changed.to_string()).unwrap());
+	let db = server.db.system("age an orphaned test clip");
+	row.save(&db).await.unwrap();
+	plumb_db::collect_narration(&db).await.unwrap();
+	let object = || WalkthroughAudio::query().filter(|clip| clip.audio_hash.eq(old.as_str()));
+	assert!(object().first(&db).await.unwrap().is_some());
+	db.execute(Statement {
+		sql: "UPDATE walkthrough_audio SET unreferenced_since = unixepoch() - 604801 WHERE unreferenced_since IS NOT NULL".to_owned(),
+		args: Vec::new(),
+	}).await.unwrap();
+	plumb_db::collect_narration(&db).await.unwrap();
+	assert!(object().first(&db).await.unwrap().is_none());
+	assert!(
+		server.clips(SLUG, Some(&token)).await[1..]
+			.iter()
+			.all(Option::is_some)
+	);
+}
+
+#[tokio::test]
+async fn a_clip_read_completes_while_another_connection_holds_the_write_lock() {
+	let file = std::env::temp_dir().join(format!("plumb-audio-{}.sqlite3", Id::<Case>::new()));
+	let url = format!("sqlite://{}", file.display());
+	let db = Db::connect(&url).await.unwrap();
+	let speech = Arc::new(RecordedSpeech::default());
+	let server = Harness::with_db(speech.narrator(Limits::default()), db).await;
+	let (token, owner) = server.sign_in("readlock").await;
+	server
+		.insert_case(owner, CaseDocument::from_json(STARSHIP).unwrap())
+		.await;
+	let quote = server.quote(SLUG, &token).await;
+	server.confirm(SLUG, &token, &quote, 200).await;
+	let clips = server.clips(SLUG, Some(&token)).await;
+	let clip = walkthrough_audio_path(SLUG, clips[0].as_ref().unwrap());
+	let writer = server.db.begin().await.unwrap();
+	let read = tokio::time::timeout(
+		Duration::from_secs(2),
+		server.http(Method::GET, &clip, Some(&token), Body::empty()),
+	)
+	.await;
+	writer.rollback().await.unwrap();
+	drop(server);
+	std::fs::remove_file(file).unwrap();
+	assert_eq!(read.unwrap().status(), 200);
+}
+
+#[test]
+fn rejects_voice_names_outside_the_stock_list() {
+	assert!(matches!(
+		Narrator::from_settings(Some("fixture-key"), Some("arbitrary-id")).synthesis,
+		Err(SetupError::Invalid)
+	));
+}
+
+#[tokio::test]
+async fn ambiguous_attempts_are_visible_in_the_next_preview() {
+	let speech = Arc::new(RecordedSpeech {
+		fail_at: Some(2),
+		..RecordedSpeech::default()
+	});
+	let server = Harness::new(speech.narrator(Limits::default())).await;
+	let (owner_key, owner) = server.sign_in("deferred").await;
+	let (other_key, other) = server.sign_in("unaffected").await;
+	let mut document = CaseDocument::from_json(STARSHIP).unwrap();
+	server.insert_case(owner, document.clone()).await;
+	document.slug = "unaffected".into();
+	server.insert_case(other, document).await;
+	let quote = server.quote(SLUG, &owner_key).await;
+	server.confirm(SLUG, &owner_key, &quote, 504).await;
+	let next = server
+		.post(
+			NARRATE,
+			Some(&owner_key),
+			json!({"slug": SLUG, "dry_run": true}),
+			200,
+		)
+		.await;
+	assert_eq!(next["deferred"][0]["stop"], 1);
+	assert!(next["deferred"][0]["retry_at"].as_i64().unwrap() > leptoskit::db::now().timestamp());
+	let other_quote = server.quote("unaffected", &other_key).await;
+	server
+		.confirm("unaffected", &other_key, &other_quote, 200)
+		.await;
 }

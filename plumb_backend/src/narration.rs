@@ -4,7 +4,8 @@ mod speech;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,11 +18,16 @@ use leptoskit::db::Read;
 use leptoskit::server::axum::Extension;
 use leptoskit::server::axum::Json;
 use leptoskit::server::axum::Router;
+use leptoskit::server::axum::extract::ConnectInfo;
 use leptoskit::server::axum::extract::DefaultBodyLimit;
 use leptoskit::server::axum::extract::Path;
+use leptoskit::server::axum::extract::Request;
+use leptoskit::server::axum::extract::State;
 use leptoskit::server::axum::http::HeaderValue;
 use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::http::header;
+use leptoskit::server::axum::middleware;
+use leptoskit::server::axum::middleware::Next;
 use leptoskit::server::axum::response::IntoResponse;
 use leptoskit::server::axum::response::Response;
 use leptoskit::server::axum::routing::get;
@@ -29,17 +35,21 @@ use leptoskit::server::axum::routing::post;
 use leptoskit::server::tokio;
 use leptoskit_rpc as rpc;
 use plumb_db::Case;
+use plumb_db::NarrationApproval;
 use plumb_db::NarrationBudgets;
 use plumb_db::NarrationClipSpec;
+use plumb_db::NarrationRequest;
 use plumb_db::NarrationReservation;
 use plumb_db::NarrationStoreError;
 use plumb_db::ReadCase;
 use plumb_db::WalkthroughAudio;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::PlaybackStep;
+use plumb_shared::narration::DeferredNarration;
 use plumb_shared::narration::NarrateWalkthrough;
 use plumb_shared::narration::NarrationQuote;
 use plumb_shared::narration::WalkthroughAudioManifest;
+use plumb_shared::narration::narration_audio_hash;
 use plumb_shared::narration::narration_text_hash;
 use plumb_shared::validation;
 use serde::Serialize;
@@ -51,10 +61,10 @@ use self::speech::SpeechError;
 use self::speech::SpeechProvider;
 use self::speech::SpeechRequest;
 use self::speech::StockVoice;
+use crate::rates::AppRates;
 use crate::rpc::cases::case_read_error;
 
-const DISCLOSURE: &str =
-	"This walkthrough’s narration text will be sent to ElevenLabs to be turned into audio.";
+const DISCLOSURE: &str = "The authored narration sentences and generated explanation titles and contrary-evidence text, +	 including text from private drafts, will be sent to ElevenLabs to turn into audio. Plumb stores the audio. +	 ElevenLabs documents that request logging is on by default and zero retention is Enterprise-only +	 (https://elevenlabs.io/docs/api-reference/text-to-speech/convert/). Its terms describe use of content +	 to improve the service and the training opt-out under Data use +	 (https://elevenlabs.io/terms-of-use and https://elevenlabs.io/terms-of-use-eu).";
 // At most 33 playback stops at 15 seconds each, with time left for the database.
 // Keep the whole operation shorter than the store's 10-minute crash-recovery lease.
 const JOB_TIMEOUT: Duration = Duration::from_secs(540);
@@ -72,6 +82,8 @@ impl Default for Limits {
 			daily: NarrationBudgets {
 				account: 20_000,
 				server: 100_000,
+				storage: 1024 * 1024 * 1024,
+				max_clip_bytes: speech::RESPONSE_LIMIT as i64,
 			},
 		}
 	}
@@ -129,7 +141,7 @@ impl Narrator {
 	}
 }
 
-pub(crate) fn routes<S>(narrator: Narrator) -> Router<S>
+pub(crate) fn routes<S>(narrator: Narrator, rates: AppRates) -> Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
@@ -141,18 +153,51 @@ where
 				.route_layer(Extension(narrator)),
 		)
 		.route("/walkthrough-audio/{slug}/{file}", get(serve_audio))
+		.route_layer(middleware::from_fn_with_state(rates, limit_narration))
+}
+
+async fn limit_narration(
+	State(rates): State<AppRates>,
+	Extension(db): Extension<Db>,
+	request: Request,
+	next: Next,
+) -> Result<Response, HttpError> {
+	let address = request
+		.extensions()
+		.get::<ConnectInfo<SocketAddr>>()
+		.map(|peer| peer.0.ip());
+	let signed_in = db.context().and_then(|context| context.get::<SignedIn>());
+	rates.http(signed_in, address).await?;
+	Ok(next.run(request).await)
+}
+
+pub(crate) fn start_cleanup(db: Db) {
+	if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+		runtime.spawn(async move {
+			let mut hourly = tokio::time::interval(Duration::from_secs(3600));
+			hourly.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+			loop {
+				hourly.tick().await;
+				if plumb_db::collect_narration(&db).await.is_err() {
+					eprintln!("walkthrough audio maintenance failed");
+				}
+			}
+		});
+	}
 }
 
 struct Utterance {
 	text_hash: String,
 	characters: usize,
 	request: SpeechRequest,
+	stops: Vec<usize>,
 }
 
 impl Utterance {
 	fn spec(&self) -> NarrationClipSpec<'_> {
 		NarrationClipSpec {
 			hash: &self.request.hash,
+			text_hash: &self.text_hash,
 			characters: self.characters as i64,
 			voice_id: self.request.voice.id(),
 			model: MODEL,
@@ -178,39 +223,62 @@ async fn narrate(
 	let synthesis = narrator
 		.synthesis
 		.map_err(|error| refuse("narration_unavailable", 503, error.to_string()))?;
-	let (confirmation, utterances) =
+	let (speech_digest, utterances) =
 		prepare_walkthrough(&document, synthesis.voice, narrator.limits.walkthrough)?;
-
-	let (characters_to_send, characters_already_stored) = if input.dry_run {
-		quote_counts(&db, &utterances).await?
+	let revision = document.revision().map_err(crate::rpc::invalid)?;
+	let specs = utterances.iter().map(Utterance::spec).collect::<Vec<_>>();
+	let request = NarrationRequest {
+		owner: owner.account,
+		case: row.id,
+		revision: &revision,
+		synthesis: &speech_digest,
+		clips: &specs,
+	};
+	let approval = if input.dry_run {
+		NarrationApproval::Preview
 	} else {
-		if input.confirmation.as_deref() != Some(&confirmation) {
-			return Err(refuse(
-				"narration_confirmation_required",
-				409,
-				"preview the current walkthrough narration before confirming it",
-			)
-			.into());
-		}
+		NarrationApproval::Confirm(
+			input
+				.confirmation
+				.as_deref()
+				.ok_or(NarrationStoreError::ConfirmationRequired)?,
+		)
+	};
+	let prepared =
+		plumb_db::prepare_narration(&db, &request, approval, narrator.limits.daily).await?;
+	let mut deferred: Vec<_> = utterances
+		.iter()
+		.flat_map(|utterance| {
+			let retry_at = prepared.deferred.get(&utterance.request.hash).copied();
+			utterance.stops.iter().filter_map(move |&stop| {
+				retry_at.map(|retry_at| DeferredNarration { stop, retry_at })
+			})
+		})
+		.collect();
+	deferred.sort_unstable_by_key(|item| item.stop);
+	let (confirmation, confirmation_expires_at) = prepared.confirmation.unzip();
 
+	if let Some(job) = prepared.reservation {
 		// Finish and release the reservation even if the browser disconnects.
 		tokio::spawn(record(
 			db,
-			owner.account,
-			row.id,
+			(owner.account, row.id),
 			synthesis.provider,
 			utterances,
 			narrator.limits.daily,
+			job,
 		))
 		.await
-		.map_err(|_| rpc::Error::server("the narration job stopped"))??
-	};
+		.map_err(|_| rpc::Error::server("the narration job stopped"))??;
+	}
 
 	let quote = NarrationQuote {
-		characters_to_send,
-		characters_already_stored,
+		characters_to_send: prepared.to_send as usize,
+		characters_already_stored: prepared.stored as usize,
 		disclosure: DISCLOSURE.to_owned(),
 		confirmation,
+		confirmation_expires_at,
+		deferred,
 	};
 	Ok(([(header::CACHE_CONTROL, "no-store")], Json(quote)))
 }
@@ -253,102 +321,82 @@ fn prepare_walkthrough(
 		));
 	}
 
-	let mut confirmation = document.revision().map_err(crate::rpc::invalid)?;
-	let mut seen = BTreeSet::new();
-	let mut utterances = Vec::new();
+	let mut digest = String::new();
+	let mut seen = BTreeMap::<String, usize>::new();
+	let mut utterances: Vec<Utterance> = Vec::new();
 
-	for text in texts {
+	for (stop, text) in texts.into_iter().enumerate() {
 		let text_hash = narration_text_hash(&text);
 
-		if seen.insert(text_hash.clone()) {
+		if let Some(&index) = seen.get(&text_hash) {
+			utterances[index].stops.push(stop);
+		} else {
 			let request = prepare_speech(&text, voice)?;
-			confirmation.push_str(&request.hash);
+			digest.push_str(&request.hash);
+			seen.insert(text_hash.clone(), utterances.len());
 			utterances.push(Utterance {
 				characters: text.chars().count(),
 				request,
 				text_hash,
+				stops: vec![stop],
 			});
 		}
 	}
 
-	Ok((narration_text_hash(&confirmation), utterances))
-}
-
-async fn quote_counts(db: &Db, utterances: &[Utterance]) -> rpc::Result<(usize, usize)> {
-	let hashes = utterances
-		.iter()
-		.map(|clip| clip.request.hash.as_str())
-		.collect::<Vec<_>>();
-	let stored = plumb_db::stored_narration_hashes(db, &hashes).await?;
-	let mut missing_characters = 0;
-	let mut stored_characters = 0;
-
-	for utterance in utterances {
-		if stored.contains(&utterance.request.hash) {
-			stored_characters += utterance.characters;
-		} else {
-			missing_characters += utterance.characters;
-		}
-	}
-
-	Ok((missing_characters, stored_characters))
+	Ok((narration_text_hash(&digest), utterances))
 }
 
 async fn record(
 	db: Db,
-	owner: Id<Account>,
-	case: Id<Case>,
+	case: (Id<Account>, Id<Case>),
 	provider: Arc<dyn SpeechProvider>,
 	utterances: Vec<Utterance>,
 	budgets: NarrationBudgets,
-) -> Result<(usize, usize), HttpError> {
-	let specs = utterances.iter().map(Utterance::spec).collect::<Vec<_>>();
-	let job = plumb_db::reserve_narration(&db, owner, &specs, budgets).await?;
+	job: NarrationReservation,
+) -> Result<(), HttpError> {
 	let outcome = tokio::time::timeout(
 		JOB_TIMEOUT,
 		record_clips(&db, case, &*provider, utterances, &job, budgets),
 	)
 	.await;
 	let finished = job.finish(&db).await;
-	let counts = outcome
-		.map_err(|_| refuse("narration_job_timeout", 504, "the narration job timed out"))??;
+	outcome.map_err(|_| refuse("narration_job_timeout", 504, "the narration job timed out"))??;
 	finished?;
-	Ok(counts)
+	Ok(())
 }
 
 async fn record_clips(
 	db: &Db,
-	case: Id<Case>,
+	case: (Id<Account>, Id<Case>),
 	provider: &dyn SpeechProvider,
 	utterances: Vec<Utterance>,
 	job: &NarrationReservation,
 	budgets: NarrationBudgets,
-) -> Result<(usize, usize), HttpError> {
-	let mut sent = 0;
-	let mut cached = 0;
-
-	for (utterance, clip) in utterances.into_iter().zip(&job.clips) {
-		if clip.generate {
-			job.begin_clip(db, clip.id, utterance.characters as i64, budgets)
-				.await?;
-			let audio = match provider.synthesize(&utterance.request).await {
-				Ok(audio) => audio,
-				Err(SpeechError::Declined) => {
-					job.decline_clip(db, clip.id).await?;
-					return Err(SpeechError::Declined.into());
-				}
-				Err(error) => return Err(error.into()),
-			};
-			job.complete_clip(db, clip.id, audio).await?;
-			sent += utterance.characters;
-		} else {
-			cached += utterance.characters;
+) -> Result<(), HttpError> {
+	for (utterance, &clip) in utterances.into_iter().zip(&job.clips_to_generate) {
+		let Some(id) = clip else {
+			continue;
+		};
+		job.begin_clip(db, id, utterance.characters as i64, budgets)
+			.await?;
+		let audio = match provider.synthesize(&utterance.request).await {
+			Ok(audio) => audio,
+			Err(SpeechError::Declined) => {
+				job.decline_clip(db, id).await?;
+				return Err(SpeechError::Declined.into());
+			}
+			Err(error) => return Err(error.into()),
+		};
+		if audio.len() as i64 > budgets.max_clip_bytes {
+			return Err(SpeechError::TooLarge.into());
 		}
 
-		plumb_db::attach_narration(db, case, utterance.text_hash, clip.id).await?;
+		let audio_hash = narration_audio_hash(&utterance.request.hash, &audio);
+		job.complete_clip(db, id, audio_hash, audio).await?;
+		plumb_db::attach_narration(db, case.1, case.0, utterance.text_hash, id).await?;
 	}
 
-	Ok((sent, cached))
+	Ok(())
 }
 
 fn prepare_speech(text: &str, voice: StockVoice) -> rpc::Result<SpeechRequest> {
@@ -408,21 +456,25 @@ async fn serve_audio(
 	}) else {
 		return Err(crate::rpc::not_found("walkthrough clip").into());
 	};
-	let tx = db.begin().await?;
-	let (case, public, document) = crate::rpc::cases::find(&tx, &slug).await?;
-	let current = manifest(&tx, case, &document).await?;
+	let (case, _, document) = crate::rpc::cases::find(&db, &slug).await?;
+	let current = manifest(&db, case, &document).await?;
 
 	if !current.clips.iter().flatten().any(|clip| clip == hash) {
 		return Err(crate::rpc::not_found("walkthrough clip").into());
 	}
 
 	let bytes = WalkthroughAudio::query()
-		.filter(|clip| clip.hash.eq(hash))
-		.first(&tx)
+		.filter(|clip| clip.audio_hash.eq(hash))
+		.first(&db)
 		.await?
 		.and_then(|clip| clip.audio)
 		.ok_or_else(|| crate::rpc::not_found("walkthrough clip"))?;
-	tx.commit().await?;
+	// Reauthorize after loading the bytes, so a concurrent edit or withdrawal
+	// cannot make an old authorization serve draft audio or a stale clip.
+	let (latest_case, public, latest) = crate::rpc::cases::find(&db, &slug).await?;
+	if case != latest_case || latest.revision().map_err(crate::rpc::invalid)? != current.revision {
+		return Err(crate::rpc::not_found("walkthrough clip").into());
+	}
 
 	// Keep shared caches out of the authorization path. Browsers may reuse
 	// audio downloaded while the case was released. Draft responses never cache.
@@ -460,8 +512,8 @@ impl From<NarrationStoreError> for HttpError {
 	fn from(error: NarrationStoreError) -> Self {
 		let (code, status) = match error {
 			NarrationStoreError::AccountBusy => ("narration_account_busy", 409),
-			NarrationStoreError::ClipBusy => ("narration_clip_busy", 409),
-			NarrationStoreError::ClipAttempted => ("narration_clip_already_attempted", 409),
+			NarrationStoreError::ConfirmationRequired => ("narration_confirmation_required", 409),
+			NarrationStoreError::StorageFull(_) => ("narration_storage_full", 507),
 			NarrationStoreError::AccountBudget(_) => ("narration_account_budget", 429),
 			NarrationStoreError::ServerBudget(_) => ("narration_server_budget", 429),
 			NarrationStoreError::Expired => ("narration_job_expired", 409),
@@ -493,6 +545,7 @@ struct ErrorBody<'a> {
 
 impl IntoResponse for HttpError {
 	fn into_response(self) -> Response {
+		let retry_after = self.0.retry_after();
 		let status =
 			StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 		let body = Json(ErrorBody {
@@ -503,6 +556,14 @@ impl IntoResponse for HttpError {
 		response
 			.headers_mut()
 			.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+		if let Some(wait) = retry_after {
+			let seconds = wait
+				.as_secs()
+				.saturating_add(u64::from(wait.subsec_nanos() > 0));
+			response
+				.headers_mut()
+				.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+		}
 		response
 	}
 }

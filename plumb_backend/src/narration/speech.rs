@@ -12,7 +12,7 @@ use serde::Serialize;
 pub(super) const MODEL: &str = "eleven_multilingual_v2";
 pub(super) const OUTPUT_FORMAT: &str = "mp3_44100_128";
 const API: &str = "https://api.elevenlabs.io/v1/text-to-speech";
-const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
+pub(super) const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy)]
@@ -122,7 +122,7 @@ impl ElevenLabs {
 	}
 
 	fn connect(key: &str, endpoint: String, timeout: Duration, https_only: bool) -> Option<Self> {
-		let mut key = HeaderValue::from_str(key).ok()?;
+		let mut key = HeaderValue::from_str(key.trim()).ok()?;
 		key.set_sensitive(true);
 		let client = Client::builder()
 			.user_agent("speech-client/1.0")
@@ -184,7 +184,12 @@ impl ElevenLabs {
 			.get(CONTENT_TYPE)
 			.and_then(|value| value.to_str().ok());
 
-		if !mime.is_some_and(|value| value.split(';').next() == Some("audio/mpeg")) {
+		if !mime.is_some_and(|value| {
+			value
+				.split(';')
+				.next()
+				.is_some_and(|media| media.trim().eq_ignore_ascii_case("audio/mpeg"))
+		}) {
 			return Err(SpeechError::InvalidAudio);
 		}
 
@@ -440,5 +445,66 @@ mod tests {
 			Err(SpeechError::TooLarge)
 		));
 		server.await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn mp3_media_type_is_case_insensitive() {
+		let (endpoint, server) = listen(Router::new().route(
+			"/{voice}",
+			post(|| {
+				async {
+					(
+						[(header::CONTENT_TYPE, "Audio/MPEG ; charset=binary")],
+						AUDIO.to_vec(),
+					)
+				}
+			}),
+		))
+		.await;
+		let client = ElevenLabs::connect(KEY, endpoint, Duration::from_secs(3), false).unwrap();
+		let request = SpeechRequest::new("audio", StockVoice::Elara).unwrap();
+		assert_eq!(client.synthesize(&request).await.unwrap(), AUDIO);
+		server.abort();
+	}
+
+	#[test]
+	fn production_constructor_trims_credentials() {
+		let client = ElevenLabs::new(&format!(" {KEY}\n")).expect("trimmed key");
+		assert!(client.key.as_bytes() == KEY.as_bytes());
+	}
+
+	#[tokio::test]
+	async fn production_constructor_pins_the_transport() {
+		const PROBE: &str = "PLUMB_TTS_TRANSPORT_TEST";
+		if std::env::var_os(PROBE).is_none() {
+			let status = std::process::Command::new(std::env::current_exe().unwrap())
+				.args([
+					"--exact",
+					"narration::speech::tests::production_constructor_pins_the_transport",
+				])
+				.env_clear()
+				.env(PROBE, "1")
+				.env("HTTPS_PROXY", "http://127.0.0.1:1")
+				.status()
+				.unwrap();
+			assert!(status.success());
+			return;
+		}
+
+		let client = ElevenLabs::new(KEY).unwrap();
+		assert_eq!(
+			client.endpoint,
+			"https://api.elevenlabs.io/v1/text-to-speech"
+		);
+		let config = format!("{:?}", client.client);
+		assert!(!config.contains("proxies:"));
+		assert!(config.contains("redirect_policy: \"Policy(None)\""));
+		let error = client
+			.client
+			.get("http://127.0.0.1:1")
+			.send()
+			.await
+			.unwrap_err();
+		assert!(error.is_builder());
 	}
 }

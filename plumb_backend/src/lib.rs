@@ -5,14 +5,14 @@
 #[cfg(feature = "server")]
 use leptoskit::db::Db;
 #[cfg(feature = "server")]
-use leptoskit::rpc::server::RateLimit;
-#[cfg(feature = "server")]
 use leptoskit::rpc::server::Server;
 #[cfg(feature = "server")]
 use leptoskit::server::axum;
 
 #[cfg(feature = "server")]
 mod narration;
+#[cfg(feature = "server")]
+mod rates;
 pub mod rpc;
 
 /// The app's queries and mutations, run on `db`. Every caller is anonymous
@@ -28,7 +28,7 @@ pub mod rpc;
 /// counted by their own address rather than the proxy's.
 #[cfg(feature = "server")]
 pub fn operations(db: Db) -> Server {
-	Server::new(db).rate_limit(RateLimit::new())
+	Server::new(db).rate_limit(rates::APP_RATES.rpc())
 }
 
 /// Installs the RPC and walkthrough audio routes.
@@ -40,9 +40,11 @@ pub fn router<S>(operations: &Server) -> axum::Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
-	operations
-		.router()
-		.merge(narration::routes(narration::Narrator::from_env()))
+	narration::start_cleanup(operations.db().clone());
+	operations.router().merge(narration::routes(
+		narration::Narrator::from_env(),
+		rates::APP_RATES.clone(),
+	))
 }
 
 #[cfg(feature = "server")]

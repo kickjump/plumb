@@ -112,33 +112,75 @@ key, walkthroughs continue to show captions and previously stored audio
 stays available. [ElevenLabs Voice Library](https://elevenlabs.io/docs/eleven-creative/voices/voice-library).
 
 The signed-in owner calls `POST /walkthrough/narrate` with
-`{"slug":"…","dry_run":true}`. The response counts the characters in distinct
-clip requests to send and those already recorded as `characters_to_send` and
-`characters_already_stored`. Show its `disclosure` to the owner. On
-approval, post the same slug with `dry_run` set to false and the returned
-`confirmation`. If the revision or synthesis settings changed, preview
-again.
+`{"slug":"…","dry_run":true}`. Show `disclosure`, `characters_to_send`,
+`characters_already_stored`, and any `deferred` stops to the owner. On
+approval, post the same slug with `dry_run: false` and the returned
+`confirmation`. Each confirmation is single-use and expires after 15
+minutes. A case edit, change in synthesis settings or quoted work, or a
+newer preview for that case requires a fresh confirmation.
 
-Plumb sends the exact playback narration, including contrary evidence, to
+Plumb sends the authored narration sentences plus any generated explanation
+titles and contrary-evidence text, including from private drafts, to
 `api.elevenlabs.io`. The request includes the stock voice, model, and
-synthesis settings. Account and case metadata stay on Plumb. ElevenLabs
-uses its standard retention for these requests. Plumb keeps the returned
-MP3s in its SQLite database under hashes of their requests.
-[ElevenLabs API reference](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/)
-and [billing and licensing](https://elevenlabs.io/docs/overview/administration/billing).
+synthesis settings. The API has request logging on by default and makes
+zero retention available to Enterprise customers. The terms describe how
+ElevenLabs uses content to improve the service and the training opt-out
+under **Terms and Privacy → Data use**. Operators bundling the service for
+end users should check the applicable agreement and OEM requirements.
+The OEM terms describe Scale, Business, Enterprise or equivalent plans,
+consent for storage and processing, and end-user agreements.
+[Create speech](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/) ·
+[Terms](https://elevenlabs.io/terms-of-use) · [EEA, Swiss and UK terms](https://elevenlabs.io/terms-of-use-eu) ·
+[OEM terms](https://elevenlabs.io/oem-terms).
 
 The limits are 10,000 characters per walkthrough, 20,000 per account per
 UTC day, and 100,000 per server database per UTC day. Each account can
 run one job at a time. A provider request has 15 seconds and a 2 MiB
 response cap, and the whole job has nine minutes. Attempts count toward
-the budget as soon as they start. A clip whose provider request may have
-been charged without saving audio needs operator review before replay.
+both daily budgets as soon as they start. Concurrent jobs can use up the
+server quota between stops. Earlier completed clips remain playable.
+When the provider might have charged for a failed request, the paying
+account can preview the remaining stops and retry the failed one after an
+hour. The `deferred` entries give zero-based playback indices and UTC Unix
+retry timestamps. A different account generates and pays for its own clips.
+
+The store allows 1 GiB of MP3 data, including space reserved for in-flight
+responses. A full store returns `narration_storage_full` before the next
+provider call. Hourly maintenance removes audio after seven days without
+a current case reference. Back up SQLite before rolling back narration.
+The migration refuses rollback while it holds audio or today's usage.
+
+An operator can inspect uncertain attempts with the local SQLite CLI.
+
+```sh
+sqlite3 "$db_path" <<'SQL'
+SELECT account, hash, characters, datetime(retry_at, 'unixepoch') AS retry_utc
+  FROM walkthrough_audio WHERE audio IS NULL AND retry_at > unixepoch()
+  AND coalesce(expires_at, 0) <= unixepoch();
+SQL
+```
+
+After checking provider billing, clear the wait for a specific inactive
+attempt using the account and request hash from that query. This preserves
+the daily usage already charged.
+
+```sh
+sqlite3 "$db_path" <<'SQL'
+.parameter init
+.parameter set @account 'PASTE_ACCOUNT_UUID'
+.parameter set @hash 'PASTE_REQUEST_HASH'
+UPDATE walkthrough_audio SET retry_at = unixepoch()
+WHERE account = @account AND hash = @hash AND audio IS NULL
+  AND retry_at > unixepoch() AND coalesce(expires_at, 0) <= unixepoch();
+SQL
+```
 
 Players call `POST /rpc/walkthrough_audio` with `{"slug":"…"}`. Check the
 returned `revision` against the current document, then use the matching
 index in `clips` for each stop from `walkthrough_playback()`. A null entry
 plays with captions alone. The shared `PlaybackStep::narration_text()`
-gives the text for spoken captions. Fetch each available hash from
+gives the text for spoken captions. Treat each returned hash as an opaque
+audio address and fetch it from
 `GET /walkthrough-audio/{slug}/{hash}.mp3` using the same session as the
 case. Plumb checks case visibility and current playback text on each
 fetch. Draft audio is uncached. Browsers can keep released audio for a

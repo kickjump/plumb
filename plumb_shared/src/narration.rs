@@ -69,6 +69,14 @@ pub fn narration_text_hash(text: &str) -> String {
 	format!("{:x}", Sha256::digest(text))
 }
 
+/// Addresses immutable audio even when repeating synthesis produces different bytes.
+pub fn narration_audio_hash(request_hash: &str, audio: &[u8]) -> String {
+	let mut digest = Sha256::new();
+	digest.update(request_hash);
+	digest.update(audio);
+	format!("{:x}", digest.finalize())
+}
+
 /// Audio availability for a specific case revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WalkthroughAudioManifest {
@@ -99,8 +107,21 @@ pub struct NarrationQuote {
 	pub characters_already_stored: usize,
 	/// Disclosure the owner sees before approving narration.
 	pub disclosure: String,
-	/// Binds approval to this case revision and synthesis settings.
-	pub confirmation: String,
+	/// Single-use approval issued by a dry run.
+	pub confirmation: Option<String>,
+	/// UTC Unix timestamp when the approval expires.
+	pub confirmation_expires_at: Option<i64>,
+	/// Playback stops with an in-flight request or a prior attempt that might have been billed.
+	pub deferred: Vec<DeferredNarration>,
+}
+
+/// A stop that is omitted from the quoted synthesis.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeferredNarration {
+	/// Zero-based index in playback order.
+	pub stop: usize,
+	/// UTC Unix timestamp when another attempt can be previewed.
+	pub retry_at: i64,
 }
 
 /// The same-origin audio URL for a case slug and a hash returned in its manifest.
