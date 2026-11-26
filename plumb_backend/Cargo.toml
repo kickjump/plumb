@@ -17,6 +17,9 @@ plumb_engine = { path = "../crates/plumb_engine", optional = true }
 leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 leptoskit = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
 uuid = { version = "1", features = ["serde"] }
 thiserror = { workspace = true, optional = true }
 
@@ -25,6 +28,8 @@ server = [
     "dep:leptos",
     "dep:leptoskit",
     "dep:plumb_db",
+    "dep:reqwest",
+    "dep:serde_json",
     "dep:thiserror",
     "dep:plumb_engine",
     "leptoskit/server",
@@ -37,7 +42,6 @@ server = [
 
 [dev-dependencies]
 http-body-util = "0.1"
-serde.workspace = true
 serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }
 

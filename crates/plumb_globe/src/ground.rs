@@ -100,7 +100,12 @@ impl GroundPhoto {
 		64.0 * f64::from(self.meta.detail.metres_per_pixel)
 	}
 
-	pub(crate) fn uniform(&self, altitude: f64, lighting: GroundLighting) -> [[f32; 4]; 3] {
+	pub(crate) fn uniform(
+		&self,
+		altitude: f64,
+		lighting: GroundLighting,
+		paper: bool,
+	) -> [[f32; 4]; 3] {
 		let rect = |image: &GroundImage| image.bounds.map(|angle| angle.to_radians() as f32);
 		let overview = self.meta.overview.as_ref();
 		let detail_mix = overview.map_or(1.0, |_| 1.0 - smooth(7_000.0, 22_000.0, altitude));
@@ -112,7 +117,7 @@ impl GroundPhoto {
 				visibility,
 				detail_mix,
 				f32::from(overview.is_some()),
-				f32::from(lighting == GroundLighting::ComputedShadows),
+				2.0 * f32::from(paper) + f32::from(lighting == GroundLighting::ComputedShadows),
 			],
 		]
 	}

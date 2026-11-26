@@ -5030,6 +5030,7 @@ dependencies = [
  "plumb_db",
  "plumb_engine",
  "plumb_shared",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

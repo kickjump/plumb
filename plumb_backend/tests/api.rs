@@ -874,7 +874,7 @@ async fn release_schema_rollback_preserves_version_two_cases() {
 		.unwrap();
 	let error = server
 		.db
-		.rollback(plumb_db::MIGRATIONS, 1)
+		.rollback(plumb_db::MIGRATIONS, 2)
 		.await
 		.unwrap_err();
 	assert!(

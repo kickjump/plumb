@@ -4,6 +4,7 @@ pub mod breaks;
 pub mod cases;
 pub mod clips;
 pub mod questions;
+pub mod walkthrough;
 
 #[cfg(feature = "server")]
 mod health;
@@ -21,7 +22,7 @@ use plumb_shared::records::PageRequest;
 use plumb_shared::validation::InvalidField;
 
 #[cfg(feature = "server")]
-fn invalid(error: InvalidField) -> rpc::Error {
+pub(crate) fn invalid(error: InvalidField) -> rpc::Error {
 	rpc::Error::invalid(error.to_string())
 }
 
@@ -46,7 +47,7 @@ fn sign_in_required() -> rpc::Error {
 }
 
 #[cfg(feature = "server")]
-fn not_found(record: &str) -> rpc::Error {
+pub(crate) fn not_found(record: &str) -> rpc::Error {
 	rpc::Error::Refused {
 		code: "not_found".to_owned(),
 		message: format!("{record} not found"),

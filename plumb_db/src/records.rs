@@ -1,5 +1,6 @@
 //! Cases and the records people add to them.
 
+mod narration;
 #[cfg(feature = "server")]
 mod read_case;
 mod release;
@@ -14,6 +15,7 @@ use leptoskit_db::geo::Geography;
 use leptoskit_db::geo::Point;
 use leptoskit_db::policy;
 use leptoskit_db::table;
+pub use narration::*;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::records::AnswerContent;
 use plumb_shared::records::ClipOrigin;
@@ -28,7 +30,7 @@ pub use release::*;
 	index(public, created_at),
 	index(title),
 	index(event_start),
-	hooks(before_write)
+	hooks(before_write, after_update)
 )]
 #[policy(select, |case, cx| case.public.eq(true)
 	| cx.signed_in(|me| case.owner_id.eq(Some(me.account))))]
@@ -100,6 +102,20 @@ impl leptoskit_db::BeforeWrite for Case {
 		self.summary.clone_from(&document.summary);
 		self.location = geography(document.place.point);
 		self.event_start = document.time.map(|time| time.start);
+		Ok(())
+	}
+}
+
+#[cfg(feature = "server")]
+impl leptoskit_db::AfterUpdate for Case {
+	async fn after_update(
+		old: &Self,
+		new: &Self,
+		tx: &impl leptoskit_db::Connection,
+	) -> leptoskit_db::Result<()> {
+		if old.document.0 != new.document.0 {
+			narration::prune_case_links(tx, new).await?;
+		}
 		Ok(())
 	}
 }
