@@ -328,7 +328,11 @@ pub fn MomentStamp(
 		.child(Icon(Glyph::Clock, 20, Tone::Ink2))
 		.child(
 			View()
-				.class("gap-1")
+				.class(if web_viewport {
+					"gap-1 flex-1 min-w-0"
+				} else {
+					"gap-1"
+				})
 				.child(Text(moment).class(classes(&[
 					Step::Sm.class(),
 					Weight::Bold.class(),
