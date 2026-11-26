@@ -152,7 +152,7 @@ pub async fn withdraw_case(cx: &rpc::MutationCx, slug: String) -> rpc::Result<()
 }
 
 #[cfg(feature = "server")]
-pub(super) async fn find(
+pub(crate) async fn find(
 	db: &impl Read,
 	slug: &str,
 ) -> rpc::Result<(Id<Case>, bool, CaseDocument)> {
@@ -167,7 +167,7 @@ pub(super) async fn find(
 }
 
 #[cfg(feature = "server")]
-pub(super) fn case_read_error(error: CaseDecodeError) -> rpc::Error {
+pub(crate) fn case_read_error(error: CaseDecodeError) -> rpc::Error {
 	match error {
 		CaseDecodeError::NewerVersion(_) => {
 			rpc::Error::Refused {
