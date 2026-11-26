@@ -23,7 +23,7 @@ pub struct EvidenceRow {
 	pub sources: String,
 }
 
-fn letter(index: usize) -> String {
+pub(crate) fn letter(index: usize) -> String {
 	if index < 26 {
 		((b'A' + index as u8) as char).to_string()
 	} else {

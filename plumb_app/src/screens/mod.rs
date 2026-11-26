@@ -6,6 +6,7 @@ mod compute;
 mod data;
 mod globe;
 pub mod home;
+pub mod walkthrough;
 
 #[cfg(all(
 	target_arch = "wasm32",

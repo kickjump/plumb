@@ -15,6 +15,7 @@ use crate::routes::CaseRoute;
 use crate::routes::ClaimRoute;
 use crate::routes::Navigation;
 use crate::routes::Route;
+use crate::routes::WalkthroughRoute;
 use crate::ui::bob::Lean;
 use crate::ui::bob::PlumbBob;
 use crate::ui::claim_row::ClaimRow;
@@ -408,7 +409,24 @@ fn CaseScreen(
 			Prompt::Link { url } => url,
 		};
 		SurfaceContent::new(wrap_body(body))
-			.head(head)
+			.head(
+				View()
+					.children(document.walkthrough.as_ref().map(|_| {
+						navigation
+							.link(
+								WalkthroughRoute {
+									slug: slug.clone(),
+									stop: None,
+								},
+								"Open walkthrough",
+							)
+							.class("min-h-11 justify-center")
+							.child(crate::ui::walkthrough::citation_label(
+								"Open walkthrough".into(),
+							))
+					}))
+					.child(head),
+			)
 			.omnibox(case_omni(OmniboxMode::BackOnly {
 				title: prompt.clone(),
 			}))

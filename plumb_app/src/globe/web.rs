@@ -80,7 +80,7 @@ export function layoutSceneLabels() {
 	const layer = frame?.querySelector(":scope > #plumb-map-leaders");
 	if (!layer) return;
 	const viewport = frame.getBoundingClientRect();
-	const controls = [...frame.querySelectorAll('[data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]')];
+	const controls = [...frame.querySelectorAll('[data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"], [data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"], [data-testid="walkthrough-top"], [data-testid="walkthrough-transport"]')];
 	const bounds = controls.map(node => node.getBoundingClientRect());
 	const moment = frame.querySelector("#plumb-map-moment");
 	if (moment) {
@@ -339,14 +339,16 @@ impl Renderer {
 							points: &points,
 							style: stroke(*tone, if *tone == Tone::Reported { 1.8 } else { 4.0 }),
 							dash: match tone {
-								Tone::PushedHolds | Tone::PushedStrained | Tone::PushedBreaks => {
-									Some(path_dash(points.as_slice()))
-								}
+								Tone::PushedHolds
+								| Tone::PushedStrained
+								| Tone::PushedBreaks
+								| Tone::WalkthroughEstimate => Some(path_dash(points.as_slice())),
 								Tone::Unknown | Tone::Context => Some(dash(120_000.0)),
 								_ => None,
 							},
 							reveal: 1.0,
-							head: (*tone != Tone::Reported).then_some(stroke(*tone, 7.0)),
+							head: (!matches!(tone, Tone::Reported | Tone::WalkthroughEstimate))
+								.then_some(stroke(*tone, 7.0)),
 							altitude_exaggeration: *altitude_scale,
 						},
 					);
@@ -570,6 +572,13 @@ fn prefers_reduced_motion(window: &web_sys::Window) -> bool {
 }
 
 fn scene_viewpoint(scene: &Scene, [width, height]: [f64; 2], padding: Insets) -> Viewpoint {
+	if let Some(shot) = scene.shot {
+		return Viewpoint {
+			heading: shot.heading,
+			tilt: shot.tilt,
+			..Viewpoint::nadir(shot.position.into())
+		};
+	}
 	let centre = scene
 		.positions
 		.first()
@@ -675,14 +684,28 @@ fn draw_scene(globe: GlobeHandle, session: &Session, scene: Scene) {
 				|| (scene.world && old.positions != scene.positions)
 		});
 	if reframe {
-		let seconds = if window.as_ref().is_some_and(prefers_reduced_motion) {
-			0.0
-		} else {
-			0.5
-		};
+		let seconds = super::move_seconds(
+			scene.shot.is_some(),
+			window.as_ref().is_some_and(prefers_reduced_motion),
+		);
 		let mut padding =
 			super::super::ui::sheet::globe_insets(size, scene.detent, scene.wide_panel);
 		let narrow = size[0] < f64::from(crate::ui::sheet::PANEL_FROM);
+		if scene.shot.is_some() {
+			padding = if size[0] < 1000.0 {
+				Insets {
+					top: 264.0,
+					bottom: size[1] * 0.48,
+					..Insets::default()
+				}
+			} else {
+				Insets {
+					left: 506.0,
+					bottom: size[1] * 0.16,
+					..Insets::default()
+				}
+			};
+		}
 		if scene.world && narrow {
 			padding.top = 84.0;
 		}
@@ -716,7 +739,7 @@ fn stroke(tone: Tone, width: f32) -> StrokeStyle {
 		Tone::Breaks | Tone::PushedBreaks => [0xf0, 0x85, 0x66, 0xff],
 		Tone::Unknown => [0xd2, 0xce, 0xc3, 0xff],
 		Tone::Reported => [0xff, 0xfa, 0xf0, 0xff],
-		Tone::Context => [0xc9, 0xcd, 0xd0, 0xff],
+		Tone::Context | Tone::WalkthroughEstimate => [0xc9, 0xcd, 0xd0, 0xff],
 	};
 	StrokeStyle {
 		core,

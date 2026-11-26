@@ -52,7 +52,7 @@ pub fn InvestigationFrame(
 		.children(floating(detent, content, wide))
 }
 
-fn globe_status() -> Option<Element> {
+pub(super) fn globe_status() -> Option<Element> {
 	let status = crate::globe::GlobeHandle::current()?
 		.availability()
 		.message();

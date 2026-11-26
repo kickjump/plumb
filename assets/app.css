@@ -95,3 +95,27 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 		transition-duration: 0s !important;
 	}
 }
+
+#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-top"], [data-testid="walkthrough-slips"]) {
+	z-index: 3;
+}
+
+#plumb-investigation [data-testid="walkthrough-pins"] {
+	pointer-events: none;
+}
+
+[data-testid="walkthrough-pins"] [data-testid="map-pin"] {
+	pointer-events: auto;
+}
+
+@media (width < 1000px) {
+	[data-testid="walkthrough-caption"]:has([data-testid="walkthrough-more"]) #plumb-walkthrough-copy {
+		padding-bottom: 12px;
+		mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+	}
+
+	[data-testid="walkthrough-transport"] button {
+		padding-inline: 7px;
+		font-size: 14px;
+	}
+}

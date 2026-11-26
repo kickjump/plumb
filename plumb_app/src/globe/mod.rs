@@ -78,6 +78,7 @@ pub enum Tone {
 	Unknown,
 	Reported,
 	Context,
+	WalkthroughEstimate,
 }
 
 /// A path vertex and its optional time in seconds.
@@ -335,6 +336,27 @@ pub(crate) struct Scene {
 	pub wide_panel: bool,
 	pub detent: crate::ui::sheet::Detent,
 	pub world: bool,
+	pub shot: Option<WalkthroughShot>,
+}
+
+/// The camera pose of the current walkthrough stop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WalkthroughShot {
+	pub position: Position,
+	pub heading: f64,
+	pub tilt: f64,
+}
+
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "web", not(feature = "extension"))
+))]
+pub(crate) fn move_seconds(walkthrough: bool, reduced_motion: bool) -> f64 {
+	match (walkthrough, reduced_motion) {
+		(_, true) => 0.0,
+		(true, false) => 2.4,
+		(false, false) => 0.5,
+	}
 }
 
 impl GlobeHandle {
