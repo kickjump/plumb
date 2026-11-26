@@ -631,11 +631,12 @@ mod ground_photo_tests {
 				.is_ok()
 		);
 		assert!(tester.find(&Finder::label("Earlier: 12 Oct 2026")).is_ok());
-		assert!(
-			tester
-				.find(&Finder::test_id("ground-computed-shadows"))
-				.is_ok()
-		);
+		// The light controls are below the scroll fold on a phone.
+		assert!(tester.tree().contains("Shadows for 22:47 UTC, computed"));
+		tester
+			.tap(&Finder::test_id("ground-photo-close"))
+			.unwrap();
+		assert!(!tester.tree().contains("Shadows for 22:47 UTC, computed"));
 	}
 }
 
