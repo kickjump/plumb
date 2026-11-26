@@ -233,7 +233,7 @@ pub enum ClaimCheck {
 pub struct PhysicsCheck {
 	/// Instrument ID from the engine catalogue.
 	pub instrument: InstrumentId,
-	/// An explicit baseline value in SI for every instrument input.
+	/// Baseline values in SI. Optional evidence bounds may be left unknown.
 	pub inputs: Inputs,
 	/// Reported values, plausible ranges and citations by instrument input key.
 	pub assumptions: BTreeMap<String, InputAssumption>,

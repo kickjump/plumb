@@ -94,7 +94,7 @@ pub struct Shield {
 }
 
 /// The heat shields the instrument knows, lightest first.
-pub const SHIELDS: [Shield; 5] = [
+pub const SHIELDS: [Shield; 6] = [
 	Shield {
 		code: 1,
 		name: "a bare aluminium skin",
@@ -130,11 +130,18 @@ pub const SHIELDS: [Shield; 5] = [
 		source: "The Stardust capsule heat shield was sized to withstand a nominal peak heating rate of 1.2 kW/cm²",
 		url: "https://en.wikipedia.org/wiki/Atmospheric_entry",
 	},
+	Shield {
+		code: 6,
+		name: "silica tiles like Starship's hexagonal black tiles",
+		limit: Limit::Temperature(1_673.15),
+		source: "Wikipedia's Starship spacecraft page (read November 2026): a heat shield of eighteen thousand hexagonal silica tiles \"that can withstand temperatures of 1,400 °C (2,600 °F)\"; SpaceX's own rating was not read",
+		url: "https://en.wikipedia.org/wiki/SpaceX_Starship_(spacecraft)",
+	},
 ];
 
 /// The shield with this code, rounded to the nearest.
 pub fn shield(code: f64) -> Shield {
-	let c = code.round().clamp(1.0, 5.0) as u8;
+	let c = code.round().clamp(1.0, 6.0) as u8;
 	SHIELDS[usize::from(c) - 1]
 }
 
@@ -168,8 +175,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 		InputSpec::quantity("lift_to_drag", "Lift compared with drag", Unit::Ratio, (0.0, 3.0), (0.0, 0.0, 0.0))
 			.help("How much sideways push the body gets from the air compared with drag. Zero for a plain ballistic body; a tilted capsule can have 0.3, the Space Shuttle about 1. The push is used to hold the path up while it is still descending.")
 			.source(Source::note("Zero is a ballistic body")),
-		InputSpec::setting("shield", "Kind of heat shield", Unit::Count, (1.0, 5.0), 5.0)
-			.help("1 a bare aluminium skin, 2 Space Shuttle-type ceramic tiles, 3 carbon–carbon, 4 a light ablator (Mars Science Laboratory), 5 a heavy ablator (Stardust)."),
+		InputSpec::setting("shield", "Kind of heat shield", Unit::Count, (1.0, 6.0), 5.0)
+			.help("1 a bare aluminium skin, 2 Space Shuttle-type ceramic tiles, 3 carbon–carbon, 4 a light ablator (Mars Science Laboratory), 5 a heavy ablator (Stardust), 6 Starship-type silica tiles."),
 		InputSpec::quantity("emissivity", "How well the surface glows off heat", Unit::Ratio, (0.3, 1.0), (0.8, 0.85, 0.9))
 			.help("A surface sheds heat as light in proportion to this number (1 is a perfect glow). Only used for the skins that shed heat by glowing: bare metal, tiles and carbon–carbon.")
 			.source(Source::note("Engine's own estimate: coated ceramics and carbon–carbon glow at about 0.8 to 0.9")),
@@ -183,14 +190,14 @@ pub(crate) fn spec() -> InstrumentSpec {
 	InstrumentSpec {
 		id: InstrumentId::ReentryHeating,
 		title: "Could it survive coming back?".to_owned(),
-		question: "A body meets the atmosphere at a given speed and angle: how hard does it slow down, how hot does its nose get and how much heat does it soak up, and could the heat shield it carries take that?".to_owned(),
-		claim: "The body slows down no harder than its occupants can take, and its nose heating stays within what its heat shield has been shown to survive.".to_owned(),
+		question: "A body meets the atmosphere at a given speed and angle: how hard does it slow down, how hot does its nose get and how much heat does it soak up, and how does heating compare with the shield's modeled capacity?".to_owned(),
+		claim: "The body slows down no harder than its occupants can take, and its nose heating stays within the heat shield's capacity.".to_owned(),
 		inputs,
 		limits: vec![
 			"Only convective heating of the nose is computed. At speeds above about 10 km/s the hot gas also radiates heat onto the body, which adds to the heating (a fifth to a third for Stardust); that is not included, so for lunar-return speeds and faster the verdict is on the generous side.".to_owned(),
 			"The nose heating relation is good to about a quarter. The heating margin carries a best case a quarter lower, so Breaks means the shield fails even then.".to_owned(),
 			"Lift is simple: the body pushes up while still descending and not at all once it climbs. Real vehicles bank to steer the path, which is how a lifting capsule or the Space Shuttle keeps its load low; their loads here are an upper estimate.".to_owned(),
-			"The shield is judged only by its peak heating rate. How much heat it can soak up in total (how thick it is) is not modelled: the total heat load is reported, but no published capacity was found to compare it against.".to_owned(),
+"Heat capacity depends on exposure time and thickness. This check compares peak flux only. Starship-type silica tile temperature is unverified and cannot rule out an entry.".to_owned(),
 			"The air is standard and the Earth is a smooth sphere without spin or wind; the flow around the body is not simulated, only a published relation for its nose.".to_owned(),
 			"The body does not break up, tumble or flip; a body that enters sideways and presents more area than given would slow earlier and heat less.".to_owned(),
 		],
@@ -327,6 +334,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let eps = r.v("emissivity");
 	let g_limit = r.v("deceleration_limit");
 	let shield = shield(r.v("shield"));
+	let verified_rating = shield.code != 6;
 	let bearing = r.v("entry_bearing");
 	let (lat, lon) = (r.v("entry_latitude"), r.v("entry_longitude"));
 	let area = PI * d * d / 4.0;
@@ -342,6 +350,15 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	};
 	let skin_temperature = |q: f64| (q / (eps * STEFAN_BOLTZMANN)).powf(0.25);
 	let sp = spec();
+	let eps_best = sp
+		.inputs
+		.iter()
+		.find(|i| i.key == "emissivity")
+		.map_or(eps, |i| eps.max(i.plausible.high));
+	let best_limit = match shield.limit {
+		Limit::Temperature(t) => eps_best * STEFAN_BOLTZMANN * t.powi(4),
+		Limit::Flux(q) => q,
+	};
 	let mut b = FindingBuilder::new(InstrumentId::ReentryHeating, &sp.claim);
 	b.margin(Margin::new(
 		"Strongest slowing against what the occupants or contents can take",
@@ -349,15 +366,18 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		g_limit,
 		Unit::GForce,
 	));
-	b.margin(
-		Margin::new(
-			"Peak heating at the nose against what the heat shield has survived",
-			e.peak_flux,
-			shield_limit,
-			Unit::HeatFlux,
-		)
-		.with_best_case(e.peak_flux * (1.0 - HEATING_MODEL_ERROR), Unit::HeatFlux),
+	let heat = Margin::new(
+		"Estimated nose heating against the shield's modeled thermal capacity",
+		e.peak_flux,
+		shield_limit,
+		Unit::HeatFlux,
 	);
+	let favourable = e.peak_flux * (1.0 - HEATING_MODEL_ERROR);
+	b.margin(if verified_rating {
+		heat.with_best_case(favourable * shield_limit / best_limit, Unit::HeatFlux)
+	} else {
+		heat.as_estimate()
+	});
 	if e.skipped {
 		b.margin(Margin::new(
 			"Staying in the atmosphere instead of skipping back out into space",
@@ -428,7 +448,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	));
 	b.fact(Fact::new(
 		"shield_limit",
-		"Heating this shield has survived",
+		"Calculated thermal capacity of this shield",
 		shield_limit,
 		Unit::HeatFlux,
 	));
@@ -504,8 +524,13 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let heat_load = e.heat_load;
 	let best = peak_flux * (1.0 - HEATING_MODEL_ERROR);
 	let summary = move |verdict: Verdict, m: &[Margin]| {
+		let rating = if verified_rating {
+			""
+		} else {
+			" (unverified temperature rating)"
+		};
 		let core = format!(
-			"On the way in the body is slowed by up to {}, and its nose is heated at up to {} (a total of {} per square metre of nose); its shield is {}, which has survived {}",
+			"On the way in the body is slowed by up to {}, and its nose is heated at up to {} (a total of {} per square metre of nose); the modeled capacity for {} is {}{rating}",
 			Unit::GForce.show(peak_load),
 			Unit::HeatFlux.show(peak_flux),
 			Unit::HeatLoad.show(heat_load),
@@ -523,16 +548,26 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 				} else {
 					format!(
 						"{core}; it does not fit, because of: {}.",
-						m.first()
+						m.iter()
+							.find(|margin| margin.status == Verdict::Breaks)
 							.map(|t| t.label.to_lowercase())
 							.unwrap_or_default()
 					)
 				}
 			}
+			Verdict::CantTell if !verified_rating => {
+				format!(
+					"{core}. The temperature rating is unverified. A favourable heating estimate gives {}, with a modeled capacity of {} at the favourable emissivity of {}. These estimates cannot rule out the entry.",
+					Unit::HeatFlux.show(best),
+					Unit::HeatFlux.show(best_limit),
+					crate::unit::sig4(eps_best)
+				)
+			}
 			Verdict::CantTell => {
 				format!(
-					"{core}; the heating would be over what the shield has survived, but only by less than this model's own error (with a quarter off, {}, it fits), so it cannot say.",
-					Unit::HeatFlux.show(best)
+					"{core}. With the heating estimate lowered, it is {} against {} of capacity at the favourable emissivity. The comparison is within the uncertainty.",
+					Unit::HeatFlux.show(best),
+					Unit::HeatFlux.show(best_limit)
 				)
 			}
 		}

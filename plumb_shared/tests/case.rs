@@ -1,7 +1,10 @@
 //! The versioned case format and the documents the application ships.
 
+use plumb_engine::InstrumentId;
+use plumb_engine::describe;
 use plumb_shared::case::CASE_JSON_LIMIT;
 use plumb_shared::case::CaseDocument;
+use plumb_shared::case::ClaimCheck;
 use plumb_shared::case::ContraryEvidence;
 use plumb_shared::case::PlaybackStep;
 use plumb_shared::case::bundled_cases;
@@ -79,6 +82,48 @@ fn case_json_round_trips() {
 		let encoded = serde_json::to_string(&document).unwrap();
 		let decoded = CaseDocument::from_json(&encoded).unwrap();
 		assert_eq!(decoded, document);
+	}
+}
+
+#[test]
+fn old_cases_can_leave_new_evidence_bounds_unknown() {
+	for (instrument, key, unknown) in [
+		(InstrumentId::SightHorizon, "refraction_upper_bound", -1.0),
+		(InstrumentId::MotionTravel, "verified_speed_limit", 0.0),
+	] {
+		let mut check =
+			json!({"instrument": instrument, "inputs": {}, "assumptions": {}, "dials": []});
+		for spec in describe(instrument).inputs {
+			if spec.key == key {
+				continue;
+			}
+			check["inputs"][spec.key.as_str()] = json!(spec.default_value());
+			check["assumptions"][spec.key.as_str()] = json!({
+				"reported": null,
+				"plausible": spec.plausible,
+				"source_ids": ["field-notes"],
+			});
+		}
+		let mut legacy: Value = serde_json::from_str(LEGACY_V1_FIXTURE).unwrap();
+		legacy["claims"][0]["check"] = json!({"physics": check});
+		let doc = CaseDocument::from_json(&legacy.to_string()).unwrap();
+		let ClaimCheck::Physics(physics) = &doc.claims[0].check else {
+			panic!("expected a physics check");
+		};
+		assert_eq!(physics.inputs.get(key), None);
+		assert!(!physics.assumptions.contains_key(key));
+		assert_eq!(physics.finding().unwrap().inputs.get(key), Some(unknown));
+
+		let path = format!("claims[0].check.physics.inputs.{key}");
+		let mut dial_without_value = legacy.clone();
+		dial_without_value["claims"][0]["check"]["physics"]["dials"] = json!([key]);
+		assert_eq!(parse_err(&dial_without_value).field, path);
+
+		legacy["claims"][0]["check"]["physics"]["inputs"][key] = json!(unknown);
+		assert_eq!(
+			parse_err(&legacy).field,
+			format!("claims[0].check.physics.assumptions.{key}"),
+		);
 	}
 }
 

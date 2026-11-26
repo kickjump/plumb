@@ -186,7 +186,9 @@ fn an_object_beyond_both_horizons_breaks_the_claim() {
 	let seen = |km: f64| {
 		evaluate(
 			InstrumentId::SightHorizon,
-			&Inputs::new().with("distance", km * 1_000.0),
+			&Inputs::new()
+				.with("distance", km * 1_000.0)
+				.with("refraction_upper_bound", 0.2),
 		)
 		.unwrap()
 		.verdict
@@ -352,7 +354,7 @@ fn shadow_length_and_the_times_that_fit() {
 // ---- launch.delta_v -------------------------------------------------------------------------
 
 #[test]
-fn falcon_9_published_payload_is_feasible_and_double_is_not() {
+fn falcon_9_published_payload_is_feasible_and_lossless_bound_can_rule_out_a_heavy_payload() {
 	// Wikipedia, "Falcon 9 Block 5": 22 800 kg expendable to low Earth orbit.
 	let p = falcon_9_block_5();
 	let base = p.inputs_for(InstrumentId::LaunchDeltaV);
@@ -369,12 +371,12 @@ fn falcon_9_published_payload_is_feasible_and_double_is_not() {
 		"{}",
 		published.summary
 	);
-	let double = evaluate(
+	let heavy = evaluate(
 		InstrumentId::LaunchDeltaV,
-		&base.with("payload_mass", 45_600.0),
+		&base.with("payload_mass", 228_000.0),
 	)
 	.unwrap();
-	assert_eq!(double.verdict, Verdict::Breaks, "{}", double.summary);
+	assert_eq!(heavy.verdict, Verdict::Breaks, "{}", heavy.summary);
 }
 
 #[test]
@@ -469,13 +471,13 @@ fn falcon_9_like_ascent_reaches_orbital_speed_and_fails_with_less_thrust() {
 		fact(&f, "staging_time")
 	);
 
-	// Half the thrust: the rocket cannot even leave the pad at first.
+	// A tenth of the thrust cannot lift the stack even after using its first-stage propellant.
 	let weak = evaluate(
 		InstrumentId::LaunchAscent,
 		&base
 			.clone()
-			.with("stage1_thrust_vac", 8_227_000.0 / 2.0)
-			.with("stage2_thrust_vac", 934_000.0 / 2.0),
+			.with("stage1_thrust_vac", 8_227_000.0 / 10.0)
+			.with("stage2_thrust_vac", 934_000.0 / 10.0),
 	)
 	.unwrap();
 	assert_eq!(weak.verdict, Verdict::Breaks);
@@ -534,13 +536,13 @@ fn falcon_9_published_maximum_payload_is_strained_in_the_ascent_too() {
 	.unwrap();
 	assert!(max.verdict.is_consistent(), "{}", max.summary);
 	assert_eq!(max.verdict, Verdict::Strained);
-	let double = evaluate(
+	let heavy = evaluate(
 		InstrumentId::LaunchAscent,
 		&p.inputs_for(InstrumentId::LaunchAscent)
-			.with("payload_mass", 45_600.0),
+			.with("payload_mass", 228_000.0),
 	)
 	.unwrap();
-	assert_eq!(double.verdict, Verdict::Breaks);
+	assert_eq!(heavy.verdict, Verdict::Breaks);
 }
 
 #[test]

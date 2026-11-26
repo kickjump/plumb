@@ -20,6 +20,7 @@ use crate::finding::Fact;
 use crate::finding::Finding;
 use crate::finding::FindingBuilder;
 use crate::finding::Margin;
+use crate::finding::STRAINED_FROM;
 use crate::finding::Verdict;
 use crate::geo::GeometryRole;
 use crate::geo::destination;
@@ -81,6 +82,53 @@ pub(crate) fn spec() -> InstrumentSpec {
 			Formula::new("t = d / (c + w)", "Delay over a distance d with wind w along the path", wikipedia("Speed_of_sound")),
 		],
 	}
+}
+
+/// Every value of `distance` or `delay` at which the verdict can change, solved exactly.
+///
+/// The verdict is one comparison: the gap between the reported delay and the delay sound needs,
+/// against an allowance, with a different allowance on the early and late sides (see [`run`]). With
+/// `c` the speed along the path, `t` the reported delay, `a` the timing allowance and `u` the
+/// speed uncertainty, the verdict changes where the gap is the fraction `k` of the allowance, for `k`
+/// equal to [`STRAINED_FROM`] and to 1:
+///
+/// * on the late side (`t ≥ d/c`): `d = c·(t − k·a) / (1 + k·u/(1−u))`;
+/// * on the early side (`t ≤ d/c`): `d = c·(t + k·a) / (1 − k·u/(1+u))`.
+///
+/// Varying the delay at a fixed distance gives `t = d/c ± k·(a + (d/c)·u/(1∓u))`. The check also
+/// stops existing when the distance or delay is zero. Returns `None` for any other input.
+pub(crate) fn change_points(
+	key: &str,
+	v: &std::collections::BTreeMap<String, f64>,
+) -> Option<Vec<f64>> {
+	let get = |k: &str| v.get(k).copied();
+	let c = speed_of_sound(get("air_temperature")?) + get("wind_along_path")?;
+	let (dist, delay) = (get("distance")?, get("delay")?);
+	let (a, u) = (get("delay_timing_tolerance")?, get("speed_uncertainty")?);
+	if c <= 1.0 || u >= 1.0 {
+		return None;
+	}
+	let ks = [STRAINED_FROM, 1.0];
+	let mut out = vec![0.0];
+	match key {
+		"distance" if delay > 0.0 => {
+			for k in ks {
+				out.push(c * (delay - k * a) / (1.0 + k * u / (1.0 - u)));
+				out.push(c * (delay + k * a) / (1.0 - k * u / (1.0 + u)));
+			}
+			out.push(c * delay);
+		}
+		"delay" if dist > 0.0 => {
+			let t0 = dist / c;
+			for k in ks {
+				out.push(t0 + k * (a + t0 * u / (1.0 - u)));
+				out.push(t0 - k * (a + t0 * u / (1.0 + u)));
+			}
+			out.push(t0);
+		}
+		_ => return None,
+	}
+	Some(out)
 }
 
 pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {

@@ -65,12 +65,10 @@ fn a_break_point_really_flips_the_verdict() {
 		"bracket is {} kg wide",
 		(up.value - up.value_before).abs()
 	);
-	// The break point is the budget's own limit: the "max payload" fact.
-	let cap = evaluate(InstrumentId::LaunchDeltaV, &base)
-		.unwrap()
-		.fact("max_payload")
-		.unwrap()
-		.value;
+	// The break point follows the lossless energy floor under the most favourable efficiency: the "max payload, best case" fact, beyond the usual one.
+	let finding = evaluate(InstrumentId::LaunchDeltaV, &base).unwrap();
+	let cap = finding.fact("max_payload_best_case").unwrap().value;
+	assert!(cap > finding.fact("max_payload").unwrap().value);
 	assert!((up.value - cap).abs() < 5.0, "{} against {cap}", up.value);
 	// Distances from the reported value (22.8 t) and from the plausible edge (22.8 t, from the preset spec).
 	assert!((up.change_from_reported - (up.value - 22_800.0)).abs() < 1e-9);
@@ -134,7 +132,7 @@ fn break_point_works_for_a_numerical_ascent() {
 		.below
 		.expect("a weak enough first stage cannot reach orbit");
 	assert!(
-		low.value < 8_000_000.0 && low.value > 4_000_000.0,
+		low.value < 2_000_000.0 && low.value > 1_000_000.0,
 		"{}",
 		low.value
 	);
@@ -160,7 +158,7 @@ fn break_point_works_for_a_numerical_ascent() {
 
 #[test]
 fn break_point_when_already_broken_finds_where_it_recovers() {
-	let base = f9_delta_v(45_600.0);
+	let base = f9_delta_v(228_000.0);
 	let bp = break_point(&BreakPointRequest {
 		instrument: InstrumentId::LaunchDeltaV,
 		inputs: base.clone(),
@@ -236,6 +234,7 @@ fn request(seed: u64, ranges: BTreeMap<String, Span>) -> RobustnessRequest {
 		inputs: Inputs::new().with("payload_mass", 22_800.0),
 		vary: None,
 		ranges,
+		together: Vec::new(),
 		samples: 2_000,
 		seed,
 		upstream: None,
@@ -272,7 +271,7 @@ fn robustness_counts_add_up_and_it_is_not_a_probability_of_the_event() {
 		c.holds + c.strained + c.breaks + c.cant_tell + c.invalid,
 		r.samples
 	);
-	let share = r.share_of_samples_holding.unwrap();
+	let share = r.share_of_all_samples_holding;
 	assert!((0.0..=1.0).contains(&share));
 	assert!(
 		share > 0.05 && share < 0.999,
@@ -295,8 +294,7 @@ fn robustness_moves_the_right_way_when_a_range_is_tightened() {
 	let share = |ranges: BTreeMap<String, Span>| {
 		robustness(&request(5, ranges))
 			.unwrap()
-			.share_of_samples_holding
-			.unwrap()
+			.share_of_all_samples_holding
 	};
 	let loss = |lo: f64, mid: f64, hi: f64| {
 		let mut m = BTreeMap::new();
@@ -320,14 +318,9 @@ fn robustness_moves_the_right_way_when_a_range_is_tightened() {
 }
 
 #[test]
-fn robustness_reports_where_failures_tend_to_happen() {
-	let r = robustness(&request(9, BTreeMap::new())).unwrap();
-	let g = r.varied.iter().find(|v| v.key == "gravity_loss").unwrap();
-	let pct = g.percentile_when_breaking.expect("enough samples broke");
-	assert!(
-		pct > 0.6,
-		"failures should cluster at high gravity loss, got {pct}"
-	);
+fn robustness_reports_where_physical_failures_tend_to_happen() {
+	let ranges = BTreeMap::from([("stage2_isp_vac".to_owned(), Span::new(80.0, 220.0, 350.0))]);
+	let r = robustness(&request(9, ranges)).unwrap();
 	let isp = r.varied.iter().find(|v| v.key == "stage2_isp_vac").unwrap();
 	assert!(
 		isp.percentile_when_breaking.unwrap() < 0.49,
@@ -382,6 +375,7 @@ fn robustness_can_sample_a_numerical_instrument() {
 			"drag_coefficient".to_owned(),
 		]),
 		ranges: falcon_9_block_5().ranges_for(InstrumentId::LaunchAscent),
+		together: Vec::new(),
 		samples: 40,
 		seed: 3,
 		upstream: None,
@@ -397,7 +391,10 @@ fn robustness_can_sample_a_numerical_instrument() {
 // ---- re-planned steering ---------------------------------------------------------------------
 
 #[test]
-fn a_break_point_on_thrust_reflects_what_the_vehicle_could_do_not_a_plan_tuned_for_the_nominal() {
+fn a_weak_first_stage_breaks_only_where_it_cannot_leave_the_pad_whatever_the_steering() {
+	// Thrust changes how much speed gravity takes, but no steering plan can prove that loss, so a
+	// missed orbit with enough propellant energy is Can't tell. The one thing thrust alone settles is
+	// liftoff: even the lightest first-stage stack must have thrust above its weight.
 	let ship = plumb_engine::vehicles::starship_v3();
 	let base = ship.inputs_for(InstrumentId::LaunchAscent);
 	let find = |search: f64| {
@@ -411,17 +408,43 @@ fn a_break_point_on_thrust_reflects_what_the_vehicle_could_do_not_a_plan_tuned_f
 		})
 		.unwrap()
 		.below
-		.expect("a weak enough first stage cannot reach orbit")
-		.value
+		.expect("a weak enough first stage cannot lift off")
 	};
 	let fixed = find(0.0);
 	let replanned = find(1.0);
-	// With a plan that is re-made for the pushed thrust the vehicle tolerates a much larger fall.
 	assert!(
-		replanned < 0.85 * fixed,
-		"re-planned {replanned} N against fixed {fixed} N"
+		(replanned.value / fixed.value - 1.0).abs() < 0.01,
+		"re-planned {} N against fixed {} N",
+		replanned.value,
+		fixed.value
 	);
-	assert!(replanned > 40.0e6, "but it is not free: {replanned} N");
+	let at = |thrust: f64| {
+		evaluate(
+			InstrumentId::LaunchAscent,
+			&base
+				.clone()
+				.with("steering_search", 1.0)
+				.with("stage1_thrust_vac", thrust),
+		)
+		.unwrap()
+	};
+	let broken = at(replanned.value);
+	assert_eq!(broken.verdict, Verdict::Breaks, "{}", broken.summary);
+	let tw = broken.fact("liftoff_thrust_to_weight").unwrap().value;
+	let mass = broken.fact("liftoff_mass").unwrap().value;
+	let reserve = base.get("propellant_at_staging").unwrap_or_default();
+	let propellant = base.get("stage1_prop_mass").unwrap();
+	let expected = (mass - propellant + reserve) / mass;
+	assert!(
+		(tw - expected).abs() < 1e-8,
+		"initial ratio {tw}, expected {expected}"
+	);
+	assert!(
+		broken.summary.contains("cannot lift itself off the pad"),
+		"{}",
+		broken.summary
+	);
+	assert_ne!(at(replanned.value_before).verdict, Verdict::Breaks);
 }
 
 #[test]
@@ -441,18 +464,28 @@ fn re_planning_never_does_worse_than_the_plan_it_starts_from() {
 				"stage1_thrust_vac",
 				base.get("stage1_thrust_vac").unwrap() * scale,
 			);
-			let u = |search: f64| {
+			let flight = |search: f64| {
 				evaluate(
 					InstrumentId::LaunchAscent,
 					&perturbed.clone().with("steering_search", search),
 				)
 				.unwrap()
-				.margins
-				.iter()
-				.map(|m| m.utilisation)
-				.fold(0.0, f64::max)
 			};
-			assert!(u(1.0) <= u(0.0) + 0.005, "{} at thrust x{scale}", p.id);
+			let fixed = flight(0.0);
+			let replanned = flight(1.0);
+			if fixed.verdict.is_consistent() {
+				assert!(
+					replanned.verdict.is_consistent(),
+					"{} at thrust x{scale}: {}",
+					p.id,
+					replanned.summary
+				);
+				assert!(
+					replanned.margins[0].utilisation <= fixed.margins[0].utilisation + 0.005,
+					"{} at thrust x{scale}",
+					p.id
+				);
+			}
 		}
 	}
 }

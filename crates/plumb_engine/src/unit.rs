@@ -73,6 +73,14 @@ pub enum Unit {
 	Joule,
 	/// Pascals, shown as pascals (for very small overpressures and sound levels).
 	Pascal,
+	/// A rate of things per second, shown per hour (vehicles per hour).
+	PerHour,
+	/// Things per square metre (people in a crowd).
+	PerSquareMetre,
+	/// Things per second for each metre of width, shown per minute (people through an exit).
+	PerSecondPerMetre,
+	/// People or vehicles per second, shown per minute.
+	PerMinute,
 }
 
 impl Unit {
@@ -95,6 +103,9 @@ impl Unit {
 			Self::EpochSeconds => "s since 1970-01-01T00:00Z",
 			Self::KilogramPerSecond => "kg/s",
 			Self::SquareMetre => "m²",
+			Self::PerHour | Self::PerMinute => "1/s",
+			Self::PerSquareMetre => "1/m²",
+			Self::PerSecondPerMetre => "1/(s·m)",
 		}
 	}
 
@@ -115,6 +126,9 @@ impl Unit {
 			Self::HeatFlux => ("W/cm²", 1e-4, 0.0),
 			Self::HeatLoad => ("MJ/m²", 1e-6, 0.0),
 			Self::Joule => ("GJ", 1e-9, 0.0),
+			Self::PerHour => ("per hour", 3600.0, 0.0),
+			Self::PerMinute => ("per minute", 60.0, 0.0),
+			Self::PerSecondPerMetre => ("per minute per metre", 60.0, 0.0),
 			_ => return None,
 		};
 		Some(DisplayUnit {
@@ -156,6 +170,45 @@ pub fn sig4(v: f64) -> String {
 	}
 }
 
+/// A length of time as a person reads it: seconds below two minutes, then minutes and seconds,
+/// then hours and minutes (`"1 h 2 min"`), then days and hours. Used in sentences, never in numbers
+/// that are stored.
+pub fn duration(seconds: f64) -> String {
+	if !seconds.is_finite() {
+		return "an unbounded time".to_owned();
+	}
+	let sign = if seconds < 0.0 { "minus " } else { "" };
+	let s = seconds.abs();
+	// Whole units only: "30 min" and not "30 min 0 s".
+	let parts = |big: f64, big_name: &str, small: f64, small_name: &str| {
+		if small == 0.0 {
+			format!("{big:.0} {big_name}")
+		} else {
+			format!("{big:.0} {big_name} {small:.0} {small_name}")
+		}
+	};
+	// Each form rounds the whole time to its smaller unit first and then splits it, so a time just
+	// under a boundary reads "2 h" and not "1 h 60 min".
+	let split = |small: f64, per_big: f64| {
+		let total = (s / small).round();
+		let big = (total / per_big).floor();
+		(big, total - big * per_big)
+	};
+	let text = if s < 120.0 {
+		format!("{} s", sig4(s))
+	} else if s < 7_200.0 {
+		let (m, sec) = split(1.0, 60.0);
+		parts(m, "min", sec, "s")
+	} else if s < 172_800.0 {
+		let (h, m) = split(60.0, 60.0);
+		parts(h, "h", m, "min")
+	} else {
+		let (d, h) = split(3_600.0, 24.0);
+		parts(d, "days", h, "h")
+	};
+	format!("{sign}{text}")
+}
+
 /// "3.4%" style percentage for a fraction.
 pub fn pct(fraction: f64) -> String {
 	format!("{}%", sig4(fraction * 100.0))
@@ -172,5 +225,22 @@ mod tests {
 		assert_eq!(Unit::Celsius.show(293.15), "20 °C");
 		assert_eq!(Unit::MegaNewton.show(7.607e6), "7.607 MN");
 		assert_eq!(Unit::Fraction.show(0.31), "31 %");
+		assert_eq!(Unit::PerHour.show(2.0 / 3.0), "2400 per hour");
+	}
+
+	#[test]
+	fn durations_read_like_a_person_would_say_them() {
+		assert_eq!(duration(42.0), "42 s");
+		assert_eq!(duration(143.0), "2 min 23 s");
+		assert_eq!(duration(1_800.0), "30 min");
+		assert_eq!(duration(3_600.0), "60 min");
+		assert_eq!(duration(10_379.0), "2 h 53 min");
+		assert_eq!(duration(129_240.0), "35 h 54 min");
+		assert_eq!(duration(-30.0), "minus 30 s");
+		// Just under a boundary the remainder rounds up into the larger unit, never to 60.
+		assert_eq!(duration(7_199.7), "120 min");
+		assert_eq!(duration(3_599.6), "60 min");
+		assert_eq!(duration(172_799.0), "48 h");
+		assert_eq!(duration(5_399.9), "90 min");
 	}
 }

@@ -91,6 +91,46 @@ pub struct Range {
 	pub max: f64,
 }
 
+/// How many plausible-range widths a dial shows beyond each end of the plausible range.
+pub const DISPLAY_PAD_WIDTHS: f64 = 1.0;
+
+/// How far either side of a single value a dial shows, in multiples of that value, when the
+/// plausible range has no spread (a choice, not a measurement).
+pub const DISPLAY_PAD_OF_VALUE: f64 = 2.0;
+
+/// The share of the hard range a dial shows either side of zero for a choice whose value is zero.
+pub const DISPLAY_PAD_OF_HARD: f64 = 0.05;
+
+/// The range a dial should draw for an input, derived from its two other ranges.
+///
+/// * With a spread, the dial shows the plausible range plus [`DISPLAY_PAD_WIDTHS`] plausible-range
+///   widths on each side: the plausible values fill the middle third, and the person can push one
+///   full width past either end.
+/// * With no spread (a setting such as a place or a distance that is the claim), it shows the value
+///   plus or minus [`DISPLAY_PAD_OF_VALUE`] times its size, or, for a value of zero, plus
+///   [`DISPLAY_PAD_OF_HARD`] of the hard range's width.
+///
+/// The result is clamped to `hard`, so it is never wider, and always contains the plausible range
+/// (when that lies inside `hard`).
+pub fn derive_display_range(hard: Range, plausible: Span) -> Range {
+	let (lo, hi) = if plausible.is_spread() {
+		let pad = (plausible.high - plausible.low) * DISPLAY_PAD_WIDTHS;
+		(plausible.low - pad, plausible.high + pad)
+	} else {
+		let v = plausible.likely;
+		let pad = if v == 0.0 {
+			(hard.max - hard.min) * DISPLAY_PAD_OF_HARD
+		} else {
+			v.abs() * DISPLAY_PAD_OF_VALUE
+		};
+		(v - pad, v + pad)
+	};
+	Range {
+		min: lo.max(hard.min).min(plausible.low.max(hard.min)),
+		max: hi.min(hard.max).max(plausible.high.min(hard.max)),
+	}
+}
+
 /// Whether an input is a measured quantity or a choice made by the person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +160,10 @@ pub struct InputSpec {
 	pub hard: Range,
 	/// The plausible range with its most likely value.
 	pub plausible: Span,
+	/// The stretch of values a dial for this input should draw: wide enough to show the plausible
+	/// range with room to push past it on both sides, and never wider than the hard range. See
+	/// [`derive_display_range`] for the rule.
+	pub display_range: Range,
 	/// What the claim under test says this value is, when it says so.
 	pub reported: Option<f64>,
 	/// Where the plausible range comes from.
@@ -145,6 +189,11 @@ impl InputSpec {
 		hard: (f64, f64),
 		plausible: (f64, f64, f64),
 	) -> Self {
+		let hard = Range {
+			min: hard.0,
+			max: hard.1,
+		};
+		let plausible = Span::new(plausible.0, plausible.1, plausible.2);
 		Self {
 			key: key.to_owned(),
 			label: label.to_owned(),
@@ -152,11 +201,9 @@ impl InputSpec {
 			unit: unit.symbol().to_owned(),
 			display: unit.display(),
 			role: InputRole::Quantity,
-			hard: Range {
-				min: hard.0,
-				max: hard.1,
-			},
-			plausible: Span::new(plausible.0, plausible.1, plausible.2),
+			hard,
+			plausible,
+			display_range: derive_display_range(hard, plausible),
 			reported: None,
 			sources: Vec::new(),
 			whole: matches!(unit, Unit::Count | Unit::Flag),
@@ -185,6 +232,12 @@ impl InputSpec {
 	pub fn source(mut self, source: Source) -> Self {
 		self.sources.push(source);
 		self
+	}
+
+	/// Work the display range out again after the plausible range has been replaced (for example by
+	/// a vehicle preset).
+	pub fn refresh_display_range(&mut self) {
+		self.display_range = derive_display_range(self.hard, self.plausible);
 	}
 
 	/// The value used when nobody supplies one: the reported value, else the most likely.
@@ -309,6 +362,10 @@ impl Resolved {
 	/// returns NaN so that the finding becomes "can't tell" rather than a wrong number.
 	pub fn v(&self, key: &str) -> f64 {
 		self.values.get(key).copied().unwrap_or(f64::NAN)
+	}
+
+	pub(crate) fn was_rounded(&self, key: &str) -> bool {
+		self.rounded.iter().any(|(rounded, _)| rounded == key)
 	}
 
 	/// All resolved values.

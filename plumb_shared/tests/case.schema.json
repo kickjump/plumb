@@ -829,6 +829,26 @@
           "description": "What does an explosion do at a distance?",
           "type": "string",
           "const": "blast.effects"
+        },
+        {
+          "description": "Could a route of this length be covered in this time?",
+          "type": "string",
+          "const": "route.time"
+        },
+        {
+          "description": "How many vehicles or people can pass a road or an exit in this time?",
+          "type": "string",
+          "const": "flow.capacity"
+        },
+        {
+          "description": "Is the line between an observer and a target blocked by something in between?",
+          "type": "string",
+          "const": "sight.obstruction"
+        },
+        {
+          "description": "Can two reported times, for events that must happen in order, both be right?",
+          "type": "string",
+          "const": "timeline.order"
         }
       ]
     },
@@ -976,7 +996,7 @@
           }
         },
         "inputs": {
-          "description": "An explicit baseline value in SI for every instrument input.",
+          "description": "Baseline values in SI. Optional evidence bounds may be left unknown.",
           "$ref": "#/$defs/Inputs"
         },
         "instrument": {

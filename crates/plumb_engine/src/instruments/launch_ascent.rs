@@ -20,12 +20,20 @@
 //!   Upper stages steer to hold the target altitude: they command the vertical acceleration that
 //!   brings the climb rate smoothly to zero at that height and put all remaining thrust sideways.
 //! * Upper-stage engines cut off the moment the path's lowest and highest points both reach the
-//!   target orbit (found by bisection inside the step).
+//!   target orbit (found by bisection inside the step), on a path that stays bound to the Earth.
+//! * **What counts as reaching the target orbit.** Judged from the orbit the flight actually ends
+//!   on, by its two extremes: a bound path (negative energy) whose lowest point is at least
+//!   `ORBIT_TOLERANCE` (2 km) short of the target's lowest height or better, whose highest point is at
+//!   least that close to the target's highest height or better, and whose lowest point is above the
+//!   ground. An escape path (energy of zero or more) and a path that meets the ground are never
+//!   success, however much energy they carry. A flight that ends on one of those, or never finishes,
+//!   is *Can't tell* unless it also falls short of the propellant it needs, which is *Breaks*: the
+//!   steering recipe cannot say what a better-flown vehicle could do.
 //! * A rocket that cannot lift itself stays on the pad, burning propellant, until it is light enough.
 //! * **Re-planned steering.** The two numbers of the pitch programme (`vertical_rise_time` and
 //!   `final_climb_angle`) are *starting values*. Unless `steering_search` is switched off, each
 //!   evaluation first searches for the plan that needs the least propellant for these exact inputs
-//!   ([`plan_steering`]: a scan of six climb angles, then a nine-step pattern search), so that a
+//!   (`plan_steering`: a scan of six climb angles, then a nine-step pattern search), so that a
 //!   push on thrust or mass shows what the vehicle could do, not what a plan tuned for the nominal
 //!   numbers does. The search is deterministic and never returns a plan worse than the one it started from.
 //!
@@ -55,6 +63,7 @@ use crate::input::Source;
 use crate::instrument::Formula;
 use crate::instrument::InstrumentId;
 use crate::instrument::InstrumentSpec;
+use crate::instruments::launch_delta_v::energy_floor;
 use crate::instruments::orbit_state::conic;
 use crate::instruments::place_inputs;
 use crate::instruments::stages::Stage;
@@ -85,6 +94,10 @@ use crate::vehicles::falcon_9_block_5;
 
 /// Integration step, s.
 const DT: f64 = 0.25;
+/// How far short of the target's lowest or highest height the orbit the flight ends on may fall and
+/// still count as reaching it, m. About the accuracy this integration supports: refining the time step
+/// moves the cut-off apogee by about 2 km (the review of the engine measured 1.8 km).
+const ORBIT_TOLERANCE: f64 = 2_000.0;
 /// Longest flight simulated, s.
 const MAX_TIME: f64 = 2400.0;
 /// Vertical deceleration the upper-stage altitude capture aims for, m/s².
@@ -167,7 +180,8 @@ pub(crate) fn spec() -> InstrumentSpec {
 			"There is no wind, weather or seasonal change of air density.".to_owned(),
 			"Thrust follows a fixed mass flow and a simple loss of efficiency in thick air; engine start-up, shut-down ramps, throttling, and boil-off are ignored.".to_owned(),
 			"Drag uses one assumed curve against speed, scaled by an input; the payload fairing and any strap-on boosters are not modelled separately.".to_owned(),
-			"Each stage is one lump with one thrust and one efficiency; the first stage's burn is taken to its end with no propellant held back for landing.".to_owned(),
+			"Each stage is one lump with one thrust and one efficiency; the first stage burns all its propellant except any reserve you ask it to keep back for landing.".to_owned(),
+				"The orbit the flight ends on is judged against the two heights asked for; the steering recipe cannot shed energy, so a vehicle with far more than the orbit needs can end on an escape path, which this check reports as unable to tell, not as success.".to_owned(),
 			"Structural and heating limits are not checked; maximum air pressure is reported but not judged.".to_owned(),
 		],
 		formulas: vec![
@@ -360,6 +374,51 @@ enum Ending {
 	TimedOut,
 }
 
+/// What the flight ended with, judged from the orbit it ended on (see the module documentation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+	/// On a bound orbit whose two extremes meet the target within `ORBIT_TOLERANCE`.
+	Reached,
+	/// On a bound orbit that stays above the ground but is too low at one extreme.
+	Short,
+	/// On an escape path: it leaves the Earth for good, which is not the target orbit.
+	Escape,
+	/// On a path that comes back down through the ground.
+	MeetsGround,
+	/// Fell back to the ground while the engines were burning.
+	Crashed,
+	/// The simulated time ran out.
+	TimedOut,
+}
+
+/// Classify a flight by the orbit it ends on: lowest and highest heights `perigee` and `apogee`
+/// (m above the sea, the highest infinite on an escape path) and specific `energy` (J/kg).
+fn classify(
+	ending: Ending,
+	perigee: f64,
+	apogee: f64,
+	energy: f64,
+	target_p: f64,
+	target_a: f64,
+) -> Outcome {
+	match ending {
+		Ending::Crashed => Outcome::Crashed,
+		Ending::TimedOut => Outcome::TimedOut,
+		Ending::Orbit | Ending::OutOfPropellant => {
+			if energy >= 0.0 || !apogee.is_finite() {
+				Outcome::Escape
+			} else if perigee < 0.0 {
+				Outcome::MeetsGround
+			} else if perigee >= target_p - ORBIT_TOLERANCE && apogee >= target_a - ORBIT_TOLERANCE
+			{
+				Outcome::Reached
+			} else {
+				Outcome::Short
+			}
+		}
+	}
+}
+
 /// Everything fixed about a flight except the steering plan.
 struct Setup<'a> {
 	stages: &'a [Stage],
@@ -376,6 +435,7 @@ struct Setup<'a> {
 
 /// What one simulated flight produced.
 struct Flown {
+	lifted: bool,
 	ending: Ending,
 	y: State,
 	t: f64,
@@ -435,7 +495,8 @@ fn fly(setup: &Setup<'_>, vertical: f64, final_angle: f64, dt: f64, keep_track: 
 	record(&mut track, 0.0, &y);
 
 	let (thrust0, _) = stage_thrust(&stages[0], 1.0);
-	let tw0 = thrust0 / (total_mass * G0);
+	let pad_gravity = surface_gravity(lat0);
+	let tw0 = thrust0 / (total_mass * pad_gravity);
 	let mut lifted = false;
 	let mut ending = Ending::OutOfPropellant;
 	let mut max_q = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
@@ -466,7 +527,7 @@ fn fly(setup: &Setup<'_>, vertical: f64, final_angle: f64, dt: f64, keep_track: 
 			if !lifted {
 				let air = at_altitude(0.0);
 				let (th, _) = stage_thrust(&s, air.pressure / P0);
-				if th / y[6] <= MU_EARTH / (R_EARTH * R_EARTH) {
+				if th / y[6] <= pad_gravity {
 					let ang = OMEGA_EARTH * dt;
 					let (c, sn) = (cos(ang), sin(ang));
 					let (x, yy) = (y[0], y[1]);
@@ -551,7 +612,10 @@ fn fly(setup: &Setup<'_>, vertical: f64, final_angle: f64, dt: f64, keep_track: 
 			used_in_stage += mdot * dt;
 			record(&mut track, t, &y);
 		}
-		// Stage burnout.
+		// Stage burnout. Stage separation belongs to the flight, after the stack has lifted.
+		if !lifted {
+			break;
+		}
 		if stage_idx + 1 < stages.len() {
 			separations.push(track.event(t, &y));
 			y[6] -= s.dry + reserve;
@@ -567,6 +631,7 @@ fn fly(setup: &Setup<'_>, vertical: f64, final_angle: f64, dt: f64, keep_track: 
 		stage_idx += 1;
 	}
 	Flown {
+		lifted,
 		ending,
 		y,
 		t,
@@ -596,6 +661,12 @@ fn plan_score(setup: &Setup<'_>, f: &Flown) -> f64 {
 		Ending::TimedOut => return 50.0,
 		Ending::Orbit | Ending::OutOfPropellant => {}
 	}
+	// An escape path or one that meets the ground is the wrong shape whether the engines were cut off
+	// (an escape trips the cut-off) or ran dry.
+	let wrong_shape = {
+		let (p, _, _, e) = orbit_of(&f.y);
+		e >= 0.0 || p < 0.0
+	};
 	let final_stage = f.cutoff.map_or(stages.len() - 1, |c| c.1);
 	let loaded = stages[final_stage].prop;
 	let needed = if f.ending == Ending::Orbit {
@@ -606,7 +677,15 @@ fn plan_score(setup: &Setup<'_>, f: &Flown) -> f64 {
 		let dv = (vis_viva(rn, a_t) - vel(&f.y).norm()).max(0.0);
 		f.used_in_stage + f.y[6] * (exp(dv / (G0 * stages[final_stage].isp_vac)) - 1.0)
 	};
-	needed / loaded
+	// Ending on an escape path or one that meets the ground is worse than just running short, even
+	// when the speed shortfall works out to nothing.
+	let penalty = if wrong_shape { 0.5 } else { 0.0 };
+	let share = needed / loaded;
+	if f.ending == Ending::Orbit && !wrong_shape {
+		share
+	} else {
+		share.max(1.0) + penalty
+	}
 }
 
 /// Steering plans tried when the plan is searched: climb angles at burn-out, radians.
@@ -663,11 +742,78 @@ fn plan_steering(setup: &Setup<'_>, vertical0: f64, angle0: f64) -> (f64, f64) {
 	(best.0, best.1)
 }
 
+fn surface_gravity(latitude: f64) -> f64 {
+	MU_EARTH / R_EARTH.powi(2) - OMEGA_EARTH.powi(2) * R_EARTH * cos(latitude).powi(2)
+}
+
+// Bound any steering in a low shell. In the co-rotating frame, Coriolis does no work and drag
+// dissipates energy. The effective potential is lowest at the equatorial surface in this shell.
+// Consequently air-relative speed cannot exceed the equivalent starting speed plus the thrust
+// impulse per unit mass spent so far.
+fn cannot_stay_above_surface(
+	setup: &Setup<'_>,
+	first: &crate::instruments::stages::StageDv,
+) -> bool {
+	const SHELL: f64 = 1_000.0;
+	const TIME: f64 = 60.0;
+	let [lower, upper] = setup.stages else {
+		return false;
+	};
+	let upper_empty_mass = upper.dry + setup.payload;
+	if upper_empty_mass <= 0.0 {
+		return false;
+	}
+
+	let start_speed = OMEGA_EARTH * R_EARTH * sin(setup.site.0).abs();
+	let first_time = (lower.prop - setup.reserved_stage1) * G0 * lower.isp_vac / lower.thrust_vac;
+	let first_speed = start_speed + first.dv;
+	let first_height = first_speed * first_time;
+	let upper_acceleration = upper.thrust_vac / upper_empty_mass;
+	let speed = first_speed + upper_acceleration * TIME;
+	let outer_radius = R_EARTH + SHELL;
+	// Outward radial acceleration from the rotating frame, transverse motion and thrust.
+	let inward = MU_EARTH / outer_radius.powi(2)
+		- OMEGA_EARTH.powi(2) * outer_radius
+		- 2.0 * OMEGA_EARTH * speed
+		- speed.powi(2) / R_EARTH
+		- upper_acceleration;
+	if inward <= 0.0 {
+		return false;
+	}
+
+	let height = first_height + first_speed.powi(2) / (2.0 * inward);
+	let descent_time = TIME - first_speed / inward;
+	if height >= SHELL || descent_time <= 0.0 {
+		return false;
+	}
+
+	// Upward drag during descent is at most drag_per_speed times the downward radial speed.
+	// Even with this drag, the comparison trajectory must cross the surface within TIME.
+	let cd_max = CD_CURVE.iter().map(|&(_, cd)| cd).fold(0.0, f64::max);
+	let drag_per_speed =
+		0.5 * at_altitude(0.0).density * cd_max * setup.cd0 * setup.area * speed / upper_empty_mass;
+	let x = drag_per_speed * descent_time;
+	let descent = if x < 1e-4 {
+		0.5 * inward * descent_time.powi(2) * (1.0 - x / 3.0)
+	} else {
+		inward * (x + libm::expm1(-x)) / drag_per_speed.powi(2)
+	};
+	descent > height
+}
+
 pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let stages = read_stages(r);
 	if stages.len() < 2 {
 		return Err(EngineError::inconsistent(
 			"reaching orbit needs at least two stages with propellant: a single stage cannot be flown by this steering plan",
+		));
+	}
+	if stages
+		.iter()
+		.any(|stage| stage.thrust_vac <= 0.0 || stage.isp_sl > stage.isp_vac)
+	{
+		return Err(EngineError::inconsistent(
+			"each fueled stage needs positive thrust and vacuum efficiency at least as high as at sea level",
 		));
 	}
 	let payload = r.v("payload_mass");
@@ -702,6 +848,7 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	};
 	let reserved_stage1 = setup.reserved_stage1;
 	let Flown {
+		lifted,
 		ending,
 		y,
 		t,
@@ -721,7 +868,8 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let last = track.event(t, &y);
 	let cutoff_event = cutoff.map_or(last, |c| c.0);
 	let (perigee, apogee, a_final, energy) = orbit_of(&y);
-	let reached = ending == Ending::Orbit;
+	let outcome = classify(ending, perigee, apogee, energy, target_p, target_a);
+	let reached = outcome == Outcome::Reached;
 	let final_stage = cutoff.map_or(stages.len() - 1, |c| c.1);
 	let loaded = stages[final_stage].prop;
 
@@ -738,31 +886,84 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 		(used_in_stage + extra, dv)
 	};
 
+	// A bound that no steering plan can beat: the least speed change energy allows for the target
+	// orbit (launch.delta_v's floor), against the most the stack could give with every stage at its
+	// vacuum efficiency. A flight that ended off the target is only charged with Breaks when even this
+	// fails; otherwise the simple steering may be what failed, and the check cannot tell.
+	let floor = energy_floor(R_EARTH + 0.5 * (target_p + target_a), lat0);
+	let reserve_fraction = reserved_stage1 / stages[0].prop;
+	let budget = stage_budget(&stages, payload, 1.0, reserve_fraction);
+	let most_dv: f64 = budget.iter().map(|s| s.dv).sum();
+	let weight = surface_gravity(lat0);
+	let lightest_first = budget[0].m0 - stages[0].prop + reserved_stage1;
+	let can_lift = lifted || stage_thrust(&stages[0], 1.0).0 > lightest_first * weight;
+	let surface_block = !reached && lifted && cannot_stay_above_surface(&setup, &budget[0]);
+	let energy_block = !reached && most_dv < floor;
+
 	let mut b = FindingBuilder::new(InstrumentId::LaunchAscent, &sp.claim);
-	b.margin(Margin::new(
-		"Thrust-to-weight at liftoff (needs to beat 1)",
-		1.0,
-		tw0,
-		Unit::Ratio,
-	));
-	if ending == Ending::Crashed {
+	if !can_lift && !reached {
 		b.margin(Margin::new(
-			"Staying above the ground while the engines burn",
+			"Ability to lift off before the usable propellant is exhausted",
 			1.0,
 			0.0,
 			Unit::Ratio,
 		));
-	} else {
+	}
+	if surface_block {
 		b.margin(Margin::new(
-			"Propellant the last stage needs against what it carries",
+			"Ability to stay above the surface after first-stage cutoff",
+			1.0,
+			0.0,
+			Unit::Ratio,
+		));
+	}
+	if energy_block {
+		b.margin(Margin::new(
+			"Lossless orbital energy floor against full vacuum impulse",
+			floor,
+			most_dv,
+			Unit::KilometrePerSecond,
+		));
+	}
+	if reached {
+		b.margin(Margin::new(
+			"Propellant used by the last stage",
 			needed,
 			loaded,
 			Unit::Tonne,
 		));
+	} else {
+		b.margin(
+			Margin::new(
+				"Estimated propellant needed by this steering plan",
+				needed,
+				loaded,
+				Unit::Tonne,
+			)
+			.as_estimate(),
+		);
+		b.margin(Margin::new(
+			"Whether the flown path reaches the target orbit",
+			f64::NAN,
+			1.0,
+			Unit::Ratio,
+		));
 	}
 	b.fact(Fact::new(
+		"energy_floor",
+		"Least speed change any flight to this orbit needs, with no losses at all",
+		floor,
+		Unit::KilometrePerSecond,
+	));
+	b.fact(Fact::new(
+		"most_delta_v",
+		"Most speed change the stack could give, every stage at its vacuum efficiency",
+		most_dv,
+		Unit::KilometrePerSecond,
+	));
+	b.fact(Fact::new(
 		"liftoff_thrust_to_weight",
-		"Thrust-to-weight at liftoff (1 means just able to hover)",
+		"Thrust-to-weight at ignition (1 means just able to hover)",
 		tw0,
 		Unit::Ratio,
 	));
@@ -969,7 +1170,14 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 			Unit::Kilometre.show(target_a)
 		),
 	);
-	b.assume(None, "Each stage burns all its propellant at a constant rate; the dry stage is dropped the moment its propellant is gone.");
+	b.assume(None, "Each stage burns all its propellant (the first keeps back only the reserve asked for) at a constant rate; the dry stage is dropped the moment its propellant is gone.");
+	b.assume(
+		None,
+		&format!(
+			"The target orbit counts as reached when the flight ends on a bound path (not an escape path) that stays above the ground, with its lowest and highest points each at least as high as the target's, to within {}.",
+			Unit::Kilometre.show(ORBIT_TOLERANCE)
+		),
+	);
 
 	// Difficulties from what the flight actually lost.
 	let v_orbit = crate::math::circular_speed(R_EARTH + target_p);
@@ -979,12 +1187,41 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	b.difficulty("Steering", "Turning the rocket from vertical to horizontal costs speed because the engines do not always push exactly along the direction of travel (steering loss).", s_loss);
 	b.difficulty("Lifting off at all", "A rocket must push harder than its own weight (thrust-to-weight above 1) before it moves; the closer to 1, the longer it hovers near the ground wasting propellant.", 1500.0 / tw0.max(0.1).powi(2));
 
-	let ending_copy = ending;
 	let summary = move |verdict: Verdict, _m: &[Margin]| {
-		match ending_copy {
-			Ending::Orbit => {
+		let height = |h: f64| {
+			if h < 0.0 {
+				format!("{} below the ground", Unit::Kilometre.show(-h))
+			} else {
+				Unit::Kilometre.show(h)
+			}
+		};
+		let target = format!(
+			"{} by {}",
+			Unit::Kilometre.show(target_p),
+			Unit::Kilometre.show(target_a)
+		);
+		let tail = if !can_lift {
+			" The vehicle cannot lift itself off the pad: the first stage cannot overcome its weight before its usable propellant runs out.".to_owned()
+		} else if surface_block {
+			" Even the most favourable near-surface motion returns to the ground. The upper stage cannot sustain flight with the thrust it has.".to_owned()
+		} else if energy_block {
+			format!(
+				" Whatever the steering, even a lossless flight needs at least {} of speed change for this orbit. The stack can give at most {} at vacuum efficiency.",
+				Unit::KilometrePerSecond.show(floor),
+				Unit::KilometrePerSecond.show(most_dv)
+			)
+		} else {
+			format!(
+				" The stack could give up to {} against the lossless energy floor of {}. This steering plan cannot say what another flight could do, so the check cannot tell.",
+				Unit::KilometrePerSecond.show(most_dv),
+				Unit::KilometrePerSecond.show(floor)
+			)
+		};
+		match outcome {
+			Outcome::Reached => {
 				format!(
-					"Flown with a simple steering plan, the vehicle reaches at least the target orbit: its engines cut off {} up after {}, moving at {} against the stars, on a path from {} to {}; the last stage used {} of its propellant{}.",
+					"Flown with a simple steering plan, the vehicle reaches the target orbit minimums ({target}, with {} of tolerance below each minimum): its engines cut off {} up after {}, moving at {} against the stars, on a path from {} to {}; the last stage used {} of its propellant{}.",
+					Unit::Kilometre.show(ORBIT_TOLERANCE),
 					Unit::Kilometre.show(cutoff_event.alt),
 					Unit::Second.show(cutoff_event.t),
 					Unit::KilometrePerSecond.show(cutoff_event.speed_inertial),
@@ -998,30 +1235,46 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 					}
 				)
 			}
-			Ending::OutOfPropellant => {
+			Outcome::Short => {
 				format!(
-					"The vehicle runs out of propellant {} short of the speed the orbit needs, at {} up with a path from {} to {}, so it does not reach the target orbit (it would need about {} of the last stage's propellant against the {} it has).",
-					Unit::MetrePerSecond.show(short_dv),
+					"The vehicle does not reach the target orbit ({target}): it ends {} up with a path from {} to {}.{}",
 					Unit::Kilometre.show(cutoff_event.alt),
-					if perigee < 0.0 {
-						format!("{} below the ground", Unit::Kilometre.show(-perigee))
-					} else {
-						Unit::Kilometre.show(perigee)
-					},
+					height(perigee),
 					Unit::Kilometre.show(apogee),
-					Unit::Tonne.show(needed),
-					Unit::Tonne.show(loaded),
+					if short_dv > 0.0 {
+						format!(
+							" It runs out of propellant {} short of the speed the orbit needs.{tail}",
+							Unit::MetrePerSecond.show(short_dv)
+						)
+					} else {
+						tail
+					}
 				)
 			}
-			Ending::Crashed => {
+			Outcome::Escape => {
 				format!(
-					"The vehicle cannot keep climbing: it falls back to the ground {} after the start (thrust-to-weight at liftoff is {}).",
+					"The vehicle does not end up on the target orbit ({target}): when its engines stop, {} up, it is on an escape path, moving fast enough to leave the Earth's pull for good, which is not an orbit.{tail}",
+					Unit::Kilometre.show(cutoff_event.alt),
+				)
+			}
+			Outcome::MeetsGround => {
+				format!(
+					"The vehicle does not reach the target orbit ({target}): when its engines stop, {} up, its path comes back down to {}, through the ground, rather than staying up.{tail}",
+					Unit::Kilometre.show(cutoff_event.alt),
+					height(perigee),
+				)
+			}
+			Outcome::Crashed => {
+				format!(
+					"Flown with a simple steering plan, the vehicle does not keep climbing: it falls back to the ground {} after the start (initial thrust-to-weight is {}).{tail}",
 					Unit::Second.show(cutoff_event.t),
 					crate::unit::sig4(tw0)
 				)
 			}
-			Ending::TimedOut => {
-				"The flight was not finished within 40 minutes of simulated time.".to_owned()
+			Outcome::TimedOut => {
+				format!(
+					"The flight was not finished within 40 minutes of simulated time, so the target orbit was not reached.{tail}"
+				)
 			}
 		}
 	};

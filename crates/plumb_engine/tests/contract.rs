@@ -99,7 +99,7 @@ fn numbers_are_finite(f: &Finding) {
 #[test]
 fn every_instrument_has_a_complete_spec() {
 	let specs = catalogue();
-	assert_eq!(specs.len(), 11);
+	assert_eq!(specs.len(), 15);
 	for s in &specs {
 		assert!(
 			!s.title.is_empty() && !s.question.is_empty() && !s.claim.is_empty(),
@@ -221,6 +221,7 @@ fn everything_the_engine_writes_is_plain_and_avoids_loaded_words() {
 		inputs: Inputs::new(),
 		vary: None,
 		ranges: std::collections::BTreeMap::default(),
+		together: Vec::new(),
 		samples: 50,
 		seed: 1,
 		upstream: None,

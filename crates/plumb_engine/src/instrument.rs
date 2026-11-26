@@ -17,14 +17,18 @@ use crate::input::Source;
 use crate::instruments::blast_effects;
 use crate::instruments::booster_return;
 use crate::instruments::fall_ballistic;
+use crate::instruments::flow_capacity;
 use crate::instruments::launch_ascent;
 use crate::instruments::launch_delta_v;
 use crate::instruments::motion_travel;
 use crate::instruments::orbit_state;
 use crate::instruments::reentry_heating;
+use crate::instruments::route_time;
 use crate::instruments::sight_horizon;
+use crate::instruments::sight_obstruction;
 use crate::instruments::sound_arrival;
 use crate::instruments::sun_shadow;
+use crate::instruments::timeline_order;
 
 /// The id of one instrument.
 #[derive(
@@ -64,11 +68,23 @@ pub enum InstrumentId {
 	/// What does an explosion do at a distance?
 	#[serde(rename = "blast.effects")]
 	BlastEffects,
+	/// Could a route of this length be covered in this time?
+	#[serde(rename = "route.time")]
+	RouteTime,
+	/// How many vehicles or people can pass a road or an exit in this time?
+	#[serde(rename = "flow.capacity")]
+	FlowCapacity,
+	/// Is the line between an observer and a target blocked by something in between?
+	#[serde(rename = "sight.obstruction")]
+	SightObstruction,
+	/// Can two reported times, for events that must happen in order, both be right?
+	#[serde(rename = "timeline.order")]
+	TimelineOrder,
 }
 
 impl InstrumentId {
 	/// Every instrument, in catalogue order.
-	pub const ALL: [Self; 11] = [
+	pub const ALL: [Self; 15] = [
 		Self::OrbitState,
 		Self::LaunchDeltaV,
 		Self::LaunchAscent,
@@ -80,6 +96,10 @@ impl InstrumentId {
 		Self::ReentryHeating,
 		Self::FallBallistic,
 		Self::BlastEffects,
+		Self::RouteTime,
+		Self::FlowCapacity,
+		Self::SightObstruction,
+		Self::TimelineOrder,
 	];
 
 	/// The dotted id, for example `launch.delta_v`.
@@ -96,6 +116,10 @@ impl InstrumentId {
 			Self::ReentryHeating => "reentry.heating",
 			Self::FallBallistic => "fall.ballistic",
 			Self::BlastEffects => "blast.effects",
+			Self::RouteTime => "route.time",
+			Self::FlowCapacity => "flow.capacity",
+			Self::SightObstruction => "sight.obstruction",
+			Self::TimelineOrder => "timeline.order",
 		}
 	}
 }
@@ -171,12 +195,30 @@ pub fn describe(id: InstrumentId) -> InstrumentSpec {
 		InstrumentId::ReentryHeating => reentry_heating::spec(),
 		InstrumentId::FallBallistic => fall_ballistic::spec(),
 		InstrumentId::BlastEffects => blast_effects::spec(),
+		InstrumentId::RouteTime => route_time::spec(),
+		InstrumentId::FlowCapacity => flow_capacity::spec(),
+		InstrumentId::SightObstruction => sight_obstruction::spec(),
+		InstrumentId::TimelineOrder => timeline_order::spec(),
 	}
 }
 
 /// The specifications of every instrument.
 pub fn catalogue() -> Vec<InstrumentSpec> {
 	InstrumentId::ALL.into_iter().map(describe).collect()
+}
+
+/// Every value of the input `key` at which the verdict of instrument `id` can change, when
+/// that can be solved exactly from the other values in `values` (a full set, as in
+/// [`Finding::inputs`]). `None` means the instrument has no exact solution for this input and
+/// [`crate::break_point`] must scan for it instead.
+///
+/// Only the instruments whose verdict is one simple comparison have one: today `sound.arrival`,
+/// for its distance and delay.
+pub fn exact_change_points(id: InstrumentId, key: &str, values: &Inputs) -> Option<Vec<f64>> {
+	match id {
+		InstrumentId::SoundArrival => sound_arrival::change_points(key, &values.0),
+		_ => None,
+	}
 }
 
 /// Run one instrument. Inputs left out take the reported value if the instrument has one,
@@ -210,5 +252,9 @@ pub fn evaluate_with(spec: &InstrumentSpec, inputs: &Inputs) -> Result<Finding> 
 		InstrumentId::ReentryHeating => reentry_heating::run(&resolved, &spec.limits),
 		InstrumentId::FallBallistic => fall_ballistic::run(&resolved, &spec.limits),
 		InstrumentId::BlastEffects => blast_effects::run(&resolved, &spec.limits),
+		InstrumentId::RouteTime => route_time::run(&resolved, &spec.limits),
+		InstrumentId::FlowCapacity => flow_capacity::run(&resolved, &spec.limits),
+		InstrumentId::SightObstruction => sight_obstruction::run(&resolved, &spec.limits),
+		InstrumentId::TimelineOrder => timeline_order::run(&resolved, &spec.limits),
 	}
 }

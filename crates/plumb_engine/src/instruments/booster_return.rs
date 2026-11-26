@@ -359,6 +359,7 @@ struct Descent {
 	apogee: f64,
 	/// Farthest ground distance from the pad reached, m (signed along the launch direction).
 	x_max: f64,
+	/// Strongest slowing by the air, m/s² (SI; the unit shows it in multiples of gravity).
 	peak_decel: f64,
 	/// The state when the coast ends (at the target height), and the time.
 	end: (f64, S),
@@ -495,7 +496,7 @@ fn descend(
 		coast_time: t - t_coast0,
 		apogee,
 		x_max,
-		peak_decel: peak_decel / G0,
+		peak_decel,
 		end: (t, y),
 		fine,
 		path,

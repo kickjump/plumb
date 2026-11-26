@@ -400,7 +400,7 @@
       "site": "Plumb case notes",
       "author": "Plumb",
       "published_at": null,
-      "excerpt": "The orbit floor (150 km) is the engine's own choice: a path whose lowest point is below it is dragged down within about a day. The speed frame (against the stars) defines the inertial orbit; in orbit.state, latitude and heading together set the orbit's inclination (cos i = cos lat x sin heading), while longitude only shifts the ground track on the globe. The third-stage values are unused: this vehicle has two stages. Entry burn of the booster: none is reported, so zero. Shield type 2 is ceramic tiles, the nearest of the engine's five shield types to Starship's tiles (the engine's tile limit is the Space Shuttle's 1,260 C figure, 26.62 W/cm2 at emissivity 0.85; Wikipedia gives 1,400 C for Starship's tiles, ~37.8 W/cm2, which the engine cannot take as an input). The deceleration limit of 10 g is the engine's default, not a limit published for the ship.",
+      "excerpt": "The orbit floor (150 km) is the engine's own choice: a path whose lowest point is below it is dragged down within about a day. The speed frame (against the stars) defines the inertial orbit; in orbit.state, latitude and heading together set the orbit's inclination (cos i = cos lat x sin heading), while longitude only shifts the ground track on the globe. The third-stage values are unused: this vehicle has two stages. Entry burn of the booster: none is reported, so zero. Shield type 2 is ceramic tiles, the Space Shuttle's 1,260 C figure (26.62 W/cm2 at emissivity 0.85). Wikipedia gives 1,400 C for Starship's tiles (~37.8 W/cm2); the engine has since added that figure as shield type 6, but this case keeps type 2, the harsher test, so its recorded verdict is unchanged. The deceleration limit of 10 g is the engine's default, not a limit published for the ship.",
       "retrieved_at": "2026-11-25T11:25:00Z",
       "content_sha256": null
     },
@@ -640,7 +640,7 @@
     },
     {
       "id": "survived-reentry",
-      "statement": "Ship 42 returned from orbit at about 17,000 mph (about 7.6 km/s, a figure Interesting Engineering gives without a source) and came through entry intact enough to be caught; SpaceX said before entry its team reviewed ground and satellite camera data and found 'a good posture' (Space.com), while post-flight tile condition is unreported. Tested here against the Space Shuttle's 1,260 °C tile limit, because the engine cannot take Starship's reported 1,400 °C.",
+      "statement": "Ship 42 returned from orbit at about 17,000 mph (about 7.6 km/s, a figure Interesting Engineering gives without a source) and came through entry intact enough to be caught; SpaceX said before entry its team reviewed ground and satellite camera data and found 'a good posture' (Space.com), while post-flight tile condition is unreported. Tested here against the Space Shuttle's 1,260 °C tile limit, the harsher test; the engine's shield type 6 takes Starship's reported 1,400 °C.",
       "source_ids": ["ie-catch", "cbs-catch", "wiki-ship", "wiki-f15", "spacecom-abort"],
       "place": {"label": "Return to Orbital Launch Pad 2, Starbase, Texas (entry track not found; map point is OLP-2)", "point": {"lat_deg": 25.9967, "lon_deg": -97.1581}},
       "time": {"start": "2026-11-14T20:58:22Z", "end": "2026-11-14T21:20:04Z"},

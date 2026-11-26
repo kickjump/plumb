@@ -50,17 +50,23 @@ fn near(what: &str, model: f64, published: f64, tolerance: f64) {
 
 #[test]
 fn every_case_comes_out_as_expected() {
-	for c in cases() {
-		let done = c.check().unwrap_or_else(|e| panic!("{}: {e}", c.id));
-		assert!(
-			done.passed,
-			"{} should be {} but is {}: {}",
-			c.id,
-			c.expect.label(),
-			done.finding.verdict.label(),
-			done.finding.summary
-		);
-	}
+	// Every case is checked before the test fails, so one run lists every case that moved.
+	let wrong: Vec<String> = cases()
+		.iter()
+		.filter_map(|c| {
+			let done = c.check().unwrap_or_else(|e| panic!("{}: {e}", c.id));
+			(!done.passed).then(|| {
+				format!(
+					"{} should be {} but is {}: {}",
+					c.id,
+					c.expect.label(),
+					done.finding.verdict.label(),
+					done.finding.summary
+				)
+			})
+		})
+		.collect();
+	assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
 #[test]
@@ -172,6 +178,7 @@ fn share_not_breaking(
 		inputs: fixed,
 		vary: None,
 		ranges,
+		together: Vec::new(),
 		samples,
 		seed: 2026,
 		upstream: None,
@@ -219,6 +226,7 @@ fn the_ascent_and_the_return_agree_with_one_another_in_every_sample() {
 			inputs: Inputs::new(),
 			vary: None,
 			ranges: ship.ranges_for(InstrumentId::BoosterReturn),
+			together: Vec::new(),
 			samples: 30,
 			seed: 7,
 			upstream,
@@ -351,7 +359,7 @@ fn a_map_of_cases_by_instrument_is_complete() {
 	for c in cases() {
 		let e = counts.entry(c.instrument).or_default();
 		match c.expect {
-			Expectation::Consistent => e.0 += 1,
+			Expectation::Consistent | Expectation::NotBroken => e.0 += 1,
 			Expectation::Breaks => e.1 += 1,
 			Expectation::CantTell => {}
 		}
