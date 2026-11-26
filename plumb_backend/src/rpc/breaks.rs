@@ -50,17 +50,12 @@ pub async fn save_break(cx: &rpc::MutationCx, input: BreakInput) -> rpc::Result<
 	validation::optional_text("note", input.note.as_deref(), 2000).map_err(super::invalid)?;
 	let (case_id, _, document) = super::cases::find(cx.tx(), &input.case_slug).await?;
 	let check = physics(&document, &input.claim_id)?;
-	let finding = {
+	let (finding, within_plausible) = {
 		let check = check.clone();
 		tokio::task::spawn_blocking(move || verify_break(&check, &input.inputs))
 			.await
 			.map_err(|_| rpc::Error::server("could not verify the break"))??
 	};
-	let within_plausible = finding.inputs.0.iter().all(|(key, value)| {
-		check.assumptions.get(key).is_some_and(|assumption| {
-			(assumption.plausible.low..=assumption.plausible.high).contains(value)
-		})
-	});
 
 	let row = NewSavedBreak {
 		owner_id: me.account,
@@ -119,14 +114,14 @@ pub async fn list_breaks(
 }
 
 #[cfg(feature = "server")]
-fn verify_break(check: &PhysicsCheck, submitted: &Inputs) -> rpc::Result<Finding> {
+fn verify_break(check: &PhysicsCheck, submitted: &Inputs) -> rpc::Result<(Finding, bool)> {
 	let inputs = check.inputs.clone().merged(submitted);
 	// The engine validates and resolves every input before running the model.
 	let finding = evaluate(check.instrument, &inputs).map_err(invalid_inputs)?;
-	let baseline = super::cases::compute(check)?.verdict;
+	let baseline = super::cases::compute(check)?;
 
 	if !matches!(
-		(baseline, finding.verdict),
+		(baseline.verdict, finding.verdict),
 		(Verdict::Holds | Verdict::Strained, Verdict::Breaks) | (Verdict::Breaks, Verdict::Holds)
 	) {
 		return Err(rpc::Error::invalid(
@@ -134,7 +129,22 @@ fn verify_break(check: &PhysicsCheck, submitted: &Inputs) -> rpc::Result<Finding
 		));
 	}
 
-	Ok(finding)
+	let within_plausible = finding.inputs.0.iter().all(|(key, value)| {
+		match check.assumptions.get(key) {
+			Some(assumption) => {
+				(assumption.plausible.low..=assumption.plausible.high).contains(value)
+			}
+			// An omitted optional bound contributes no evidence. Only its unchanged
+			// unknown value belongs to the case's baseline assumptions.
+			None => {
+				baseline
+					.inputs
+					.get(key)
+					.is_some_and(|unknown| (unknown..=unknown).contains(value))
+			}
+		}
+	});
+	Ok((finding, within_plausible))
 }
 
 #[cfg(feature = "server")]

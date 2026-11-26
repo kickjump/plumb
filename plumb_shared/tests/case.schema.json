@@ -996,7 +996,7 @@
           }
         },
         "inputs": {
-          "description": "An explicit baseline value in SI for every instrument input.",
+          "description": "Baseline values in SI. Optional evidence bounds may be left unknown.",
           "$ref": "#/$defs/Inputs"
         },
         "instrument": {

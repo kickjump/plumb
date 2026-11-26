@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use plumb_engine::EngineError;
+use plumb_engine::InstrumentId;
 use plumb_engine::describe;
 
 use super::CaseDocument;
@@ -284,17 +285,27 @@ impl PhysicsCheck {
 		for spec in &instrument.inputs {
 			let key = &spec.key;
 			let assumption_path = format!("{path}.assumptions.{key}");
+			let assumption = self.assumptions.get(key);
 
 			if self.inputs.get(key).is_none() {
+				// Older cases had no way to specify these bounds. Their engine defaults
+				// mean unknown, so omission adds no evidence to the case.
+				if assumption.is_none()
+					&& !self.dials.contains(key)
+					&& matches!(
+						(self.instrument, key.as_str()),
+						(InstrumentId::SightHorizon, "refraction_upper_bound")
+							| (InstrumentId::MotionTravel, "verified_speed_limit")
+					) {
+					continue;
+				}
 				return Err(InvalidField::new(
 					format!("{path}.inputs.{key}"),
 					"missing baseline value",
 				));
 			}
 
-			let assumption = self
-				.assumptions
-				.get(key)
+			let assumption = assumption
 				.ok_or_else(|| InvalidField::new(&assumption_path, "missing input assumption"))?;
 
 			if let Some(reported) = assumption.reported {
