@@ -45,12 +45,12 @@ pub(crate) fn WalkthroughFrame(
 	);
 
 	let expanded = remember_keyed(&authored_stop, || false);
-	let slip_position = if inserted {
-		"top-[36%] bottom-[94px] min-[1000px]:top-[42%]"
+	let slip_top = if inserted {
+		"top-[36%] min-[1000px]:top-[42%]"
 	} else if authored_stop.is_some() && expanded.get() {
-		"top-[34%] bottom-[84px] min-[1000px]:top-[48%]"
+		"top-[34%] min-[1000px]:top-[48%]"
 	} else {
-		"top-[53%] bottom-[84px] min-[1000px]:top-[48%]"
+		"top-[53%] min-[1000px]:top-[48%]"
 	};
 	let more = authored_stop.map(|ordinal| {
 		ActionButton(
@@ -68,7 +68,7 @@ pub(crate) fn WalkthroughFrame(
 		.test_id("walkthrough-more")
 	});
 	let phone_transport = paper(
-		"absolute bottom-3 left-3 right-3 p-2 pb-safe-offset-2 min-[1000px]:hidden",
+		"shrink-0 p-2 pb-safe-offset-2 min-[1000px]:hidden",
 		"walkthrough-transport",
 	)
 	.child(transport.clone());
@@ -96,17 +96,19 @@ pub(crate) fn WalkthroughFrame(
 				.children(moment.map(|element| paper("self-start px-2 py-1", "walkthrough-moment").child(element)))
 		)
 		.child(
-			paper(
-				&format!("absolute left-3 right-3 min-[1000px]:left-[506px] min-[1000px]:right-6 min-[1000px]:bottom-6 min-[1350px]:left-auto min-[1350px]:right-[8%] min-[1350px]:w-[720px] {slip_position}"),
-				"walkthrough-caption",
-			)
-				.children(inserted.then(tapes))
-				.children(head)
-				.child(ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption))
-				.children(more)
-				.child(desktop_transport)
+			View()
+				.class(format!("absolute bottom-3 left-3 right-3 gap-3 min-[1000px]:left-[506px] min-[1000px]:right-6 min-[1000px]:bottom-6 min-[1350px]:left-auto min-[1350px]:right-[8%] min-[1350px]:w-[720px] {slip_top}"))
+				.test_id("walkthrough-slips")
+				.child(
+					paper("flex-1 min-h-0", "walkthrough-caption")
+						.children(inserted.then(tapes))
+						.children(head)
+						.child(ScrollView().id("plumb-walkthrough-copy").class("flex-1").child(caption))
+						.children(more)
+						.child(desktop_transport)
+				)
+				.child(phone_transport)
 		)
-		.child(phone_transport)
 }
 
 fn paper(extra: &str, id: &'static str) -> Element {

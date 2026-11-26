@@ -96,7 +96,7 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	}
 }
 
-#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-caption"], [data-testid="walkthrough-top"], [data-testid="walkthrough-transport"]) {
+#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-top"], [data-testid="walkthrough-slips"]) {
 	z-index: 3;
 }
 
