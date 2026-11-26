@@ -47,6 +47,8 @@ use plumb_atlas::types::SourceRecord;
 use plumb_atlas::types::ValidityMeaning;
 use plumb_atlas::types::to_geojson_collection;
 
+mod cases;
+
 const ATLAS_USAGE: &str = "\
 usage: cargo xtask atlas <command> [options]
 
@@ -55,6 +57,7 @@ commands:
     ingest-terrain  --bbox W,S,E,N [--zoom Z] [--db PATH]
     ingest-ground   --source sentinel-2|naip|pdok --bbox W,S,E,N --from DATE --to DATE
                     [--overview W,S,E,N] [--scene ID] [--limit N] [--max-scene-cloud N] [--db PATH]
+    collect-cases   [--db PATH]
     build-features  --bbox W,S,E,N [--db PATH]
     fetch-gibs      --layer LAYER --date YYYY-MM-DD --z Z --row R --col C [--db PATH]
     coverage        [--bbox W,S,E,N] [--layer LAYER] [--db PATH]
@@ -115,6 +118,9 @@ async fn dispatch(subcommand: &str, args: &[String]) -> Result<(), String> {
 	}
 	if subcommand == "register-source" {
 		return cmd_register_source(&db_path, &flags).await;
+	}
+	if subcommand == "collect-cases" {
+		return cases::collect(&db_path, &flags).await;
 	}
 	let db = open_atlas_db(&db_path).await?;
 
