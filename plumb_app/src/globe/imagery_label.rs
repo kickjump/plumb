@@ -26,7 +26,11 @@ pub(super) fn format_imagery(
 		.as_ref()
 		.zip(ground.displayed_metres)
 		.map(|(photo, metres)| format_photo(ground, photo, metres, focus));
-	let missing = ground.searched && ground.photograph.is_none();
+	let missing = ground.searched
+		&& !ground.loading
+		&& !ground.failed
+		&& ground.captures.is_empty()
+		&& ground.photograph.is_none();
 	let mut caption = satellite_label(satellite, ground.selected_seconds);
 	if ground.loading {
 		caption.push_str(" · loading ground imagery");

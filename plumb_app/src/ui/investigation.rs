@@ -357,7 +357,7 @@ fn GroundPhotoTag(
 	};
 	let summary = Pressable("Open ground photograph details")
 		.test_id("ground-photo-details")
-		.class("text-left px-3 py-2 items-start gap-1")
+		.class("px-3 py-2 items-start gap-1")
 		.aria_pressed(open)
 		.on_press(move || expanded.set(true))
 		.child(
@@ -414,7 +414,6 @@ fn GroundPhotoTag(
 	card.child(
 		Modal(open)
 			.aria_label("Ground photograph")
-			.initial_focus("ground-photo-close")
 			.on_dismiss(move || expanded.set(false))
 			.class("items-stretch justify-end bg-transparent p-3 min-[760px]:items-start min-[760px]:justify-start min-[760px]:p-6")
 			.children(open.then(|| GroundPhotoDetails(place, photo, globe, expanded))),
@@ -470,7 +469,7 @@ fn GroundPhotoDetails(
 		]))
 		.child(ink::frame(452.0, 680.0, ink::SHEET, 226, None))
 		.child(Pressable("Close ground photograph")
-			.id("ground-photo-close")
+			.test_id("ground-photo-close")
 			.class("min-h-10 self-start justify-center")
 			.on_press(move || expanded.set(false))
 			.child(Caption("← Back to investigation".into())))
@@ -572,7 +571,6 @@ fn CaptureRuler(strip: crate::globe::CaptureStrip, gap: String) -> Element {
 #[cfg(test)]
 mod ground_photo_tests {
 	use leptoskit_testing::Finder;
-	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 
 	use super::*;
