@@ -55,6 +55,62 @@ fn sound_inputs() -> String {
 }
 
 #[test]
+fn fixed_input_robustness_uses_the_same_explanation_on_the_cli() {
+	let output = bin()
+		.args([
+			"check",
+			"robustness",
+			"sound.arrival",
+			"--inputs-json",
+			&sound_inputs(),
+			"--samples",
+			"10",
+		])
+		.output()
+		.unwrap();
+	assert!(output.status.success());
+	let text = String::from_utf8(output.stdout).unwrap();
+	assert!(text.contains("No inputs varied. This run says nothing about robustness."));
+	assert!(!text.contains("Share holding"), "{text}");
+}
+
+#[test]
+fn robustness_explains_assumptions_when_the_starting_combination_cannot_be_evaluated() {
+	let output = bin()
+		.args([
+			"check",
+			"robustness",
+			"sound.arrival",
+			"--inputs-json",
+			&sound_inputs(),
+			"-i",
+			"distance=0",
+			"-i",
+			"delay=0",
+			"--range",
+			"distance=100,200,300",
+			"--samples",
+			"3",
+			"--json",
+		])
+		.output()
+		.unwrap();
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let result: RobustnessOutput = serde_json::from_slice(&output.stdout).unwrap();
+	assert!(result.baseline.baseline_error.is_some());
+	assert!(result.baseline.assumptions.iter().any(|assumption| {
+		assumption
+			.text
+			.contains("Model assumptions can differ between combinations")
+	}));
+	assert_eq!(result.robustness.samples, 3);
+}
+
+#[test]
 fn instruments_list_and_describe_discover_dynamically() {
 	let expected = catalogue();
 
@@ -333,6 +389,19 @@ fn cases_commands_work_against_harbour_sound_fixture_and_invalid_files() {
 }
 
 #[test]
+fn case_operations_report_renderer_admission_errors() {
+	let mut raw: serde_json::Value =
+		serde_json::from_str(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap();
+	raw["explainers"][0]["body"] = serde_json::json!(r#"<Progress value="full" />"#);
+	let raw = raw.to_string();
+	let validation = ops::validate_case(&raw);
+	assert!(!validation.valid);
+	assert_eq!(validation.error.unwrap().field, "explainers[0].body");
+	let error = ops::evaluate_case(&raw).unwrap_err();
+	assert!(error.to_string().contains("explainers[0].body"), "{error}");
+}
+
+#[test]
 fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	let tmp_skeleton =
 		std::env::temp_dir().join(format!("plumb-cli-skeleton-{}.json", std::process::id()));
@@ -359,6 +428,8 @@ fn cases_new_produces_valid_skeleton_for_evidence_and_every_instrument() {
 	);
 	let skel_out: CaseSkeletonOutput = serde_json::from_slice(&created.stdout).unwrap();
 	assert!(skel_out.draft);
+	assert_eq!(skel_out.document.version, 1);
+	assert!(!skel_out.document.has_extended_sections());
 	let text = bin().args(["cases", "new"]).output().unwrap();
 	assert!(String::from_utf8_lossy(&text.stdout).starts_with("Draft skeleton only."));
 	assert_eq!(skel_out.document.slug, "draft-harbour");

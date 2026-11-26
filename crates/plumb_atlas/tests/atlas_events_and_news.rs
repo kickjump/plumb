@@ -20,6 +20,8 @@ use leptoskit_axum::axum::http::header;
 use leptoskit_axum::axum::response::IntoResponse;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_db::Db;
+use leptoskit_db::Read;
+use leptoskit_db::Statement;
 use leptoskit_rpc as rpc;
 use plumb_atlas::MIGRATIONS;
 use plumb_atlas::context_ingest::ContextRuntime;
@@ -46,8 +48,10 @@ use plumb_atlas::http_client::HttpClientConfig;
 use plumb_atlas::http_client::PoliteHttpClient;
 use plumb_atlas::ingest::AtlasRuntime;
 use plumb_atlas::ingest::seed_builtin_sources;
+use plumb_atlas::schema::AtlasCoverage;
 use plumb_atlas::schema::AtlasEvent;
 use plumb_atlas::schema::AtlasNewsItem;
+use plumb_atlas::schema::AtlasSource;
 use plumb_atlas::types::SourceRecord;
 use plumb_atlas::usgs::SOURCE_USGS_EARTHQUAKES;
 use plumb_atlas::wikipedia::SOURCE_WIKIPEDIA_CURRENT_EVENTS;
@@ -360,62 +364,100 @@ async fn public_context_router_has_no_collection_or_write_operations() {
 		"check_news_pull_through",
 		"enqueue_news_ingest",
 		"enqueue_events_ingest",
+		"enqueue_osm_ingest",
+		"enqueue_terrain_ingest",
+		"register_source",
 	] {
 		let (status, _) = rpc_post(service_addr, operation, json!({})).await;
 		assert_eq!(status, 404, "{operation}");
 	}
 
 	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
-	let mut source = plumb_atlas::gdelt::gdelt_source_record();
-	source.name = "Untrusted attribution".to_owned();
-	for kind in ["news", "vector"] {
-		source.kind = kind.to_owned();
-		let (status, _) =
-			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
-		assert!(
-			(400..500).contains(&status),
-			"registration must reject {kind}"
-		);
-	}
-	for slug in [" GDELT-DOC-2", "gdelt-doc-2 ", " USGS-EARTHQUAKES"] {
-		source.slug = slug.to_owned();
-		let (status, _) =
-			rpc_post(service_addr, "register_source", json!({ "source": source })).await;
-		assert!((400..500).contains(&status), "{slug}");
-	}
 }
 
 #[tokio::test]
 async fn normal_startup_and_ingestion_can_be_rolled_back() {
+	const EVENTS: &str = "20261125T123041_events_and_news";
+	const GROUND: &str = "20261125T191443_add_ground_photos";
+	const NO_SCHEMA_ROWS: [Vec<leptoskit_db::Value>; 0] = [];
+
 	let temp = tempfile::tempdir().unwrap();
 	let (mock_addr, _) = start_mock_upstream().await;
 	let runtime = mock_context_runtime(mock_addr, temp.path());
 	let db = test_db().await;
-	ingest_news_window(
-		&db,
-		&runtime,
-		"Starship",
-		news_day(0),
-		news_day_end(0),
-		true,
-	)
+	let ground_schema = ground_photo_schema(&db).await;
+	assert_ne!(ground_schema, NO_SCHEMA_ROWS);
+
+	let (from, to) = (news_day(0), news_day_end(0));
+	ingest_news_window(&db, &runtime, "Starship", from, to, true)
+		.await
+		.unwrap();
+	let news_count = AtlasNewsItem::query().count(&db).await.unwrap();
+	let coverage_count = AtlasCoverage::query().count(&db).await.unwrap();
+	assert!(news_count > 0);
+	assert!(coverage_count > 0);
+
+	assert_eq!(db.rollback(MIGRATIONS, 1).await.unwrap(), [GROUND]);
+	assert_eq!(ground_photo_schema(&db).await, NO_SCHEMA_ROWS);
+	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), news_count);
+	assert_eq!(
+		AtlasCoverage::query().count(&db).await.unwrap(),
+		coverage_count
+	);
+
+	assert_eq!(db.rollback(MIGRATIONS, 1).await.unwrap(), [EVENTS]);
+	let context_tables = db
+		.fetch(Statement::new(
+			"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('atlas_events', 'atlas_news_items')",
+			vec![],
+		))
+		.await
+		.unwrap();
+	assert_eq!(context_tables, NO_SCHEMA_ROWS);
+	assert_eq!(AtlasCoverage::query().count(&db).await.unwrap(), 0);
+
+	let source_slugs: Vec<_> = AtlasSource::query()
+		.order_by(|row| row.slug.asc())
+		.all(&db)
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|source| source.slug)
+		.collect();
+	assert_eq!(
+		source_slugs,
+		[
+			"copernicus-glo-30",
+			"naip",
+			"nasa-gibs",
+			"osm-overpass-attic",
+			"pdok",
+			"sentinel-2"
+		]
+	);
+
+	assert_eq!(db.migrate(MIGRATIONS).await.unwrap(), [EVENTS, GROUND]);
+	assert_eq!(ground_photo_schema(&db).await, ground_schema);
+	assert_eq!(AtlasEvent::query().count(&db).await.unwrap(), 0);
+	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), 0);
+	seed_builtin_sources(&db).await.unwrap();
+	ingest_news_window(&db, &runtime, "Starship", from, to, true)
+		.await
+		.unwrap();
+	assert_eq!(AtlasNewsItem::query().count(&db).await.unwrap(), news_count);
+	assert_eq!(
+		AtlasCoverage::query().count(&db).await.unwrap(),
+		coverage_count
+	);
+}
+
+async fn ground_photo_schema(db: &Db) -> Vec<Vec<leptoskit_db::Value>> {
+	db.fetch(Statement::new(
+		"SELECT name FROM sqlite_schema WHERE tbl_name GLOB '*atlas_ground_photos*' ORDER BY name",
+		vec![],
+	))
 	.await
-	.unwrap();
-	assert_eq!(db.rollback(MIGRATIONS, 1).await.unwrap().len(), 1);
-	assert_eq!(
-		plumb_atlas::schema::AtlasSource::query()
-			.count(&db)
-			.await
-			.unwrap(),
-		3
-	);
-	assert_eq!(
-		plumb_atlas::schema::AtlasCoverage::query()
-			.count(&db)
-			.await
-			.unwrap(),
-		0
-	);
+	.unwrap()
 }
 
 #[tokio::test]

@@ -48,6 +48,7 @@ use rmcp::tool_handler;
 use rmcp::tool_router;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::Semaphore;
 
 use crate::error::CliError;
 use crate::error::Result as CliResult;
@@ -95,10 +96,15 @@ pub const RESOURCE_BUNDLED_CASES_URI: &str = "plumb://cases";
 pub const SERVER_INSTRUCTIONS: &str = "Plumb checks reported claims against physics instruments and a strict case format. Every finding reports consistency or inconsistency under stated assumptions (Holds, Strained, Breaks, or Can't tell), alongside model limits. Use your own browsing tools to gather primary reporting, then use Plumb's tools to run checks, find break points, estimate robustness, and validate draft case documents.";
 
 /// The Plumb MCP server handler.
+///
+/// Engine tools re-execute the running binary with the internal `engine-worker`
+/// subcommand. An embedding application must dispatch that subcommand through
+/// [`crate::cli::run`].
 #[derive(Clone)]
 pub struct PlumbMcpServer {
 	tool_router: ToolRouter<Self>,
 	server_client: Option<ServerClient>,
+	server_requests: Arc<Semaphore>,
 	workers: Arc<EngineWorkers>,
 }
 
@@ -121,6 +127,7 @@ impl PlumbMcpServer {
 		Ok(Self {
 			tool_router,
 			server_client,
+			server_requests: Arc::new(Semaphore::new(2)),
 			workers: Arc::new(EngineWorkers::new()),
 		})
 	}
@@ -335,7 +342,7 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "validate_case",
 		title = "Validate a case document",
-		description = "Validate inline case JSON (up to 256 KiB) against the case format, source references, and physics input bounds. Names the failing field. Engine time limit: 15 seconds.",
+		description = "Validate inline case JSON (up to 256 KiB), including its source references, physics inputs, and explainer rendering. Names the failing field. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
 		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<ValidateCaseOutput>()
@@ -352,7 +359,7 @@ impl PlumbMcpServer {
 	#[tool(
 		name = "evaluate_case",
 		title = "Evaluate all physics claims in a case",
-		description = "Evaluate every physics claim in inline case JSON (up to 256 KiB), returning the verdicts, inputs, assumptions, and limits. Engine time limit: 15 seconds.",
+		description = "Validate inline case JSON (up to 256 KiB), including explainer rendering, and evaluate its physics claims. Returns verdicts, inputs, assumptions, and limits. Engine time limit: 15 seconds.",
 		annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false),
 		input_schema = input_schema::<InlineCaseInput>(),
 		output_schema = schema_for_output::<EvaluateCaseOutput>()
@@ -434,6 +441,11 @@ impl PlumbMcpServer {
 		let Some(client) = &self.server_client else {
 			return Ok(tool_error(&CliError::ServerNotConfigured));
 		};
+		let Ok(_permit) = self.server_requests.try_acquire() else {
+			return Ok(tool_error(&CliError::Server(
+				"two requests already running".to_owned(),
+			)));
+		};
 		let result = tokio::select! {
 			biased;
 			() = context.ct.cancelled() => Err(CliError::Cancelled),
@@ -460,6 +472,11 @@ impl PlumbMcpServer {
 	) -> std::result::Result<CallToolResult, McpError> {
 		let Some(client) = &self.server_client else {
 			return Ok(tool_error(&CliError::ServerNotConfigured));
+		};
+		let Ok(_permit) = self.server_requests.try_acquire() else {
+			return Ok(tool_error(&CliError::Server(
+				"two requests already running".to_owned(),
+			)));
 		};
 		let result = tokio::select! {
 			biased;
@@ -631,6 +648,9 @@ fn resolve_prompt(
 }
 
 /// Runs the Plumb MCP server over standard input and output until the client closes the stream.
+///
+/// The running executable must implement the worker entry point described by
+/// [`PlumbMcpServer`].
 ///
 /// # Errors
 ///

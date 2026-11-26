@@ -1,3 +1,4 @@
 # The migrations, in the order they apply. `leptoskit db migration create` adds to it.
 20261125T054454_init
 20261125T074908_data_model
+20261125T170810_case_releases

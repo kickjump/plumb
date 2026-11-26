@@ -3261,6 +3261,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_agent_ui"
+version = "0.3.0"
+source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
+dependencies = [
+ "leptoskit_native",
+ "leptoskit_yoga",
+ "markdown",
+ "reactive_graph",
+]
+
+[[package]]
 name = "leptoskit_android"
 version = "0.3.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=4f52896af397cc38834ac9d937a04b02bc5c5bf4#4f52896af397cc38834ac9d937a04b02bc5c5bf4"
@@ -4207,6 +4218,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "markdown"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb"
+dependencies = [
+ "unicode-id",
+]
+
+[[package]]
 name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5046,6 +5066,8 @@ dependencies = [
  "leptoskit_rpc",
  "plumb_engine",
  "plumb_shared",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5079,6 +5101,8 @@ dependencies = [
  "image",
  "js-sys",
  "pollster",
+ "serde",
+ "serde_json",
  "time",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -5139,11 +5163,14 @@ name = "plumb_shared"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "leptoskit_agent_ui",
+ "markdown",
  "plumb_engine",
  "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "url",
  "uuid",
@@ -7191,6 +7218,12 @@ name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
+
+[[package]]
+name = "unicode-id"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65dd75ab2d9d379dbe86d4059e91d8b5a6e7054865eaba1ddbfc7a817ff96392"
 
 [[package]]
 name = "unicode-ident"

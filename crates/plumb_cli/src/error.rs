@@ -50,6 +50,14 @@ pub enum CliError {
 	/// An isolated engine job could not return a result.
 	#[error("{0}")]
 	EngineJob(&'static str),
+
+	/// An I/O operation failed while talking to the engine worker.
+	#[error("engine worker {0}: {1}")]
+	EngineWorkerIo(&'static str, std::io::ErrorKind),
+
+	/// The engine worker exited without returning a result.
+	#[error("engine worker failed ({0})")]
+	EngineWorkerExit(std::process::ExitStatus),
 }
 
 /// Result alias for CLI and MCP operations.

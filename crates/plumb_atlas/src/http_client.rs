@@ -192,6 +192,7 @@ impl PoliteHttpClient {
 
 		let client = Client::builder()
 			.user_agent(ATLAS_USER_AGENT)
+			.no_proxy()
 			.referer(false)
 			.redirect(reqwest::redirect::Policy::custom(|attempt| {
 				if attempt.previous().len() >= 10 {

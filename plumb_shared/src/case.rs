@@ -1,25 +1,38 @@
 //! Versioned documents for published and offline cases.
 
+#[cfg(feature = "case-renderer")]
+mod explainer;
+mod json;
+mod sections;
 mod validate;
+mod validate_sections;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use chrono::DateTime;
 use chrono::Utc;
+#[cfg(feature = "case-renderer")]
+pub use explainer::case_explainer_renderer;
+pub use json::CASE_JSON_LIMIT;
+pub use json::CaseDecodeError;
 use plumb_engine::Finding;
 use plumb_engine::Inputs;
 use plumb_engine::InstrumentId;
 use plumb_engine::Span;
 use schemars::JsonSchema;
+pub use sections::*;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::validation::InvalidField;
 use crate::validation::Result;
 
-/// Version of the case format accepted by this build.
-pub const CASE_VERSION: u16 = 1;
+/// Earliest version of the case format still accepted unchanged by this build.
+pub const MIN_CASE_VERSION: u16 = 1;
+
+/// Current version of the case format accepted by this build.
+pub const CASE_VERSION: u16 = 2;
 
 /// Documents shipped with this build, usable without a server.
 pub const BUNDLED_CASES: &[&str] = &[include_str!("../../cases/starship-flight-15.json")];
@@ -70,11 +83,26 @@ pub enum Prompt {
 	},
 }
 
-/// A complete editorial case, independent of ownership and publication status.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CaseDocument {
-	/// Format version, currently 1.
+// Declare the wire fields once while keeping unchecked field decoding private.
+macro_rules! case_document {
+	($( $(#[$attr:meta])* pub $field:ident: $ty:ty, )*) => {
+		/// A complete editorial case. Visibility and release records belong to the store.
+		#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+		#[serde(deny_unknown_fields)]
+		pub struct CaseDocument {
+			$( $(#[$attr])* pub $field: $ty, )*
+		}
+
+		#[derive(Deserialize)]
+		#[serde(remote = "CaseDocument", deny_unknown_fields)]
+		struct CaseFields {
+			$( $(#[$attr])* $field: $ty, )*
+		}
+	};
+}
+
+case_document! {
+	/// Format version: 1 for core cases, 2 when extended investigation sections are present.
 	pub version: u16,
 	/// Stable, URL-safe case identifier.
 	pub slug: String,
@@ -97,9 +125,36 @@ pub struct CaseDocument {
 	/// Competing accounts of the event, in matrix column order.
 	pub hypotheses: Vec<Hypothesis>,
 	/// Observations and what they establish for every hypothesis, in matrix row order.
-	pub evidence: Vec<Evidence>,
+	pub evidence: EvidenceRows,
 	/// Outstanding factual questions, in display order.
 	pub unknowns: Vec<Unknown>,
+	/// Declared authors. The store does not use these bylines as proof of identity.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub authors: Vec<Author>,
+	/// Who gained, lost, and acted under each explanation (motive is not proof).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ledger: Option<BenefitsLedger>,
+	/// Illustrative historical precedents in both directions.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub precedents: Option<PrecedentSet>,
+	/// Narrated, camera-directed globe walkthrough stored as pure data.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub walkthrough: Option<Walkthrough>,
+	/// Agent-written interactive explainers in `leptoskit_agent_ui` markup.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub explainers: Vec<Explainer>,
+}
+
+impl CaseDocument {
+	/// Returns `true` when any version 2 investigation section is populated.
+	pub fn has_extended_sections(&self) -> bool {
+		!self.authors.is_empty()
+			|| self.ledger.is_some()
+			|| self.precedents.is_some()
+			|| self.walkthrough.is_some()
+			|| !self.explainers.is_empty()
+			|| self.evidence.rows().any(|row| row.id.is_some())
+	}
 }
 
 /// The kind of reporting or observation a citation points to.
@@ -253,6 +308,96 @@ pub struct Evidence {
 	pub source_ids: Vec<String>,
 	/// One judgement per hypothesis, keyed by hypothesis ID.
 	pub fits: BTreeMap<String, Fit>,
+}
+
+/// Evidence with the stable identifier introduced in version 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdentifiedEvidence {
+	/// Stable within the case. Older rows may omit it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<String>,
+	/// The observation and its relation to the hypotheses.
+	#[serde(flatten)]
+	pub observation: Evidence,
+}
+
+/// Matrix rows in display order. Existing UI code can still read observations directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct EvidenceRows(Vec<IdentifiedEvidence>);
+
+impl EvidenceRows {
+	/// The number of observations.
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Whether there are no observations.
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// The observations in display order.
+	pub fn iter(&self) -> impl Iterator<Item = &Evidence> {
+		self.into_iter()
+	}
+
+	/// The observations with their stable IDs, in display order.
+	pub fn rows(&self) -> impl Iterator<Item = &IdentifiedEvidence> {
+		self.0.iter()
+	}
+
+	/// Removes an observation from the display order.
+	///
+	/// # Panics
+	///
+	/// Panics when `index` is outside the matrix.
+	pub fn remove(&mut self, index: usize) -> Evidence {
+		self.0.remove(index).observation
+	}
+}
+
+impl From<Vec<Evidence>> for EvidenceRows {
+	fn from(observations: Vec<Evidence>) -> Self {
+		Self(
+			observations
+				.into_iter()
+				.map(|observation| {
+					IdentifiedEvidence {
+						id: None,
+						observation,
+					}
+				})
+				.collect(),
+		)
+	}
+}
+
+impl<'a> IntoIterator for &'a EvidenceRows {
+	type IntoIter = std::iter::Map<
+		std::slice::Iter<'a, IdentifiedEvidence>,
+		fn(&'a IdentifiedEvidence) -> &'a Evidence,
+	>;
+	type Item = &'a Evidence;
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.0.iter().map(|row| &row.observation)
+	}
+}
+
+impl std::ops::Index<usize> for EvidenceRows {
+	type Output = Evidence;
+
+	fn index(&self, index: usize) -> &Self::Output {
+		&self.0[index].observation
+	}
+}
+
+impl std::ops::IndexMut<usize> for EvidenceRows {
+	fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+		&mut self.0[index].observation
+	}
 }
 
 /// An unresolved question and how it might be answered.

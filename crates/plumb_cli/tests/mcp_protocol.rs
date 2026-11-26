@@ -572,6 +572,57 @@ async fn cancelling_a_server_tool_drops_the_http_request() {
 }
 
 #[tokio::test]
+async fn server_tools_share_a_two_request_limit() {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(Some(&url), None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+
+	let calls = tokio::time::timeout(Duration::from_secs(4), async {
+		let mut calls = Vec::new();
+		for (tool, args) in [
+			("server_list_public_cases", json!({})),
+			("server_get_case", json!({"slug": "case-one"})),
+		] {
+			let request = CallToolRequest::new(
+				CallToolRequestParams::new(tool).with_arguments(json_object(&args)),
+			);
+			let request = client
+				.peer()
+				.send_request_with_option(request.into(), PeerRequestOptions::no_options())
+				.await
+				.unwrap();
+			let (mut connection, _) = listener.accept().await.unwrap();
+			read_headers(&mut connection).await;
+			calls.push((request, connection));
+		}
+		calls
+	})
+	.await
+	.unwrap();
+	let result = tokio::time::timeout(
+		Duration::from_secs(4),
+		client.call_tool(CallToolRequestParams::new("server_list_public_cases")),
+	)
+	.await
+	.unwrap()
+	.unwrap();
+	assert_eq!(result.is_error, Some(true));
+	assert!(
+		result.content[0]
+			.as_text()
+			.unwrap()
+			.text
+			.contains("two requests already running")
+	);
+
+	for (request, _connection) in calls {
+		request.cancel(None).await.unwrap();
+	}
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn mcp_supports_initialize_handshake_for_2025_11_25_clients() {
 	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
 	let client = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize).await.unwrap();
@@ -589,25 +640,192 @@ async fn mcp_supports_initialize_handshake_for_2025_11_25_clients() {
 	client.cancel().await.unwrap();
 }
 
+#[cfg(unix)]
+struct Process {
+	pid: u32,
+	parent: u32,
+	running: bool,
+	used_cpu: bool,
+}
+
+#[cfg(unix)]
+fn processes() -> Vec<Process> {
+	let output = StdCommand::new("ps")
+		.args(["-Ao", "pid=,ppid=,stat=,time="])
+		.output()
+		.unwrap();
+	assert!(output.status.success());
+	String::from_utf8(output.stdout)
+		.unwrap()
+		.lines()
+		.map(|line| {
+			let mut fields = line.split_whitespace();
+			Process {
+				pid: fields.next().unwrap().parse().unwrap(),
+				parent: fields.next().unwrap().parse().unwrap(),
+				running: !fields.next().unwrap().contains('Z'),
+				used_cpu: fields
+					.next()
+					.unwrap()
+					.bytes()
+					.any(|byte| matches!(byte, b'1'..=b'9')),
+			}
+		})
+		.collect()
+}
+
+fn slow_robustness_request() -> CallToolRequest {
+	CallToolRequest::new(
+		CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(
+			&json!({ "instrument": "launch.ascent", "example": true, "samples": 2000 }),
+		)),
+	)
+}
+
+#[tokio::test]
+async fn fixed_input_robustness_reports_no_percentage() {
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+	let inputs: rmcp::model::JsonObject = describe(plumb_engine::InstrumentId::SoundArrival)
+		.inputs
+		.into_iter()
+		.map(|input| (input.key.clone(), json!(input.default_value())))
+		.collect();
+	for ranges in [
+		json!({}),
+		json!({"delay": {"low": 8.7, "likely": 8.7, "high": 8.7}}),
+	] {
+		let result = client
+			.call_tool(
+				CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(
+					&json!({
+						"instrument": "sound.arrival", "inputs": inputs, "ranges": ranges, "samples": 10,
+					}),
+				)),
+			)
+			.await
+			.unwrap();
+		assert_eq!(result.is_error, Some(false));
+		let text = &result.content[0].as_text().unwrap().text;
+		assert!(!text.contains("Share holding"), "{text}");
+		assert!(text.contains("No inputs varied"), "{text}");
+		assert!(text.contains("says nothing about robustness"), "{text}");
+
+		let value = result.structured_content.unwrap();
+		assert_eq!(value["share_of_samples_holding"], serde_json::Value::Null);
+		assert_eq!(
+			value["share_of_samples_holding_comfortably"],
+			serde_json::Value::Null
+		);
+		assert_eq!(value["samples"], 0);
+		let summary = value["summary"].as_str().unwrap();
+		assert!(!summary.contains('%'), "{summary}");
+		assert!(summary.contains("No inputs varied"));
+	}
+	client.cancel().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mcp_workers_exit_when_the_server_is_killed() {
+	let mut server = spawn_plumb_mcp(None, None)
+		.stdin(std::process::Stdio::piped())
+		.stdout(std::process::Stdio::piped())
+		.kill_on_drop(true)
+		.spawn()
+		.unwrap();
+	let parent = server.id().unwrap();
+	let client =
+		().serve((server.stdout.take().unwrap(), server.stdin.take().unwrap()))
+			.await
+			.unwrap();
+	let _job = client
+		.peer()
+		.send_request_with_option(
+			slow_robustness_request().into(),
+			PeerRequestOptions::no_options(),
+		)
+		.await
+		.unwrap();
+
+	// Wait for CPU use so the old worker has consumed the job before the server dies.
+	let worker = tokio::time::timeout(Duration::from_secs(8), async {
+		loop {
+			if let Some(worker) = processes()
+				.into_iter()
+				.find(|process| process.parent == parent && process.running && process.used_cpu)
+			{
+				break worker.pid;
+			}
+			tokio::time::sleep(Duration::from_millis(40)).await;
+		}
+	})
+	.await
+	.expect("worker should be running the job");
+
+	server.kill().await.unwrap();
+	let exited = tokio::time::timeout(Duration::from_secs(3), async {
+		while processes()
+			.into_iter()
+			.any(|process| process.pid == worker && process.running)
+		{
+			tokio::time::sleep(Duration::from_millis(40)).await;
+		}
+	})
+	.await;
+	if exited.is_err() {
+		// Regressions must not leave this test's worker consuming CPU.
+		let _ = StdCommand::new("kill")
+			.args(["-KILL", &worker.to_string()])
+			.status();
+	}
+	client.cancel().await.unwrap();
+	exited.expect("engine worker should exit when its server is killed");
+}
+
+#[tokio::test]
+async fn worker_enforces_its_deadline_with_its_input_still_open() {
+	let mut worker = TokioCommand::new(env!("CARGO_BIN_EXE_plumb"))
+		.arg("engine-worker")
+		.env_clear()
+		.stdin(std::process::Stdio::piped())
+		.stdout(std::process::Stdio::null())
+		.kill_on_drop(true)
+		.spawn()
+		.unwrap();
+	let mut input = worker.stdin.take().unwrap();
+	let job = json!({"Robustness":{"instrument":"launch.ascent", "example":true, "samples":2000}});
+	input
+		.write_all(format!("plumb-engine/1 {}\n{job}\n", env!("CARGO_PKG_VERSION")).as_bytes())
+		.await
+		.unwrap();
+	let status = tokio::time::timeout(Duration::from_secs(19), worker.wait())
+		.await
+		.expect("worker should enforce its own deadline")
+		.unwrap();
+	assert_eq!(status.code(), Some(124));
+}
+
 #[tokio::test]
 async fn mcp_keeps_serving_while_engine_jobs_are_busy_and_releases_cancelled_jobs() {
 	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	#[cfg(unix)]
+	let parent = transport.id().unwrap();
 	let client = ().serve(transport).await.unwrap();
-	let slow_tool = || {
-		CallToolRequest::new(
-			CallToolRequestParams::new("estimate_robustness").with_arguments(json_object(
-				&json!({ "instrument": "launch.ascent", "example": true, "samples": 2000 }),
-			)),
-		)
-	};
 	let first = client
 		.peer()
-		.send_request_with_option(slow_tool().into(), PeerRequestOptions::no_options())
+		.send_request_with_option(
+			slow_robustness_request().into(),
+			PeerRequestOptions::no_options(),
+		)
 		.await
 		.unwrap();
 	let second = client
 		.peer()
-		.send_request_with_option(slow_tool().into(), PeerRequestOptions::no_options())
+		.send_request_with_option(
+			slow_robustness_request().into(),
+			PeerRequestOptions::no_options(),
+		)
 		.await
 		.unwrap();
 
@@ -663,6 +881,8 @@ async fn mcp_keeps_serving_while_engine_jobs_are_busy_and_releases_cancelled_job
 	.await
 	.unwrap();
 	assert_eq!(resumed.structured_content.unwrap()["verdict"], "holds");
+	#[cfg(unix)]
+	assert_eq!(live_workers(parent), 1);
 
 	let response = tokio::time::timeout(Duration::from_secs(18), second.await_response())
 		.await
@@ -680,5 +900,15 @@ async fn mcp_keeps_serving_while_engine_jobs_are_busy_and_releases_cancelled_job
 			.text
 			.contains("timed out (15-second limit)")
 	);
+	#[cfg(unix)]
+	assert_eq!(live_workers(parent), 0);
 	client.cancel().await.unwrap();
+}
+
+#[cfg(unix)]
+fn live_workers(parent: u32) -> usize {
+	processes()
+		.iter()
+		.filter(|process| process.parent == parent && process.running)
+		.count()
 }

@@ -19,11 +19,15 @@ use plumb_db::Answer as AnswerRow;
 #[cfg(feature = "server")]
 use plumb_db::Case;
 #[cfg(feature = "server")]
+use plumb_db::CaseLink;
+#[cfg(feature = "server")]
 use plumb_db::NewAnswer;
 #[cfg(feature = "server")]
 use plumb_db::NewQuestion;
 #[cfg(feature = "server")]
 use plumb_db::Question as QuestionRow;
+#[cfg(feature = "server")]
+use plumb_db::ReadCase;
 #[cfg(feature = "server")]
 use plumb_db::User;
 #[cfg(feature = "server")]
@@ -167,9 +171,11 @@ pub async fn ask_question(cx: &rpc::MutationCx, input: QuestionInput) -> rpc::Re
 		validation::slug("case_slug", slug).map_err(super::invalid)?;
 		let case = Case::query()
 			.filter(|case| case.slug.eq(slug.as_str()) & case.public.eq(true))
+			.shape::<ReadCase>()
 			.first(cx.tx())
 			.await?
 			.ok_or_else(|| super::not_found("public case"))?;
+		case.document.map_err(super::cases::case_read_error)?;
 		Some(case.id)
 	} else {
 		None
@@ -237,6 +243,7 @@ async fn public_case_slugs(
 
 	let cases = Case::query()
 		.filter(|case| case.public.eq(true) & case.id.in_list(ids))
+		.shape::<CaseLink>()
 		.all(db)
 		.await?;
 	Ok(cases.into_iter().map(|case| (case.id, case.slug)).collect())

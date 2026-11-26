@@ -79,6 +79,16 @@
     }
 
     footer { bottom: max(.8rem, env(safe-area-inset-bottom)); }
+    footer .actions { flex-wrap: wrap; }
+    #ground:not(:empty) {
+      display: block;
+      box-sizing: border-box;
+      width: min(100%, 65rem);
+      margin: .35rem auto .5rem;
+      padding: .45rem .65rem;
+      border-radius: .45rem;
+      background: rgb(18 23 28 / .92);
+    }
     label { font-weight: 500; }
     .time-control { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
     input[type="range"] { width: 100%; margin: 0; accent-color: #93c9fb; }
@@ -156,10 +166,29 @@
           <option value="rotterdam">Rotterdam</option>
           <option value="ben-nevis">Ben Nevis</option>
           <option value="gulf">Gulf of Mexico</option>
+          <option value="reim">31.40° N, 34.47° E</option>
         </select>
       </label>
     </section>
     <output id="coverage" class="instrument"></output>
+    <output id="ground" class="instrument" aria-live="polite"></output>
+    <div class="actions" aria-label="Ground photograph controls">
+      <button id="previous-capture" type="button" disabled>Earlier capture</button>
+      <button id="next-capture" type="button" disabled>Later capture</button>
+      <label><input id="photo-boundary" type="checkbox"> Show photo extent</label>
+      <label for="ground-source">Ground photograph
+        <select id="ground-source" disabled>
+          <option value="dated">Prefer dated captures</option>
+          <option value="mosaic">Prefer sharper aerial mosaic</option>
+        </select>
+      </label>
+      <label for="ground-light">Ground light
+        <select id="ground-light" disabled>
+          <option value="photo">As photographed</option>
+          <option value="computed">Selected minute + shadow hatch</option>
+        </select>
+      </label>
+    </div>
     <output id="imagery" class="instrument" aria-live="polite"></output>
     <p class="credits">Imagery NASA GIBS / Earth Observatory · Relief GEBCO / BODC</p>
   </footer>

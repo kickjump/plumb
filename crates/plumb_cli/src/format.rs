@@ -198,23 +198,29 @@ pub fn break_point(output: &BreakPointOutput) -> String {
 pub fn robustness(output: &RobustnessOutput) -> String {
 	let r = &output.robustness;
 	let mut out = example_header(output.example);
-	let _ = writeln!(
-		out,
-		"{} robustness ({} samples, seed {})",
-		r.instrument, r.samples, r.seed
-	);
+	if r.samples == 0 {
+		let _ = writeln!(out, "{} robustness", r.instrument);
+	} else {
+		let _ = writeln!(
+			out,
+			"{} robustness ({} samples, seed {})",
+			r.instrument, r.samples, r.seed
+		);
+	}
 	let _ = writeln!(out, "Summary: {}", r.summary);
-	let _ = writeln!(out, "Meaning: {}", r.meaning);
-	let _ = writeln!(
-		out,
-		"Counts: holds={} strained={} breaks={} cant_tell={} invalid={} upstream_failed={}",
-		r.counts.holds,
-		r.counts.strained,
-		r.counts.breaks,
-		r.counts.cant_tell,
-		r.counts.invalid,
-		r.counts.upstream_failed,
-	);
+	if r.samples > 0 {
+		let _ = writeln!(out, "Meaning: {}", r.meaning);
+		let _ = writeln!(
+			out,
+			"Counts: holds={} strained={} breaks={} cant_tell={} invalid={} upstream_failed={}",
+			r.counts.holds,
+			r.counts.strained,
+			r.counts.breaks,
+			r.counts.cant_tell,
+			r.counts.invalid,
+			r.counts.upstream_failed,
+		);
+	}
 	if let Some(share) = r.share_of_samples_holding {
 		let _ = writeln!(out, "Share holding (Holds + Strained): {}", pct(share));
 	}
@@ -226,7 +232,12 @@ pub fn robustness(output: &RobustnessOutput) -> String {
 		);
 	}
 	if !r.varied.is_empty() {
-		let _ = writeln!(out, "\nVaried inputs:");
+		let heading = if r.samples == 0 {
+			"Single-value ranges (SI)"
+		} else {
+			"Varied inputs"
+		};
+		let _ = writeln!(out, "\n{heading}:");
 		for item in &r.varied {
 			let _ = write!(
 				out,

@@ -163,6 +163,7 @@ pub fn builtin_sources() -> Vec<SourceRecord> {
 			kind: "imagery".to_owned(),
 		},
 	];
+	sources.extend(crate::ground::source_records());
 	sources.extend(crate::context_ingest::context_builtin_sources());
 	sources
 }

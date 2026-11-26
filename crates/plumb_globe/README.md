@@ -116,3 +116,49 @@ Use `--atlas=http://127.0.0.1:3101/_leptoskit/services/atlas` with the native
 snapshot example to stream all three tile layers through the service. Add
 `--sketch` for the second look. The snapshot prints the place and imagery byte
 counts before the timed renders.
+
+### Dated photographs
+
+The atlas supplies a north-up ground photograph and, when collected, a
+wider cut-out from the same acquisition. Both the analytic globe and the
+terrain mesh sample these images using WGS84 coordinates. The overview
+feathers into the globe context. The detail sharpens the same photograph
+on descent. The demo shows one local acquisition at a time and can outline
+its footprint where it meets the globe context.
+
+The readout gives the capture date and available time, source and credit,
+native and displayed resolution, cut-out cloud cover, and distance from
+the investigation minute. Earlier and later capture controls keep the
+investigation minute fixed. The source control switches between a dated
+capture and a sharper mosaic with a published date range. Uncertain dates
+stay uncertain and are never rounded to a day. The local globe fades to
+daylight from its own imagery as the cut-out enters view. Where the cut-out
+has a flight day, the globe requests context imagery for that day, with the
+usual source fallback. Selected-minute light applies the same estimated
+exposure to both and shows predicted shadows with cyan hatching. The
+photograph retains its own shadows in both modes. With a photograph loaded,
+roof geometry samples it at the footprint and each wall uses one roof tone.
+Amber hatching identifies estimated heights. Sketch retains its paper lighting.
+
+In a photographed area the minimum camera height above the sampled terrain
+is 64 delivered detail pixels. When the surface rises sharply within the
+centre of view, the minimum increases with local relief. Closer views of steep
+slopes need both a finer elevation model and a sharper orthophoto.
+
+Native hosts can discover captures with `ground_catalogue_url`, validate
+their manifests, pick a capture with `closest_ground_capture`, and provide
+decoded photos through `Globe::set_ground_photo`. `WebGlobe::ground_readout`,
+`step_ground_photo`, `prefer_ground_mosaic` and `set_ground_lighting` expose
+those controls to web hosts. The browser uses its JPEG decoder and checks byte counts and image
+dimensions before decode.
+
+`Globe::enable_compact_imagery` fixes the GIBS cache at 16 MiB plus its page
+table. This is the layout used by `WebGlobe::enable_atlas` and by the native
+snapshot with photographs enabled. The compact fallback textures are at
+most 1024 pixels along their longest edge. The two local photo textures
+take at most 11.25 MiB with dimensions capped at 1536 and 768.
+
+Append `--capture-at=RFC3339` to pick the photograph nearest another date
+without changing the simulated UTC time. Use `--mosaic` to prefer the aerial
+mosaic, `--computed-shadows` to show the cyan markings and `--no-ground` to
+capture the older imagery path.

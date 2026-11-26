@@ -1,0 +1,2593 @@
+{
+  "format": 2,
+  "dialect": "sqlite",
+  "packs": [
+    {
+      "name": "live",
+      "tables": [
+        {
+          "namespace": "live",
+          "name": "changes"
+        },
+        {
+          "namespace": "live",
+          "name": "commits"
+        }
+      ],
+      "builtin": true
+    },
+    {
+      "name": "rpc",
+      "tables": [
+        {
+          "namespace": "rpc",
+          "name": "inbox"
+        },
+        {
+          "namespace": "rpc",
+          "name": "jobs"
+        },
+        {
+          "namespace": "rpc",
+          "name": "receipts"
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "name": {
+        "name": "atlas_coverage"
+      },
+      "comment": "Ledger of areas and time ranges collected for each source and layer.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Foreign key to the dataset in [`AtlasSource`]."
+        },
+        {
+          "name": "source_slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Denormalized source slug for direct filtering and attribution."
+        },
+        {
+          "name": "layer",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Layer name (for example `osm_history`, `copernicus-glo-30`, or a GIBS layer)."
+        },
+        {
+          "name": "area",
+          "type": {
+            "kind": "geography",
+            "shape": "polygon"
+          },
+          "nullable": false,
+          "comment": "Spatial extent polygon, indexed with an R*Tree on SQLite."
+        },
+        {
+          "name": "west",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": false,
+          "comment": "Western longitude of the covered box."
+        },
+        {
+          "name": "south",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": false,
+          "comment": "Southern latitude of the covered box."
+        },
+        {
+          "name": "east",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": false,
+          "comment": "Eastern longitude of the covered box."
+        },
+        {
+          "name": "north",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": false,
+          "comment": "Northern latitude of the covered box."
+        },
+        {
+          "name": "time_start",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "Start of the collected time range, if temporal."
+        },
+        {
+          "name": "time_end",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "End of the collected time range, if temporal."
+        },
+        {
+          "name": "earliest_data_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "Honest lower bound of available data recorded for this area."
+        },
+        {
+          "name": "collected_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When this collection completed or last updated."
+        },
+        {
+          "name": "status",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "default": {
+            "text": "running"
+          },
+          "comment": "Status of the collection (`running`, `complete`, `partial`, `failed`)."
+        },
+        {
+          "name": "items_ingested",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "default": {
+            "integer": 0
+          },
+          "comment": "Number of feature versions or tiles written."
+        },
+        {
+          "name": "notes",
+          "type": {
+            "kind": "text",
+            "max_len": 2000
+          },
+          "nullable": true,
+          "comment": "Honest notes about coverage limits, date boundaries, or failures."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_coverage_source_slug_layer_idx",
+          "columns": [
+            "source_slug",
+            "layer"
+          ]
+        },
+        {
+          "name": "atlas_coverage_layer_status_idx",
+          "columns": [
+            "layer",
+            "status"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_coverage_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_coverage_source_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_coverage_layer_length",
+          "rule": {
+            "kind": "length",
+            "column": "layer",
+            "min": 1,
+            "max": 160
+          }
+        },
+        {
+          "name": "atlas_coverage_status_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "status",
+            "values": [
+              "running",
+              "complete",
+              "partial",
+              "failed"
+            ]
+          }
+        },
+        {
+          "name": "atlas_coverage_items_ingested_range",
+          "rule": {
+            "kind": "range",
+            "column": "items_ingested",
+            "min": 0.0
+          }
+        }
+      ],
+      "geo_indexes": [
+        {
+          "column": "area"
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_events"
+      },
+      "comment": "Dated, optionally located world event collected from an open source.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "event_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Deterministic uniqueness key for idempotent upserts (`<source_slug>|<source_event_id>`)."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Foreign key to [`AtlasSource`]."
+        },
+        {
+          "name": "source_slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Denormalized source slug for licence separation and attribution."
+        },
+        {
+          "name": "source_event_id",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "The upstream source's own stable identifier for this event."
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Top-level event kind (`earthquake`, `storm`, `wildfire`, `volcanic_activity`,\n`launch`, `armed_conflict`, `protest`, `political_event`, `disaster`, `other`)."
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Concise event title."
+        },
+        {
+          "name": "summary",
+          "type": {
+            "kind": "text",
+            "max_len": 1200
+          },
+          "nullable": false,
+          "comment": "Short plain-text summary."
+        },
+        {
+          "name": "occurred_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When the event occurred (UTC)."
+        },
+        {
+          "name": "time_precision",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Precision of `occurred_at` (`second`, `minute`, `hour`, `day`, `month`)."
+        },
+        {
+          "name": "location",
+          "type": {
+            "kind": "geography",
+            "shape": "point"
+          },
+          "nullable": true,
+          "comment": "WGS 84 event point indexed with an R*Tree on SQLite, when located."
+        },
+        {
+          "name": "place_label",
+          "type": {
+            "kind": "text",
+            "max_len": 300
+          },
+          "nullable": true,
+          "comment": "Human-readable place label when known."
+        },
+        {
+          "name": "country",
+          "type": {
+            "kind": "text",
+            "max_len": 120
+          },
+          "nullable": true,
+          "comment": "Country name or ISO code when known."
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "text",
+            "max_len": 1000
+          },
+          "nullable": true,
+          "comment": "Upstream reference or event URL."
+        },
+        {
+          "name": "magnitude",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": true,
+          "comment": "Optional numeric magnitude (for example earthquake magnitude or wind speed)."
+        },
+        {
+          "name": "magnitude_unit",
+          "type": {
+            "kind": "text",
+            "max_len": 32
+          },
+          "nullable": true,
+          "comment": "Optional unit for `magnitude`."
+        },
+        {
+          "name": "fetched_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When the atlas fetched this event from its source."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_events_event_key_key",
+          "columns": [
+            "event_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_events_occurred_at_idx",
+          "columns": [
+            "occurred_at"
+          ]
+        },
+        {
+          "name": "atlas_events_kind_occurred_at_idx",
+          "columns": [
+            "kind",
+            "occurred_at"
+          ]
+        },
+        {
+          "name": "atlas_events_source_slug_occurred_at_idx",
+          "columns": [
+            "source_slug",
+            "occurred_at"
+          ]
+        },
+        {
+          "name": "atlas_events_magnitude_occurred_at_idx",
+          "columns": [
+            "magnitude",
+            "occurred_at"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_events_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_events_event_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "event_key",
+            "min": 1,
+            "max": 255
+          }
+        },
+        {
+          "name": "atlas_events_source_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_events_source_event_id_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_event_id",
+            "min": 1,
+            "max": 160
+          }
+        },
+        {
+          "name": "atlas_events_kind_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "kind",
+            "values": [
+              "earthquake",
+              "storm",
+              "wildfire",
+              "volcanic_activity",
+              "launch",
+              "armed_conflict",
+              "protest",
+              "political_event",
+              "disaster",
+              "other"
+            ]
+          }
+        },
+        {
+          "name": "atlas_events_title_length",
+          "rule": {
+            "kind": "length",
+            "column": "title",
+            "min": 1,
+            "max": 400
+          }
+        },
+        {
+          "name": "atlas_events_time_precision_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "time_precision",
+            "values": [
+              "second",
+              "minute",
+              "hour",
+              "day",
+              "month"
+            ]
+          }
+        }
+      ],
+      "geo_indexes": [
+        {
+          "column": "location"
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_features"
+      },
+      "comment": "One version of a map feature with spatial indexing and a typed validity interval.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "version_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Deterministic uniqueness key for idempotent upserts\n(`<source_slug>|<source_feature_id>|v<source_version>|<valid_from_rfc3339>`)."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Foreign key to [`AtlasSource`]."
+        },
+        {
+          "name": "source_slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Denormalized source slug for `ODbL` separation and export."
+        },
+        {
+          "name": "source_feature_id",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "The source's own identifier (for example `way/561982670`)."
+        },
+        {
+          "name": "source_version",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "The source's own version number."
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Top-level feature kind (`building`, `road`, `railway`, `barrier`, `water`, `land_use`, `place`)."
+        },
+        {
+          "name": "subtype",
+          "type": {
+            "kind": "text",
+            "max_len": 120
+          },
+          "nullable": true,
+          "comment": "Finer subtype (for example `industrial`, `residential`, `fence`, `gate`)."
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "text",
+            "max_len": 400
+          },
+          "nullable": true,
+          "comment": "Human-readable name when tagged."
+        },
+        {
+          "name": "height_m",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": true,
+          "comment": "Physical height in metres when known."
+        },
+        {
+          "name": "levels",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": true,
+          "comment": "Number of above-ground levels when known."
+        },
+        {
+          "name": "geometry",
+          "type": {
+            "kind": "geography",
+            "shape": "geometry"
+          },
+          "nullable": false,
+          "comment": "WGS 84 geometry indexed with an R*Tree on SQLite."
+        },
+        {
+          "name": "properties",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "Structured typed properties extracted from the source tags."
+        },
+        {
+          "name": "raw_tags",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "Lossless raw key/value tags from the source."
+        },
+        {
+          "name": "valid_from",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Inclusive start of the validity interval `[valid_from, valid_to)`."
+        },
+        {
+          "name": "valid_to",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "Exclusive end of the validity interval, or `None` when still active."
+        },
+        {
+          "name": "interval_meaning",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "What `[valid_from, valid_to)` represents (`record_edit`, `observed_existence`, `authoritative_effective`)."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_features_version_key_key",
+          "columns": [
+            "version_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_features_kind_valid_from_valid_to_idx",
+          "columns": [
+            "kind",
+            "valid_from",
+            "valid_to"
+          ]
+        },
+        {
+          "name": "atlas_features_source_slug_source_feature_id_idx",
+          "columns": [
+            "source_slug",
+            "source_feature_id"
+          ]
+        },
+        {
+          "name": "atlas_features_valid_from_valid_to_idx",
+          "columns": [
+            "valid_from",
+            "valid_to"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_features_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_features_version_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "version_key",
+            "min": 1,
+            "max": 255
+          }
+        },
+        {
+          "name": "atlas_features_source_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_features_source_feature_id_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_feature_id",
+            "min": 1,
+            "max": 120
+          }
+        },
+        {
+          "name": "atlas_features_source_version_range",
+          "rule": {
+            "kind": "range",
+            "column": "source_version",
+            "min": 0.0
+          }
+        },
+        {
+          "name": "atlas_features_kind_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "kind",
+            "values": [
+              "building",
+              "road",
+              "railway",
+              "barrier",
+              "water",
+              "land_use",
+              "place"
+            ]
+          }
+        },
+        {
+          "name": "atlas_features_interval_meaning_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "interval_meaning",
+            "values": [
+              "record_edit",
+              "observed_existence",
+              "authoritative_effective"
+            ]
+          }
+        }
+      ],
+      "geo_indexes": [
+        {
+          "column": "geometry"
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_ground_photos"
+      },
+      "comment": "Discoverable metadata for an atomically published, single-date photo cut-out.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "capture_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Hash of the acquisition and cut-out metadata."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Registered imagery source."
+        },
+        {
+          "name": "footprint",
+          "type": {
+            "kind": "geography",
+            "shape": "polygon"
+          },
+          "nullable": false,
+          "comment": "Largest delivered footprint, indexed for discovery."
+        },
+        {
+          "name": "captured_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Publisher's acquisition time, or start of the acquisition date."
+        },
+        {
+          "name": "manifest",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "Display metadata and content-addressed image descriptions."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_ground_photos_capture_key_key",
+          "columns": [
+            "capture_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_ground_photos_captured_at_idx",
+          "columns": [
+            "captured_at"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_ground_photos_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_ground_photos_capture_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "capture_key",
+            "min": 64,
+            "max": 64
+          }
+        }
+      ],
+      "geo_indexes": [
+        {
+          "column": "footprint"
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_news_items"
+      },
+      "comment": "Published news article metadata and link about a searched subject.\n\nStores only link, metadata, and at most a short excerpt — never full article text.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "item_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Deterministic uniqueness key (`<source_slug>|<query_key>|<url_sha256_prefix>`)."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Foreign key to [`AtlasSource`]."
+        },
+        {
+          "name": "source_slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Denormalized source slug for attribution."
+        },
+        {
+          "name": "query_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Canonical lowercase query string under which this item was collected."
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Published article URL."
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Article title or headline."
+        },
+        {
+          "name": "normalized_title",
+          "type": {
+            "kind": "text",
+            "max_len": 600
+          },
+          "nullable": false,
+          "comment": "Precomputed normalized headline for near-copy grouping."
+        },
+        {
+          "name": "excerpt",
+          "type": {
+            "kind": "text",
+            "max_len": 500
+          },
+          "nullable": true,
+          "comment": "Optional short excerpt (capped at 400 characters; never full article text)."
+        },
+        {
+          "name": "publisher",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Publisher domain or outlet name."
+        },
+        {
+          "name": "publisher_country",
+          "type": {
+            "kind": "text",
+            "max_len": 120
+          },
+          "nullable": true,
+          "comment": "Publisher's country when provided by the source."
+        },
+        {
+          "name": "language",
+          "type": {
+            "kind": "text",
+            "max_len": 80
+          },
+          "nullable": true,
+          "comment": "Article language when provided by the source."
+        },
+        {
+          "name": "published_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "Publication timestamp when explicitly supplied by the source."
+        },
+        {
+          "name": "first_seen_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Timestamp when the upstream index first saw the article."
+        },
+        {
+          "name": "mentioned_places",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "Places mentioned by the article when supplied by the source."
+        },
+        {
+          "name": "fetched_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When the atlas fetched this item."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_news_items_item_key_key",
+          "columns": [
+            "item_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_news_items_query_key_first_seen_at_idx",
+          "columns": [
+            "query_key",
+            "first_seen_at"
+          ]
+        },
+        {
+          "name": "atlas_news_items_source_slug_query_key_first_seen_at_idx",
+          "columns": [
+            "source_slug",
+            "query_key",
+            "first_seen_at"
+          ]
+        },
+        {
+          "name": "atlas_news_items_publisher_first_seen_at_idx",
+          "columns": [
+            "publisher",
+            "first_seen_at"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_news_items_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_news_items_item_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "item_key",
+            "min": 1,
+            "max": 255
+          }
+        },
+        {
+          "name": "atlas_news_items_source_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_news_items_query_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "query_key",
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "name": "atlas_news_items_url_length",
+          "rule": {
+            "kind": "length",
+            "column": "url",
+            "min": 1,
+            "max": 1200
+          }
+        },
+        {
+          "name": "atlas_news_items_title_length",
+          "rule": {
+            "kind": "length",
+            "column": "title",
+            "min": 1,
+            "max": 600
+          }
+        },
+        {
+          "name": "atlas_news_items_publisher_length",
+          "rule": {
+            "kind": "length",
+            "column": "publisher",
+            "min": 1,
+            "max": 200
+          }
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_sources"
+      },
+      "comment": "A registered dataset in the atlas source catalogue.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Unique machine-readable slug (for example `osm-overpass-attic`)."
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Human-readable dataset name."
+        },
+        {
+          "name": "publisher",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Dataset publisher or maintainer."
+        },
+        {
+          "name": "licence",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Licence identifier (for example `ODbL-1.0`)."
+        },
+        {
+          "name": "attribution_text",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Exact attribution string required by the licence."
+        },
+        {
+          "name": "terms_summary",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Plain-language summary of terms (one or two sentences)."
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Source or licence URL."
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Broad category (`vector`, `terrain`, `imagery`, `events`, `news`)."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_sources_slug_key",
+          "columns": [
+            "slug"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_sources_kind_idx",
+          "columns": [
+            "kind"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_sources_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_sources_name_length",
+          "rule": {
+            "kind": "length",
+            "column": "name",
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "name": "atlas_sources_publisher_length",
+          "rule": {
+            "kind": "length",
+            "column": "publisher",
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "name": "atlas_sources_licence_length",
+          "rule": {
+            "kind": "length",
+            "column": "licence",
+            "min": 1,
+            "max": 120
+          }
+        },
+        {
+          "name": "atlas_sources_attribution_text_length",
+          "rule": {
+            "kind": "length",
+            "column": "attribution_text",
+            "min": 1,
+            "max": 400
+          }
+        },
+        {
+          "name": "atlas_sources_terms_summary_length",
+          "rule": {
+            "kind": "length",
+            "column": "terms_summary",
+            "min": 1,
+            "max": 1000
+          }
+        },
+        {
+          "name": "atlas_sources_url_length",
+          "rule": {
+            "kind": "length",
+            "column": "url",
+            "min": 1,
+            "max": 500
+          }
+        },
+        {
+          "name": "atlas_sources_kind_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "kind",
+            "values": [
+              "vector",
+              "terrain",
+              "imagery",
+              "events",
+              "news"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": {
+        "name": "atlas_tiles"
+      },
+      "comment": "Stored raster or terrain tile bytes keyed by layer, time, and tile address.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Primary key."
+        },
+        {
+          "name": "tile_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Deterministic uniqueness key (`<layer>|<time_key>|<z>|<x>|<y>`)."
+        },
+        {
+          "name": "layer",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Layer slug (for example `copernicus-glo-30` or `gibs/VIIRS_NOAA20_CorrectedReflectance_TrueColor`)."
+        },
+        {
+          "name": "time_key",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Canonical time key (`static` for static terrain, `YYYY-MM-DD` for daily imagery)."
+        },
+        {
+          "name": "z",
+          "type": {
+            "kind": "int32"
+          },
+          "nullable": false,
+          "comment": "Zoom or matrix level."
+        },
+        {
+          "name": "x",
+          "type": {
+            "kind": "int32"
+          },
+          "nullable": false,
+          "comment": "Tile column (x)."
+        },
+        {
+          "name": "y",
+          "type": {
+            "kind": "int32"
+          },
+          "nullable": false,
+          "comment": "Tile row (y)."
+        },
+        {
+          "name": "format",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Tile format (`png`, `jpeg`)."
+        },
+        {
+          "name": "content_type",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "MIME content type (`image/png`, `image/jpeg`)."
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false,
+          "comment": "Foreign key to [`AtlasSource`]."
+        },
+        {
+          "name": "source_slug",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Denormalized source slug."
+        },
+        {
+          "name": "acquired_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Upstream acquisition or release timestamp for this tile."
+        },
+        {
+          "name": "fetched_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When the atlas stored this tile."
+        },
+        {
+          "name": "actual_layer",
+          "type": {
+            "kind": "text",
+            "max_len": 200
+          },
+          "nullable": true,
+          "comment": "Actual upstream layer header (such as GIBS `layer-identifier-actual`), if any."
+        },
+        {
+          "name": "actual_time",
+          "type": {
+            "kind": "text",
+            "max_len": 64
+          },
+          "nullable": true,
+          "comment": "Actual upstream time header (such as GIBS `layer-time-actual`), if any."
+        },
+        {
+          "name": "etag",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Strong `ETag` (SHA-256 hex digest of `data`)."
+        },
+        {
+          "name": "byte_len",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "Length of `data` in bytes."
+        },
+        {
+          "name": "data",
+          "type": {
+            "kind": "bytes"
+          },
+          "nullable": false,
+          "comment": "Raw tile image bytes."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Last update timestamp."
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "atlas_tiles_tile_key_key",
+          "columns": [
+            "tile_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "atlas_tiles_layer_time_key_idx",
+          "columns": [
+            "layer",
+            "time_key"
+          ]
+        },
+        {
+          "name": "atlas_tiles_layer_time_key_z_x_y_key",
+          "columns": [
+            "layer",
+            "time_key",
+            "z",
+            "x",
+            "y"
+          ],
+          "unique": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "atlas_tiles_source_id_fkey",
+          "columns": [
+            "source_id"
+          ],
+          "references": {
+            "name": "atlas_sources"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "restrict"
+        }
+      ],
+      "checks": [
+        {
+          "name": "atlas_tiles_tile_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "tile_key",
+            "min": 1,
+            "max": 255
+          }
+        },
+        {
+          "name": "atlas_tiles_layer_length",
+          "rule": {
+            "kind": "length",
+            "column": "layer",
+            "min": 1,
+            "max": 160
+          }
+        },
+        {
+          "name": "atlas_tiles_time_key_length",
+          "rule": {
+            "kind": "length",
+            "column": "time_key",
+            "min": 1,
+            "max": 64
+          }
+        },
+        {
+          "name": "atlas_tiles_z_range",
+          "rule": {
+            "kind": "range",
+            "column": "z",
+            "min": 0.0,
+            "max": 30.0
+          }
+        },
+        {
+          "name": "atlas_tiles_x_range",
+          "rule": {
+            "kind": "range",
+            "column": "x",
+            "min": 0.0
+          }
+        },
+        {
+          "name": "atlas_tiles_y_range",
+          "rule": {
+            "kind": "range",
+            "column": "y",
+            "min": 0.0
+          }
+        },
+        {
+          "name": "atlas_tiles_format_length",
+          "rule": {
+            "kind": "length",
+            "column": "format",
+            "min": 1,
+            "max": 32
+          }
+        },
+        {
+          "name": "atlas_tiles_content_type_length",
+          "rule": {
+            "kind": "length",
+            "column": "content_type",
+            "min": 1,
+            "max": 120
+          }
+        },
+        {
+          "name": "atlas_tiles_source_slug_length",
+          "rule": {
+            "kind": "length",
+            "column": "source_slug",
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "atlas_tiles_etag_length",
+          "rule": {
+            "kind": "length",
+            "column": "etag",
+            "min": 1,
+            "max": 128
+          }
+        },
+        {
+          "name": "atlas_tiles_byte_len_range",
+          "rule": {
+            "kind": "range",
+            "column": "byte_len",
+            "min": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": {
+        "namespace": "live",
+        "name": "changes"
+      },
+      "comment": "`live.changes`: one row per written row of a live table.",
+      "columns": [
+        {
+          "name": "seq",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "The change's place among the database's changes."
+        },
+        {
+          "name": "txid",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": true,
+          "comment": "The Postgres transaction that wrote it, which joins it to its commit."
+        },
+        {
+          "name": "version",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": true,
+          "comment": "SQLite: the commit's version, set just before the commit."
+        },
+        {
+          "name": "table_name",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "The changed table, with its namespace: `messages` or `billing.invoices`."
+        },
+        {
+          "name": "op",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "What the write did."
+        },
+        {
+          "name": "key",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "The changed row's key, in key column order."
+        },
+        {
+          "name": "old",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": true,
+          "comment": "The row before an update or delete, without `secret` and\n`live = skip` columns."
+        },
+        {
+          "name": "new",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": true,
+          "comment": "The row after an insert or update, without those columns."
+        },
+        {
+          "name": "changed",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "For an update, every column whose value changed; empty otherwise."
+        }
+      ],
+      "primary_key": [
+        "seq"
+      ],
+      "indexes": [
+        {
+          "name": "live_changes_txid_idx",
+          "columns": [
+            "txid"
+          ]
+        },
+        {
+          "name": "live_changes_version_idx",
+          "columns": [
+            "version"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "live_changes_op_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "op",
+            "values": [
+              "I",
+              "U",
+              "D"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": {
+        "namespace": "live",
+        "name": "commits"
+      },
+      "comment": "`live.commits`: one row per committed transaction that wrote a live\ntable.",
+      "columns": [
+        {
+          "name": "version",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "The transaction's place in the version line. Gaps are transactions\nthat rolled back after taking a version, which never become visible."
+        },
+        {
+          "name": "txid",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": true,
+          "comment": "The Postgres transaction ID, which joins the commit to its changes.\n`None` on SQLite."
+        },
+        {
+          "name": "committed_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "When the transaction committed."
+        },
+        {
+          "name": "actor",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": true,
+          "comment": "Who made the change, when the transaction said."
+        },
+        {
+          "name": "origin",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "What made it: what the transaction said, such as an operation's\nname, or `sql`."
+        },
+        {
+          "name": "lsn",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": true,
+          "comment": "Replication capture: where the commit's record starts in Postgres's\nwrite-ahead log, which orders commits as the database committed them.\n`None` for commits captured by triggers."
+        }
+      ],
+      "primary_key": [
+        "version"
+      ],
+      "indexes": [
+        {
+          "name": "live_commits_txid_idx",
+          "columns": [
+            "txid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": {
+        "namespace": "rpc",
+        "name": "inbox"
+      },
+      "comment": "One notice in someone's inbox, in the `rpc` pack's `inbox` table.\n\nIts policies let each account read and mark read only its own notices;\nonly server code writes them, through `cx.notify(...)`.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "account",
+          "type": {
+            "kind": "text",
+            "max_len": 64
+          },
+          "nullable": false,
+          "comment": "Whose notice it is: their account's UUID."
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "text",
+            "max_len": 4000
+          },
+          "nullable": false
+        },
+        {
+          "name": "link",
+          "type": {
+            "kind": "text",
+            "max_len": 2000
+          },
+          "nullable": true
+        },
+        {
+          "name": "action",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": true,
+          "comment": "The button on it."
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "text",
+            "max_len": 32
+          },
+          "nullable": false,
+          "comment": "`info`, `success`, `warning`, or `error`."
+        },
+        {
+          "name": "read_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "When its owner read it."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "rpc_inbox_account_created_at_idx",
+          "columns": [
+            "account",
+            "created_at"
+          ]
+        }
+      ]
+    },
+    {
+      "name": {
+        "namespace": "rpc",
+        "name": "jobs"
+      },
+      "comment": "One enqueued job, in the `rpc` pack's `jobs` table.\n\nIt's a live table: a client follows a job with\n[`use_job`](crate::client::use_job), and the hub sends each change. Its\npolicies show a job to the account that enqueued it, and to whoever\n`#[rpc::job(visible_to = ...)]` names, and let only the owner change it.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": true,
+          "comment": "The app's idempotency key, if it gave one: enqueuing it again returns\nthe same job, until the job is pruned."
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false,
+          "comment": "The job's name."
+        },
+        {
+          "name": "queue",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false,
+          "comment": "Its queue."
+        },
+        {
+          "name": "arguments",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "The arguments, as JSON."
+        },
+        {
+          "name": "owner",
+          "type": {
+            "kind": "text",
+            "max_len": 64
+          },
+          "nullable": false,
+          "comment": "The account that enqueued it, as a UUID, or empty when nobody signed\nin did."
+        },
+        {
+          "name": "viewer",
+          "type": {
+            "kind": "text",
+            "max_len": 64
+          },
+          "nullable": false,
+          "comment": "Another account that may read it, from `visible_to = argument`, or\nempty."
+        },
+        {
+          "name": "visibility",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "Who else may read it."
+        },
+        {
+          "name": "serial_key",
+          "type": {
+            "kind": "text",
+            "max_len": 512
+          },
+          "nullable": true,
+          "comment": "The job's name and its `serialize_by` argument: at most one job with\na key runs at a time."
+        },
+        {
+          "name": "state",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "attempts",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "How many times a worker has started it."
+        },
+        {
+          "name": "max_attempts",
+          "type": {
+            "kind": "int64"
+          },
+          "nullable": false,
+          "comment": "How many starts it gets before it fails."
+        },
+        {
+          "name": "priority",
+          "type": {
+            "kind": "int32"
+          },
+          "nullable": false,
+          "comment": "Higher runs first."
+        },
+        {
+          "name": "run_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false,
+          "comment": "Not before this instant."
+        },
+        {
+          "name": "deadline_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "No attempt starts after this instant."
+        },
+        {
+          "name": "started_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "When a worker last started it."
+        },
+        {
+          "name": "finished_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "When it reached `done`, `failed`, or `cancelled`."
+        },
+        {
+          "name": "locked_until",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": true,
+          "comment": "Until when the running worker holds it; `None` when no one does."
+        },
+        {
+          "name": "result",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": true,
+          "comment": "What the body returned, as JSON."
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "text",
+            "max_len": 2000
+          },
+          "nullable": true,
+          "comment": "Why the last attempt failed."
+        },
+        {
+          "name": "progress",
+          "type": {
+            "kind": "text",
+            "max_len": 500
+          },
+          "nullable": true,
+          "comment": "What it last said it was doing."
+        },
+        {
+          "name": "fraction",
+          "type": {
+            "kind": "float64"
+          },
+          "nullable": true,
+          "comment": "How far along it last said it was, from 0 to 1."
+        },
+        {
+          "name": "steps",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "The results of the steps it finished, by name."
+        },
+        {
+          "name": "cancel_requested",
+          "type": {
+            "kind": "bool"
+          },
+          "nullable": false,
+          "comment": "Someone asked it to stop."
+        },
+        {
+          "name": "failure_pending",
+          "type": {
+            "kind": "bool"
+          },
+          "nullable": false,
+          "comment": "It failed, and its `on_failure` mutation hasn't run yet."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "rpc_jobs_key_key",
+          "columns": [
+            "key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "rpc_jobs_state_run_at_idx",
+          "columns": [
+            "state",
+            "run_at"
+          ]
+        },
+        {
+          "name": "rpc_jobs_locked_until_idx",
+          "columns": [
+            "locked_until"
+          ]
+        },
+        {
+          "name": "rpc_jobs_queue_state_idx",
+          "columns": [
+            "queue",
+            "state"
+          ]
+        },
+        {
+          "name": "rpc_jobs_serial_key_state_idx",
+          "columns": [
+            "serial_key",
+            "state"
+          ]
+        },
+        {
+          "name": "rpc_jobs_finished_at_idx",
+          "columns": [
+            "finished_at"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "rpc_jobs_visibility_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "visibility",
+            "values": [
+              "owner",
+              "signed_in",
+              "everyone"
+            ]
+          }
+        },
+        {
+          "name": "rpc_jobs_state_values",
+          "rule": {
+            "kind": "one_of",
+            "column": "state",
+            "values": [
+              "pending",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": {
+        "namespace": "rpc",
+        "name": "receipts"
+      },
+      "comment": "One mutation call that ran with a request ID, and what it returned.\n\nEach caller sees only their own receipts: the policy compares\n[`owner`](Self::owner) with the [`ReceiptOwner`] the RPC adds to the\ncontext it runs a mutation in.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false,
+          "comment": "Who called: their [`Identity::caller`](super::Identity::caller), such\nas a session ID, or [`ANONYMOUS`] for anonymous callers."
+        },
+        {
+          "name": "request_id",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false,
+          "comment": "The ID the call came with."
+        },
+        {
+          "name": "operation",
+          "type": {
+            "kind": "text",
+            "max_len": 255
+          },
+          "nullable": false,
+          "comment": "The operation's name."
+        },
+        {
+          "name": "arguments",
+          "type": {
+            "kind": "text",
+            "max_len": 64
+          },
+          "nullable": false,
+          "comment": "A SHA-256 of the operation's name and arguments, in hex: a repeat\nwith the same request ID and other arguments is refused rather than\nanswered with another call's result."
+        },
+        {
+          "name": "result",
+          "type": {
+            "kind": "json"
+          },
+          "nullable": false,
+          "comment": "What the call returned, as JSON."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "rpc_receipts_created_at_idx",
+          "columns": [
+            "created_at"
+          ]
+        },
+        {
+          "name": "rpc_receipts_owner_request_id_key",
+          "columns": [
+            "owner",
+            "request_id"
+          ],
+          "unique": true
+        }
+      ]
+    }
+  ],
+  "triggers": [
+    {
+      "name": "live_rpc_inbox_delete",
+      "table": {
+        "namespace": "rpc",
+        "name": "inbox"
+      },
+      "timing": "after",
+      "events": [
+        "delete"
+      ],
+      "columns": [
+        "id",
+        "account",
+        "title",
+        "body",
+        "link",
+        "action",
+        "kind",
+        "read_at",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.inbox', 'D', json_array(CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END), json_object('id', CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END, 'account', OLD.\"account\", 'title', OLD.\"title\", 'body', OLD.\"body\", 'link', OLD.\"link\", 'action', json(OLD.\"action\"), 'kind', OLD.\"kind\", 'read_at', OLD.\"read_at\", 'created_at', OLD.\"created_at\"), NULL, '[]');"
+      }
+    },
+    {
+      "name": "live_rpc_inbox_insert",
+      "table": {
+        "namespace": "rpc",
+        "name": "inbox"
+      },
+      "timing": "after",
+      "events": [
+        "insert"
+      ],
+      "columns": [
+        "id",
+        "account",
+        "title",
+        "body",
+        "link",
+        "action",
+        "kind",
+        "read_at",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.inbox', 'I', json_array(CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END), NULL, json_object('id', CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END, 'account', NEW.\"account\", 'title', NEW.\"title\", 'body', NEW.\"body\", 'link', NEW.\"link\", 'action', json(NEW.\"action\"), 'kind', NEW.\"kind\", 'read_at', NEW.\"read_at\", 'created_at', NEW.\"created_at\"), '[]');"
+      }
+    },
+    {
+      "name": "live_rpc_inbox_update",
+      "table": {
+        "namespace": "rpc",
+        "name": "inbox"
+      },
+      "timing": "after",
+      "events": [
+        "update"
+      ],
+      "columns": [
+        "id",
+        "account",
+        "title",
+        "body",
+        "link",
+        "action",
+        "kind",
+        "read_at",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.inbox', 'U', json_array(CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END), json_object('id', CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END, 'account', OLD.\"account\", 'title', OLD.\"title\", 'body', OLD.\"body\", 'link', OLD.\"link\", 'action', json(OLD.\"action\"), 'kind', OLD.\"kind\", 'read_at', OLD.\"read_at\", 'created_at', OLD.\"created_at\"), json_object('id', CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END, 'account', NEW.\"account\", 'title', NEW.\"title\", 'body', NEW.\"body\", 'link', NEW.\"link\", 'action', json(NEW.\"action\"), 'kind', NEW.\"kind\", 'read_at', NEW.\"read_at\", 'created_at', NEW.\"created_at\"), (SELECT json_group_array(\"value\") FROM json_each(json_array(CASE WHEN OLD.\"account\" IS NOT NEW.\"account\" THEN 'account' END, CASE WHEN OLD.\"action\" IS NOT NEW.\"action\" THEN 'action' END, CASE WHEN OLD.\"body\" IS NOT NEW.\"body\" THEN 'body' END, CASE WHEN OLD.\"created_at\" IS NOT NEW.\"created_at\" THEN 'created_at' END, CASE WHEN OLD.\"id\" IS NOT NEW.\"id\" THEN 'id' END, CASE WHEN OLD.\"kind\" IS NOT NEW.\"kind\" THEN 'kind' END, CASE WHEN OLD.\"link\" IS NOT NEW.\"link\" THEN 'link' END, CASE WHEN OLD.\"read_at\" IS NOT NEW.\"read_at\" THEN 'read_at' END, CASE WHEN OLD.\"title\" IS NOT NEW.\"title\" THEN 'title' END)) WHERE \"type\" <> 'null'));"
+      }
+    },
+    {
+      "name": "live_rpc_jobs_delete",
+      "table": {
+        "namespace": "rpc",
+        "name": "jobs"
+      },
+      "timing": "after",
+      "events": [
+        "delete"
+      ],
+      "columns": [
+        "id",
+        "key",
+        "name",
+        "queue",
+        "arguments",
+        "owner",
+        "viewer",
+        "visibility",
+        "serial_key",
+        "state",
+        "attempts",
+        "max_attempts",
+        "priority",
+        "run_at",
+        "deadline_at",
+        "started_at",
+        "finished_at",
+        "locked_until",
+        "result",
+        "error",
+        "progress",
+        "fraction",
+        "steps",
+        "cancel_requested",
+        "failure_pending",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.jobs', 'D', json_array(CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END), json_object('id', CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END, 'key', OLD.\"key\", 'name', OLD.\"name\", 'queue', OLD.\"queue\", 'arguments', json(OLD.\"arguments\"), 'owner', OLD.\"owner\", 'viewer', OLD.\"viewer\", 'visibility', OLD.\"visibility\", 'serial_key', OLD.\"serial_key\", 'state', OLD.\"state\", 'attempts', OLD.\"attempts\", 'max_attempts', OLD.\"max_attempts\", 'priority', OLD.\"priority\", 'run_at', OLD.\"run_at\", 'deadline_at', OLD.\"deadline_at\", 'started_at', OLD.\"started_at\", 'finished_at', OLD.\"finished_at\", 'locked_until', OLD.\"locked_until\", 'result', json(OLD.\"result\"), 'error', OLD.\"error\", 'progress', OLD.\"progress\", 'fraction', OLD.\"fraction\", 'steps', json(OLD.\"steps\"), 'cancel_requested', OLD.\"cancel_requested\", 'failure_pending', OLD.\"failure_pending\", 'created_at', OLD.\"created_at\"), NULL, '[]');"
+      }
+    },
+    {
+      "name": "live_rpc_jobs_insert",
+      "table": {
+        "namespace": "rpc",
+        "name": "jobs"
+      },
+      "timing": "after",
+      "events": [
+        "insert"
+      ],
+      "columns": [
+        "id",
+        "key",
+        "name",
+        "queue",
+        "arguments",
+        "owner",
+        "viewer",
+        "visibility",
+        "serial_key",
+        "state",
+        "attempts",
+        "max_attempts",
+        "priority",
+        "run_at",
+        "deadline_at",
+        "started_at",
+        "finished_at",
+        "locked_until",
+        "result",
+        "error",
+        "progress",
+        "fraction",
+        "steps",
+        "cancel_requested",
+        "failure_pending",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.jobs', 'I', json_array(CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END), NULL, json_object('id', CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END, 'key', NEW.\"key\", 'name', NEW.\"name\", 'queue', NEW.\"queue\", 'arguments', json(NEW.\"arguments\"), 'owner', NEW.\"owner\", 'viewer', NEW.\"viewer\", 'visibility', NEW.\"visibility\", 'serial_key', NEW.\"serial_key\", 'state', NEW.\"state\", 'attempts', NEW.\"attempts\", 'max_attempts', NEW.\"max_attempts\", 'priority', NEW.\"priority\", 'run_at', NEW.\"run_at\", 'deadline_at', NEW.\"deadline_at\", 'started_at', NEW.\"started_at\", 'finished_at', NEW.\"finished_at\", 'locked_until', NEW.\"locked_until\", 'result', json(NEW.\"result\"), 'error', NEW.\"error\", 'progress', NEW.\"progress\", 'fraction', NEW.\"fraction\", 'steps', json(NEW.\"steps\"), 'cancel_requested', NEW.\"cancel_requested\", 'failure_pending', NEW.\"failure_pending\", 'created_at', NEW.\"created_at\"), '[]');"
+      }
+    },
+    {
+      "name": "live_rpc_jobs_update",
+      "table": {
+        "namespace": "rpc",
+        "name": "jobs"
+      },
+      "timing": "after",
+      "events": [
+        "update"
+      ],
+      "columns": [
+        "id",
+        "key",
+        "name",
+        "queue",
+        "arguments",
+        "owner",
+        "viewer",
+        "visibility",
+        "serial_key",
+        "state",
+        "attempts",
+        "max_attempts",
+        "priority",
+        "run_at",
+        "deadline_at",
+        "started_at",
+        "finished_at",
+        "locked_until",
+        "result",
+        "error",
+        "progress",
+        "fraction",
+        "steps",
+        "cancel_requested",
+        "failure_pending",
+        "created_at"
+      ],
+      "action": {
+        "kind": "statements",
+        "sql": "INSERT INTO \"live_changes\" (\"seq\", \"txid\", \"version\", \"table_name\", \"op\", \"key\", \"old\", \"new\", \"changed\") VALUES ((SELECT coalesce(max(\"seq\"), 0) + 1 FROM \"live_changes\"), NULL, NULL, 'rpc.jobs', 'U', json_array(CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END), json_object('id', CASE WHEN OLD.\"id\" IS NULL THEN NULL ELSE lower(hex(OLD.\"id\")) END, 'key', OLD.\"key\", 'name', OLD.\"name\", 'queue', OLD.\"queue\", 'arguments', json(OLD.\"arguments\"), 'owner', OLD.\"owner\", 'viewer', OLD.\"viewer\", 'visibility', OLD.\"visibility\", 'serial_key', OLD.\"serial_key\", 'state', OLD.\"state\", 'attempts', OLD.\"attempts\", 'max_attempts', OLD.\"max_attempts\", 'priority', OLD.\"priority\", 'run_at', OLD.\"run_at\", 'deadline_at', OLD.\"deadline_at\", 'started_at', OLD.\"started_at\", 'finished_at', OLD.\"finished_at\", 'locked_until', OLD.\"locked_until\", 'result', json(OLD.\"result\"), 'error', OLD.\"error\", 'progress', OLD.\"progress\", 'fraction', OLD.\"fraction\", 'steps', json(OLD.\"steps\"), 'cancel_requested', OLD.\"cancel_requested\", 'failure_pending', OLD.\"failure_pending\", 'created_at', OLD.\"created_at\"), json_object('id', CASE WHEN NEW.\"id\" IS NULL THEN NULL ELSE lower(hex(NEW.\"id\")) END, 'key', NEW.\"key\", 'name', NEW.\"name\", 'queue', NEW.\"queue\", 'arguments', json(NEW.\"arguments\"), 'owner', NEW.\"owner\", 'viewer', NEW.\"viewer\", 'visibility', NEW.\"visibility\", 'serial_key', NEW.\"serial_key\", 'state', NEW.\"state\", 'attempts', NEW.\"attempts\", 'max_attempts', NEW.\"max_attempts\", 'priority', NEW.\"priority\", 'run_at', NEW.\"run_at\", 'deadline_at', NEW.\"deadline_at\", 'started_at', NEW.\"started_at\", 'finished_at', NEW.\"finished_at\", 'locked_until', NEW.\"locked_until\", 'result', json(NEW.\"result\"), 'error', NEW.\"error\", 'progress', NEW.\"progress\", 'fraction', NEW.\"fraction\", 'steps', json(NEW.\"steps\"), 'cancel_requested', NEW.\"cancel_requested\", 'failure_pending', NEW.\"failure_pending\", 'created_at', NEW.\"created_at\"), (SELECT json_group_array(\"value\") FROM json_each(json_array(CASE WHEN OLD.\"arguments\" IS NOT NEW.\"arguments\" THEN 'arguments' END, CASE WHEN OLD.\"attempts\" IS NOT NEW.\"attempts\" THEN 'attempts' END, CASE WHEN OLD.\"cancel_requested\" IS NOT NEW.\"cancel_requested\" THEN 'cancel_requested' END, CASE WHEN OLD.\"created_at\" IS NOT NEW.\"created_at\" THEN 'created_at' END, CASE WHEN OLD.\"deadline_at\" IS NOT NEW.\"deadline_at\" THEN 'deadline_at' END, CASE WHEN OLD.\"error\" IS NOT NEW.\"error\" THEN 'error' END, CASE WHEN OLD.\"failure_pending\" IS NOT NEW.\"failure_pending\" THEN 'failure_pending' END, CASE WHEN OLD.\"finished_at\" IS NOT NEW.\"finished_at\" THEN 'finished_at' END, CASE WHEN OLD.\"fraction\" IS NOT NEW.\"fraction\" THEN 'fraction' END, CASE WHEN OLD.\"id\" IS NOT NEW.\"id\" THEN 'id' END, CASE WHEN OLD.\"key\" IS NOT NEW.\"key\" THEN 'key' END, CASE WHEN OLD.\"locked_until\" IS NOT NEW.\"locked_until\" THEN 'locked_until' END, CASE WHEN OLD.\"max_attempts\" IS NOT NEW.\"max_attempts\" THEN 'max_attempts' END, CASE WHEN OLD.\"name\" IS NOT NEW.\"name\" THEN 'name' END, CASE WHEN OLD.\"owner\" IS NOT NEW.\"owner\" THEN 'owner' END, CASE WHEN OLD.\"priority\" IS NOT NEW.\"priority\" THEN 'priority' END, CASE WHEN OLD.\"progress\" IS NOT NEW.\"progress\" THEN 'progress' END, CASE WHEN OLD.\"queue\" IS NOT NEW.\"queue\" THEN 'queue' END, CASE WHEN OLD.\"result\" IS NOT NEW.\"result\" THEN 'result' END, CASE WHEN OLD.\"run_at\" IS NOT NEW.\"run_at\" THEN 'run_at' END, CASE WHEN OLD.\"serial_key\" IS NOT NEW.\"serial_key\" THEN 'serial_key' END, CASE WHEN OLD.\"started_at\" IS NOT NEW.\"started_at\" THEN 'started_at' END, CASE WHEN OLD.\"state\" IS NOT NEW.\"state\" THEN 'state' END, CASE WHEN OLD.\"steps\" IS NOT NEW.\"steps\" THEN 'steps' END, CASE WHEN OLD.\"viewer\" IS NOT NEW.\"viewer\" THEN 'viewer' END, CASE WHEN OLD.\"visibility\" IS NOT NEW.\"visibility\" THEN 'visibility' END)) WHERE \"type\" <> 'null'));"
+      }
+    }
+  ]
+}

@@ -5,16 +5,17 @@ use std::collections::BTreeSet;
 use plumb_engine::EngineError;
 use plumb_engine::describe;
 
-use super::CASE_VERSION;
 use super::CaseDocument;
 use super::CaseSource;
 use super::Claim;
 use super::ClaimCheck;
 use super::EventTime;
+use super::Fit;
 use super::PhysicsCheck;
 use super::Place;
 use super::Point;
 use super::Prompt;
+use super::json::check_version;
 use crate::validation::InvalidField;
 use crate::validation::Result;
 use crate::validation::number;
@@ -48,39 +49,20 @@ impl Place {
 }
 
 impl CaseDocument {
-	/// Decodes a case file and checks it against this version of the format.
-	///
-	/// # Errors
-	///
-	/// Returns the field path for malformed JSON or a failed validation rule.
-	pub fn from_json(json: &str) -> Result<Self> {
-		if json.len() > 256 * 1024 {
-			return Err(InvalidField::new("document", "case JSON exceeds 256 KiB"));
-		}
-
-		let mut decoder = serde_json::Deserializer::from_str(json);
-		let document: Self = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
-			InvalidField::new(error.path().to_string(), error.inner().to_string())
-		})?;
-		decoder
-			.end()
-			.map_err(|error| InvalidField::new("document", error.to_string()))?;
-		document.validate()?;
-		Ok(document)
-	}
-
 	/// Checks document metadata, cross-references, and the engine's input rules.
 	///
 	/// # Errors
 	///
 	/// Returns the path of the first invalid field and the reason it failed.
 	pub fn validate(&self) -> Result {
-		if self.version != CASE_VERSION {
-			return Err(InvalidField::new(
-				"version",
-				format!("expected format version {CASE_VERSION}"),
-			));
-		}
+		self.validate_content()?;
+		self.encoded()?;
+		Ok(())
+	}
+
+	pub(super) fn validate_content(&self) -> Result {
+		check_version(self.version)?;
+		self.validate_version_shape()?;
 
 		slug("slug", &self.slug)?;
 		text("title", &self.title, 160)?;
@@ -141,6 +123,7 @@ impl CaseDocument {
 			)?;
 		}
 
+		self.validate_sections(&sources, &claims, &hypotheses)?;
 		Ok(())
 	}
 
@@ -159,8 +142,26 @@ impl CaseDocument {
 			)?;
 		}
 
-		for (index, evidence) in self.evidence.iter().enumerate() {
+		let mut evidence_ids = BTreeSet::new();
+		for (index, row) in self.evidence.rows().enumerate() {
+			let evidence = &row.observation;
 			let path = format!("evidence[{index}]");
+			if let Some(id) = &row.id {
+				slug(&format!("{path}.id"), id)?;
+				if !evidence_ids.insert(id) {
+					return Err(InvalidField::new(
+						format!("{path}.id"),
+						"duplicate evidence ID",
+					));
+				}
+			} else if self.walkthrough.is_some()
+				&& evidence.fits.values().any(|fit| *fit == Fit::DoesNotFit)
+			{
+				return Err(InvalidField::new(
+					format!("{path}.id"),
+					"walkthrough balance needs a stable evidence ID",
+				));
+			}
 			text(&format!("{path}.text"), &evidence.text, 2000)?;
 			references(
 				&format!("{path}.source_ids"),
@@ -365,7 +366,7 @@ fn validate_time(path: &str, time: Option<EventTime>) -> Result {
 	Ok(())
 }
 
-fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
+pub(super) fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
 	if !(min..=max).contains(&length) {
 		return Err(InvalidField::new(
 			field,
@@ -376,7 +377,10 @@ fn count(field: &str, length: usize, min: usize, max: usize) -> Result {
 	Ok(())
 }
 
-fn unique_ids<'a>(field: &str, ids: impl Iterator<Item = &'a str>) -> Result<BTreeSet<&'a str>> {
+pub(super) fn unique_ids<'a>(
+	field: &str,
+	ids: impl Iterator<Item = &'a str>,
+) -> Result<BTreeSet<&'a str>> {
 	let mut seen = BTreeSet::new();
 
 	for (index, id) in ids.enumerate() {
@@ -391,7 +395,12 @@ fn unique_ids<'a>(field: &str, ids: impl Iterator<Item = &'a str>) -> Result<BTr
 	Ok(seen)
 }
 
-fn references(field: &str, refs: &[String], known: &BTreeSet<&str>, required: bool) -> Result {
+pub(super) fn references(
+	field: &str,
+	refs: &[String],
+	known: &BTreeSet<&str>,
+	required: bool,
+) -> Result {
 	count(field, refs.len(), usize::from(required), known.len())?;
 	let mut seen = BTreeSet::new();
 

@@ -1,5 +1,9 @@
 //! Cases and the records people add to them.
 
+#[cfg(feature = "server")]
+mod read_case;
+mod release;
+
 use leptoskit_auth::Account;
 #[cfg(feature = "server")]
 use leptoskit_auth::AuthContext;
@@ -13,6 +17,9 @@ use leptoskit_db::table;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::records::AnswerContent;
 use plumb_shared::records::ClipOrigin;
+#[cfg(feature = "server")]
+pub use read_case::*;
+pub use release::*;
 
 /// A case with indexed metadata and its versioned document.
 #[table(
@@ -25,6 +32,7 @@ use plumb_shared::records::ClipOrigin;
 )]
 #[policy(select, |case, cx| case.public.eq(true)
 	| cx.signed_in(|me| case.owner_id.eq(Some(me.account))))]
+#[policy(update, |case, cx| cx.signed_in(|me| case.owner_id.eq(Some(me.account))))]
 pub struct Case {
 	pub id: Id<Case>,
 	/// The owning account, or no account for a bundled case.
@@ -48,6 +56,8 @@ pub struct Case {
 	pub event_start: Option<Timestamp>,
 	/// The case's complete editorial content.
 	pub document: Json<CaseDocument>,
+	/// Receipt written by the owner-release operation or the bundled import.
+	release: Option<Json<CaseRelease>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -56,15 +66,12 @@ pub struct Case {
 
 #[cfg(feature = "server")]
 impl NewCase {
-	/// Prepares a new row from its document and publication settings.
-	pub fn from_document(
-		document: CaseDocument,
-		owner_id: Option<Id<Account>>,
-		public: bool,
-	) -> Self {
+	/// Prepares an unreleased row from a case document.
+	pub fn from_document(document: CaseDocument, owner_id: Option<Id<Account>>) -> Self {
 		Self {
 			owner_id,
-			public,
+			public: false,
+			release: None,
 			slug: document.slug.clone(),
 			title: document.title.clone(),
 			summary: document.summary.clone(),
@@ -79,20 +86,15 @@ impl NewCase {
 impl leptoskit_db::BeforeWrite for Case {
 	fn before_write(
 		&mut self,
-		_cx: &leptoskit_db::WriteContext<'_, Self>,
+		cx: &leptoskit_db::WriteContext<'_, Self>,
 	) -> leptoskit_db::Result<()> {
+		self.document.0.validate().map_err(case_field_error)?;
+		self.document
+			.0
+			.validate_explainer_rendering()
+			.map_err(case_field_error)?;
+		self.check_release(cx)?;
 		let document = &self.document.0;
-		document.validate().map_err(|error| {
-			leptoskit_db::ValidationErrors {
-				errors: vec![leptoskit_db::validate::FieldError {
-					field: error.field,
-					rule: leptoskit_db::validate::Rule::Format(format!(
-						"valid ({})",
-						error.message
-					)),
-				}],
-			}
-		})?;
 		self.slug.clone_from(&document.slug);
 		self.title.clone_from(&document.title);
 		self.summary.clone_from(&document.summary);

@@ -75,6 +75,17 @@ pub struct Page<T> {
 	pub next_offset: Option<u32>,
 }
 
+/// A page of visible cases. An offset counts stored rows, including skipped cases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CasePage {
+	/// Items and continuation in the standard page shape.
+	#[serde(flatten)]
+	pub page: Page<CaseSummary>,
+	/// Rows in this page that need a newer reader.
+	#[serde(default)]
+	pub skipped_newer: u32,
+}
+
 /// The numbers of claims in each verdict category, computed when read.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct VerdictCounts {

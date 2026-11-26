@@ -29,6 +29,17 @@ pub use overlay::StrokeStyle;
 mod atmosphere;
 #[path = "../../plumb_atlas/src/feature_wire.rs"]
 mod feature_wire;
+mod ground;
+#[path = "../../plumb_atlas/src/ground_wire.rs"]
+mod ground_wire;
+pub use ground::GroundCapture;
+pub use ground::GroundImage;
+pub use ground::GroundLighting;
+pub use ground::closest_ground_capture;
+pub use ground::ground_catalogue_url;
+pub use ground::ground_jpeg_size;
+pub use ground::preferred_ground_capture;
+pub use ground_wire::MAX_CAPTURES as MAX_GROUND_CAPTURES;
 mod imagery;
 mod imagery_atlas;
 mod imagery_swath;
@@ -67,3 +78,6 @@ mod web_anchors;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web_places;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web_ground;

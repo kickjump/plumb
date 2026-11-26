@@ -8,15 +8,24 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+leptoskit_agent_ui = { workspace = true, optional = true }
+markdown = { version = "1", optional = true }
 schemars = { workspace = true, features = ["chrono04", "uuid1"] }
 serde.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 plumb_engine = { path = "../crates/plumb_engine" }
 serde_json.workspace = true
 serde_path_to_error = "0.1"
+sha2.workspace = true
 thiserror.workspace = true
 url = "2"
 uuid = { version = "1", features = ["serde"] }
+[features]
+case-renderer = ["dep:leptoskit_agent_ui", "dep:markdown"]
+
+[[bin]]
+name = "validate-case"
+required-features = ["case-renderer"]
 
 
 [lints]
