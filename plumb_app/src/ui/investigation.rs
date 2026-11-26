@@ -292,7 +292,7 @@ pub fn MomentStamp(
 		let expanded = remember_keyed(&(&place, &moment), || false);
 		if let Some((globe, label)) = globe.zip(imagery) {
 			if let Some(photo) = label.photograph {
-				return GroundPhotoTag(position, place, photo, globe, expanded);
+				return GroundPhotoTag(position, place, photo, globe, expanded, detent);
 			}
 			if label.missing {
 				return View()
@@ -346,38 +346,41 @@ fn GroundPhotoTag(
 	photo: crate::globe::PhotoReadout,
 	globe: crate::globe::GlobeHandle,
 	expanded: RwSignal<bool>,
+	detent: Detent,
 ) -> Element {
 	let open = expanded.get();
-	let summary = Pressable(if open {
-		"Close ground photograph details"
+	let compact = detent == Detent::Tall;
+	let full = if compact {
+		"hidden min-[760px]:flex"
 	} else {
-		"Open ground photograph details"
-	})
-	.test_id("ground-photo-details")
-	.class("text-left px-3 py-2 items-start gap-1")
-	.aria_pressed(open)
-	.on_press(move || expanded.set(!open))
-	.child(
-		View()
-			.class("flex-row items-center gap-2")
-			.child(GapRing(photo.gap.clone()))
-			.child(Caption(photo.relation.clone())),
-	)
-	.child(Text(photo.date.clone()).class(classes(&[
-		Step::Sm.class(),
-		Weight::Bold.class(),
-		Tone::Ink.class(),
-	])))
-	.child(Caption(format!("{} · {}", photo.source, photo.sharpness)))
-	.child(Caption(photo.moment.clone()))
-	.child(Caption(
-		if open {
-			"Hide capture details"
-		} else {
-			"Capture timeline and light"
-		}
-		.into(),
-	));
+		"flex"
+	};
+	let summary = Pressable("Open ground photograph details")
+		.test_id("ground-photo-details")
+		.class("text-left px-3 py-2 items-start gap-1")
+		.aria_pressed(open)
+		.on_press(move || expanded.set(true))
+		.child(
+			View()
+				.class(classes(&[full, "gap-1"]))
+				.child(
+					View()
+						.class("flex-row items-center gap-2")
+						.child(GapRing(photo.gap.clone()))
+						.child(Caption(photo.relation.clone())),
+				)
+				.child(Text(photo.date.clone()).class(classes(&[
+					Step::Sm.class(),
+					Weight::Bold.class(),
+					Tone::Ink.class(),
+				])))
+				.child(Caption(photo.moment.clone())),
+		)
+		.children(compact.then(|| {
+			Caption(format!("{} · {}", photo.gap, photo.date)).class("min-[760px]:hidden")
+		}))
+		.child(Caption(format!("{} · {}", photo.source, photo.sharpness)))
+		.child(Caption("Capture timeline and light".into()));
 	let card = View()
 		.id("plumb-map-moment")
 		.class(classes(&[&position, "w-80 max-w-[calc(100vw-1.5rem)]"]))
@@ -408,7 +411,14 @@ fn GroundPhotoTag(
 					photo.source
 				)))
 		}));
-	card.children(open.then(|| GroundPhotoDetails(place, photo, globe)))
+	card.child(
+		Modal(open)
+			.aria_label("Ground photograph")
+			.initial_focus("ground-photo-close")
+			.on_dismiss(move || expanded.set(false))
+			.class("items-stretch justify-end bg-transparent p-3 min-[760px]:items-start min-[760px]:justify-start min-[760px]:p-6")
+			.children(open.then(|| GroundPhotoDetails(place, photo, globe, expanded))),
+	)
 }
 
 #[component]
@@ -424,6 +434,7 @@ fn GroundPhotoDetails(
 	place: String,
 	photo: crate::globe::PhotoReadout,
 	globe: crate::globe::GlobeHandle,
+	expanded: RwSignal<bool>,
 ) -> Element {
 	let computed = photo.shadows;
 	let shadow_label = format!("Shadows for {}, computed", photo.shadow_time);
@@ -454,12 +465,27 @@ fn GroundPhotoDetails(
 	View()
 		.test_id("ground-photo-readout")
 		.class(classes(&[
-			"relative gap-2 overflow-y-auto max-h-[40dvh] min-[760px]:max-h-[65dvh] px-3 py-3",
+			"relative gap-3 overflow-y-auto max-h-[56dvh] w-full min-[760px]:max-h-[calc(100dvh-3rem)] min-[760px]:w-[452px] px-6 py-5",
 			color::SURFACE.bg,
 		]))
-		.child(ink::frame(320.0, 460.0, ink::NOTE, 226, None))
+		.child(ink::frame(452.0, 680.0, ink::SHEET, 226, None))
+		.child(Pressable("Close ground photograph")
+			.id("ground-photo-close")
+			.class("min-h-10 self-start justify-center")
+			.on_press(move || expanded.set(false))
+			.child(Caption("← Back to investigation".into())))
 		.child(Caption(format!("Place · {place}")))
 		.child(lettering::heading("Ground photograph".into(), 23, 2))
+		.children(photo.mixed.as_ref().map(|mix| {
+			View().class("relative px-3 py-2 gap-1")
+				.child(ink::frame(402.0, 82.0, ink::NOTE, 133, None))
+				.child(Caption("This view mixes two pictures.".into()))
+				.child(Caption(format!("Inside the dashed edge · {}", mix.inside)))
+				.child(Caption(format!("Outside · {}", mix.outside)))
+		}))
+		.child(Caption(format!("Moment · {}", photo.moment)))
+		.child(Caption(format!("Photo · {}", photo.date)))
+		.child(View().class("flex-row items-center gap-3").child(GapRing(photo.gap.clone())).child(Caption(photo.relation.clone())))
 		.child(CaptureRuler(photo.timeline, photo.gap))
 		.child(
 			View()
@@ -470,6 +496,7 @@ fn GroundPhotoDetails(
 		.child(Caption(
 			"Stepping changes the photograph, never the moment.".into(),
 		))
+		.child(Caption(format!("{} · {}", photo.source, photo.sharpness)))
 		.child(Caption(photo.cloud))
 		.child(Caption(photo.credit))
 		.child(lettering::lettering("Light".into(), 18, color::INK))
