@@ -7,7 +7,7 @@ struct Frame {
     imagery: vec4f,  // Coarse, fine and night matrix levels, then an enabled flag.
     photo_detail: vec4f,
     photo_overview: vec4f,
-    photo: vec4f, // Opacity, detail weight, overview available, computed shadow overlay.
+    photo: vec4f, // Opacity, detail weight, overview available, presentation mode.
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -248,7 +248,7 @@ fn daily_sample(uv: vec2f) -> vec4f {
     return sample;
 }
 
-fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f, centre: vec2f, core: f32) -> vec4f {
+fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f, centre: vec2f, core: f32, marked_footprint: bool) -> vec4f {
     let origin = vec2f(bounds.x, bounds.w);
     let span = vec2f(bounds.z - bounds.x, bounds.y - bounds.w);
     let uv = (angles - origin) / span;
@@ -256,7 +256,11 @@ fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f, centre: ve
     let focus = (centre - origin) / span;
     let offset = uv - focus;
     let reach = select(focus, 1.0 - focus, offset > vec2f(0.0));
-    let weight = 1.0 - smoothstep(core, 1.0, length(offset / max(reach, vec2f(1e-5))));
+    let inward = min(uv, 1.0 - uv);
+    let weight = select(
+        1.0 - smoothstep(core, 1.0, length(offset / max(reach, vec2f(1e-5)))),
+        smoothstep(0.0, 0.025, min(inward.x, inward.y)), marked_footprint
+    );
     if weight <= 0.0 { return vec4f(0.0); }
     return vec4f(textureSampleLevel(image, column_sampler, uv, 0.0).rgb, weight);
 }
@@ -264,13 +268,14 @@ fn photo_sample(image: texture_2d<f32>, bounds: vec4f, angles: vec2f, centre: ve
 fn ground_photograph(angles: vec2f) -> vec4f {
     if frame.photo.x <= 0.0 { return vec4f(0.0); }
     let centre = 0.5 * (frame.photo_detail.xy + frame.photo_detail.zw);
+    let paper = frame.photo.w >= 2.0;
     var detail = vec4f(0.0);
     if frame.photo.y > 0.0 {
-        detail = photo_sample(ground_detail, frame.photo_detail, angles, centre, 0.74);
+        detail = photo_sample(ground_detail, frame.photo_detail, angles, centre, 0.74, paper && frame.photo.z < 0.5);
         detail.a *= frame.photo.y;
     }
     if detail.a < 1.0 && frame.photo.z > 0.0 {
-        detail = tile_over(detail, photo_sample(ground_overview, frame.photo_overview, angles, centre, 0.34));
+        detail = tile_over(detail, photo_sample(ground_overview, frame.photo_overview, angles, centre, 0.34, paper));
     }
     detail.a *= frame.photo.x;
     return detail;
@@ -289,7 +294,7 @@ fn photo_context_weight() -> f32 {
 fn photo_exposure(up: vec3f) -> f32 {
     let elevation = dot(up, frame.sun.xyz);
     let illumination = mix(0.025, 1.0, smoothstep(-0.06, 0.54, elevation));
-    return mix(1.0, illumination, frame.photo.w);
+    return select(1.0, illumination, frame.photo.w == 1.0);
 }
 
 fn photograph_and_context(angles: vec2f, photo: vec4f) -> vec3f {

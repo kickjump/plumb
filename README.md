@@ -82,6 +82,7 @@ return a continuation offset when another page is available.
 | Records | Operations | Access |
 | ------- | ---------- | ------ |
 | Cases | `list_public_cases`, `get_case`, `list_my_cases` | Public or owned by the caller |
+| Walkthrough audio | `walkthrough_audio` | Released public cases and the caller's own cases |
 | Clips | `list_clips`, `get_clip`, `save_clip`, `update_clip`, `delete_clip` | Owner only |
 | Saved breaks | `save_break`, `count_breaks`, `list_breaks` | Visible to case readers. Saving requires sign-in and the server verifies that the submitted inputs break or rescue the claim |
 | Questions and answers | `nearby_questions`, `get_question`, `ask_question`, `answer_question` | Public reads and signed-in writes. Answers show the author's display name only with permission |
@@ -102,6 +103,90 @@ The server keeps LeptosKit's default per-minute rate limits of 120 anonymous
 or 600 signed-in calls per caller. Tighter limits on `ask_question` and
 `answer_question` would help curb public spam. A lower cap on case-list calls
 would limit expensive batches of physics evaluations if needed.
+
+### Walkthrough narration
+
+Set `ELEVENLABS_API_KEY` in the server's Monosecret provider and restart
+the server to enable narration. Use a paid ElevenLabs plan with Voice
+Library API access. Set `PLUMB_NARRATION_VOICE` to `elara` (default),
+`eldrin`, or `talia`. These are ElevenLabs Infinity stock voices. With no
+key, walkthroughs continue to show captions and previously stored audio
+stays available. [ElevenLabs Voice Library](https://elevenlabs.io/docs/eleven-creative/voices/voice-library).
+
+The signed-in owner calls `POST /walkthrough/narrate` with
+`{"slug":"…","dry_run":true}`. Show `disclosure`, `characters_to_send`,
+`characters_already_stored`, and any `deferred` stops to the owner. On
+approval, post the same slug with `dry_run: false` and the returned
+`confirmation`. Each confirmation is single-use and expires after 15
+minutes. A case edit, change in synthesis settings or quoted work, or a
+newer preview for that case requires a fresh confirmation.
+
+Plumb sends the authored narration sentences plus any generated explanation
+titles and contrary-evidence text, including from private drafts, to
+`api.elevenlabs.io`. The request includes the stock voice, model, and
+synthesis settings. The API has request logging on by default and makes
+zero retention available to Enterprise customers. The terms describe how
+ElevenLabs uses content to improve the service and the training opt-out
+under **Terms and Privacy → Data use**. Operators bundling the service for
+end users should check the applicable agreement and OEM requirements.
+The OEM terms describe Scale, Business, Enterprise or equivalent plans,
+consent for storage and processing, and end-user agreements.
+[Create speech](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/) ·
+[Terms](https://elevenlabs.io/terms-of-use) · [EEA, Swiss and UK terms](https://elevenlabs.io/terms-of-use-eu) ·
+[OEM terms](https://elevenlabs.io/oem-terms).
+
+The limits are 10,000 characters per walkthrough, 20,000 per account per
+UTC day, and 100,000 per server database per UTC day. Each account can
+run one job at a time. A provider request has 15 seconds and a 2 MiB
+response cap, and the whole job has nine minutes. Attempts count toward
+both daily budgets as soon as they start. Concurrent jobs can use up the
+server quota between stops. Earlier completed clips remain playable.
+When the provider might have charged for a failed request, the paying
+account can preview the remaining stops and retry the failed one after an
+hour. The `deferred` entries give zero-based playback indices and UTC Unix
+retry timestamps. A different account generates and pays for its own clips.
+
+The store allows 1 GiB of MP3 data, including space reserved for in-flight
+responses. A full store returns `narration_storage_full` before the next
+provider call. Hourly maintenance removes audio after seven days without
+a current case reference. Back up SQLite before rolling back narration.
+The migration refuses rollback while it holds audio or today's usage.
+
+An operator can inspect uncertain attempts with the local SQLite CLI.
+
+```sh
+sqlite3 "$db_path" <<'SQL'
+SELECT account, hash, characters, datetime(retry_at, 'unixepoch') AS retry_utc
+  FROM walkthrough_audio WHERE audio IS NULL AND retry_at > unixepoch()
+  AND coalesce(expires_at, 0) <= unixepoch();
+SQL
+```
+
+After checking provider billing, clear the wait for a specific inactive
+attempt using the account and request hash from that query. This preserves
+the daily usage already charged.
+
+```sh
+sqlite3 "$db_path" <<'SQL'
+.parameter init
+.parameter set @account 'PASTE_ACCOUNT_UUID'
+.parameter set @hash 'PASTE_REQUEST_HASH'
+UPDATE walkthrough_audio SET retry_at = unixepoch()
+WHERE account = @account AND hash = @hash AND audio IS NULL
+  AND retry_at > unixepoch() AND coalesce(expires_at, 0) <= unixepoch();
+SQL
+```
+
+Players call `POST /rpc/walkthrough_audio` with `{"slug":"…"}`. Check the
+returned `revision` against the current document, then use the matching
+index in `clips` for each stop from `walkthrough_playback()`. A null entry
+plays with captions alone. The shared `PlaybackStep::narration_text()`
+gives the text for spoken captions. Treat each returned hash as an opaque
+audio address and fetch it from
+`GET /walkthrough-audio/{slug}/{hash}.mp3` using the same session as the
+case. Plumb checks case visibility and current playback text on each
+fetch. Draft audio is uncached. Browsers can keep released audio for a
+year, including copies downloaded before a release was withdrawn.
 
 ### CLI and MCP server
 
@@ -245,6 +330,7 @@ Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates
 cargo xtask atlas ingest-osm --bbox -97.20,25.95,-97.12,26.03 --from 2018-01-01 --to now
 cargo xtask atlas ingest-terrain --bbox 4.46,51.91,4.50,51.93 --zoom 12
 cargo xtask atlas build-features --bbox -97.20,25.95,-97.12,26.03
+cargo xtask atlas collect-cases
 cargo xtask atlas fetch-gibs --layer VIIRS_NOAA20_CorrectedReflectance_TrueColor --date 2023-10-07 --z 0 --row 0 --col 0
 cargo xtask atlas collect-events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
 cargo xtask atlas events --from 2023-10-05 --to 2023-10-09T23:59:59Z --lat 31.40 --lon 34.47 --radius-km 300
@@ -256,6 +342,22 @@ cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --o
 ```
 
 The October example uses the explicit UTC end timestamp from the recorded request. A date-only end includes the entire UTC day through `23:59:59.999Z`.
+
+Run `cargo xtask atlas collect-cases` before starting the web app with the
+bundled cases. It reads the dated places in `cases/`, prewarms daily NASA
+GIBS tiles, collects Copernicus terrain and OpenStreetMap history, and
+looks for Sentinel-2 cut-outs around the recorded dates. Sentinel-2
+cut-outs require GDAL. It considers up to 35 days before and 14 days
+after a recorded day so cloudy passes near the event can leave room
+for clearer captures. The command caps distinct places and days, skips
+undated claims, reports gaps by source, and reuses completed surveys,
+stored immutable photographs and the upstream response cache on a repeat
+run. Use `--db PATH` to prepare a separate Atlas database.
+
+The web app requests imagery through the same-origin Atlas service mount.
+Its map tag names the actual satellite observation or ground photograph
+and marks the bundled fallback. The earlier and later photo controls
+preserve the selected case time.
 
 Feature tiles are built on first access or prewarmed with `build-features`.
 `GET /features/{z}/{x}/{y}` resolves a Web Mercator z13 address to

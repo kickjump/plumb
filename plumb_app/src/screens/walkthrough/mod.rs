@@ -354,6 +354,7 @@ fn WalkthroughScreen(
 		.child(Caption(author))
 		.child(Caption(facts))
 		.children(offline.then(|| Caption("Offline · bundled case".into())));
+	let imagery = crate::globe::GlobeHandle::current().and_then(crate::globe::GlobeHandle::imagery);
 	let moment = View()
 		.class("gap-1")
 		.child(CopyText(
@@ -363,7 +364,7 @@ fn WalkthroughScreen(
 				.to_string(),
 		))
 		.child(Caption(current_scene.camera.place.label.clone()))
-		.child(Caption("Globe imagery · July 2004".into()))
+		.children(imagery.map(|label| Caption(label.caption)))
 		.child(notice("Simulation, not footage"));
 	let pause = if cursor.paused_jump {
 		Some("Your jump paused here at an unread insert.")

@@ -349,6 +349,15 @@ impl Camera {
 		self.viewport
 	}
 
+	pub(crate) fn focus_pixel(&self) -> DVec2 {
+		let (start, end) = self.view_bounds();
+		(start + end) * 0.5
+	}
+
+	pub(crate) fn view_bounds(&self) -> (DVec2, DVec2) {
+		self.insets.bounds(self.viewport)
+	}
+
 	pub(crate) fn frame(&self) -> Frame {
 		let normal = self.orbit * DVec3::Z;
 		let local = self.orbit * DQuat::from_rotation_x(self.tilt.to_radians());
@@ -391,6 +400,11 @@ impl Camera {
 			self.set_altitude(self.minimum_altitude);
 			self.invalidate();
 		}
+	}
+
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	pub(crate) fn minimum_altitude(&self) -> f64 {
+		self.minimum_altitude
 	}
 
 	fn drag(&mut self, pixel: DVec2, seconds: f64) {
