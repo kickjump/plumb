@@ -13,6 +13,7 @@ use leptoskit_db::Statement;
 use leptoskit_db::Tx;
 use leptoskit_db::Value;
 use leptoskit_db::now;
+use plumb_shared::case::PlaybackStep;
 use plumb_shared::narration::narration_text_hash;
 
 use super::Case;
@@ -584,7 +585,8 @@ fn playable_text_hashes(
 		playback
 			.steps
 			.iter()
-			.map(|step| narration_text_hash(&step.narration_text()))
+			.flat_map(PlaybackStep::spoken_units)
+			.map(|unit| narration_text_hash(&unit.text))
 			.collect()
 	}))
 }
