@@ -13,21 +13,30 @@
 //!   touching the network, or fetches and persists from NASA GIBS on miss
 //!   (`X-Atlas-Cache: MISS`).
 
+use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use leptoskit_axum::axum::Router;
 use leptoskit_axum::axum::body::Body;
+use leptoskit_axum::axum::extract::ConnectInfo;
 use leptoskit_axum::axum::extract::Path;
+use leptoskit_axum::axum::extract::Request;
 use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderMap;
 use leptoskit_axum::axum::http::HeaderName;
 use leptoskit_axum::axum::http::HeaderValue;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::http::header;
+use leptoskit_axum::axum::middleware;
+use leptoskit_axum::axum::middleware::Next;
 use leptoskit_axum::axum::response::IntoResponse;
 use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_db::Db;
+use leptoskit_rpc::server::MemoryStore;
+use leptoskit_rpc::server::Rate;
+use leptoskit_rpc::server::RateStore;
 use tokio::sync::Mutex;
 use tokio::sync::Semaphore;
 
@@ -53,18 +62,66 @@ pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
 const REVALIDATE: &str = "public, max-age=300";
 const WORK_SLOTS: usize = 16;
+/// Tile requests one caller may make a minute. A GIBS miss fetches from NASA and stores a
+/// megabyte, so the public routes need their own per-caller allowance.
+const TILE_REQUESTS_PER_MINUTE: Rate = Rate::per_minute(120);
 
 struct TileRouterState {
 	db: Db,
 	runtime: AtlasRuntime,
 	active: Semaphore,
 	in_flight: [Mutex<()>; WORK_SLOTS],
+	callers: MemoryStore,
 }
 
 impl TileRouterState {
 	fn gate(&self, x: u32, y: u32) -> &Mutex<()> {
 		&self.in_flight[(x.wrapping_add(y.wrapping_mul(31)) as usize) % WORK_SLOTS]
 	}
+
+	async fn allow(&self, peer: Option<SocketAddr>) -> Result<(), std::time::Duration> {
+		self.callers
+			.hit(&caller_key(peer), TILE_REQUESTS_PER_MINUTE)
+			.await
+	}
+}
+
+/// The bucket key for a caller: one allowance per address, with IPv6 limited to its /64 so a
+/// single host cannot rotate through the addresses in its own subnet.
+fn caller_key(peer: Option<SocketAddr>) -> String {
+	match peer.map(|peer| peer.ip().to_canonical()) {
+		Some(IpAddr::V4(ip)) => format!("address:{ip}"),
+		Some(IpAddr::V6(ip)) => {
+			let [a, b, c, d, ..] = ip.segments();
+			format!("address:{a:x}:{b:x}:{c:x}:{d:x}::/64")
+		}
+		// A server that does not attach the peer address still gets a bounded shared allowance.
+		None => "address:unknown".to_owned(),
+	}
+}
+
+async fn limit_tiles(
+	State(state): State<Arc<TileRouterState>>,
+	request: Request,
+	next: Next,
+) -> Response {
+	let peer = request
+		.extensions()
+		.get::<ConnectInfo<SocketAddr>>()
+		.map(|peer| peer.0);
+	if let Err(wait) = state.allow(peer).await {
+		let seconds = wait.as_secs().max(1).to_string();
+		let mut response = tile_status(
+			StatusCode::TOO_MANY_REQUESTS,
+			"atlas tile requests are too frequent; wait a moment and try again",
+		);
+		response.headers_mut().insert(
+			header::RETRY_AFTER,
+			HeaderValue::from_str(&seconds).unwrap_or_else(|_| HeaderValue::from_static("60")),
+		);
+		return response;
+	}
+	next.run(request).await
 }
 
 fn busy() -> Response {
@@ -81,6 +138,7 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 		runtime,
 		active: Semaphore::new(WORK_SLOTS),
 		in_flight: std::array::from_fn(|_| Mutex::new(())),
+		callers: MemoryStore::new(),
 	});
 
 	Router::new()
@@ -95,6 +153,7 @@ pub fn tile_router(db: Db, runtime: AtlasRuntime) -> Router {
 			"/gibs/{layer}/{date}/{z}/{row}/{col}",
 			get(get_or_fetch_gibs_tile),
 		)
+		.layer(middleware::from_fn_with_state(state.clone(), limit_tiles))
 		.with_state(state)
 }
 

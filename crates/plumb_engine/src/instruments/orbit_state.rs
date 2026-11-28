@@ -244,9 +244,13 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 		"The craft is in a real orbit: the lowest point of its path stays above the thin upper air, so it keeps going round.",
 	);
 	if !bound {
+		// An exact parabola (energy zero) is not a bound orbit, but its speed is escape speed to
+		// the last bit, so the comparison would read 1.00 and only strain. A path that never
+		// closes cannot be called consistent: count it as above escape speed rather than as
+		// equal to it.
 		b.margin(Margin::new(
 			"Speed against escape speed",
-			v,
+			v.max(v_esc.next_up()),
 			v_esc,
 			Unit::KilometrePerSecond,
 		));
@@ -535,8 +539,13 @@ pub(crate) fn run(inp: &Resolved, limits: &[String]) -> Result<Finding> {
 				}
 			}
 			Class::Escaping => {
+				let relation = if v > v_esc {
+					"faster than"
+				} else {
+					"at or above"
+				};
 				format!(
-					"This craft is moving at {}, faster than the {} needed to leave Earth, so its path never closes into an orbit.",
+					"This craft is moving at {}, {relation} the {} needed to leave Earth, so its path never closes into an orbit.",
 					Unit::KilometrePerSecond.show(v),
 					Unit::KilometrePerSecond.show(v_esc),
 				)

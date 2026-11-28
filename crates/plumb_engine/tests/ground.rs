@@ -408,52 +408,62 @@ fn with_nothing_in_the_way_it_agrees_with_the_horizon_instrument() {
 	// The rule: an obstruction of height zero cannot block the view, so the verdict and the curve's
 	// margin must be those of sight.horizon, wherever the obstruction stands.
 	let mut checked = 0;
-	for h_o in [1.7, 100.0, 2_827.7, 400_000.0] {
-		for h_t in [0.0, 100.0, 3_883.0] {
-			let reach = plumb_engine::instruments::sight_horizon::horizon_distance(h_o, 0.13)
-				+ plumb_engine::instruments::sight_horizon::horizon_distance(h_t, 0.13);
-			for share in [0.5, 0.9, 0.98, 1.0, 1.02, 1.1, 1.6] {
-				for k in [0.0, 0.13, 0.2] {
-					let dist = (reach * share).max(10.0);
-					for at in [0.1, 0.5, 0.9] {
-						let ob = evaluate(
-							I::SightObstruction,
-							&sight(h_o, h_t, dist, k, 0.0, (dist * at).max(1.0)),
-						)
-						.unwrap();
-						let hor = evaluate(
-							I::SightHorizon,
-							&Inputs::new()
-								.with("observer_height", h_o)
-								.with("target_height", h_t)
-								.with("distance", dist)
-								.with("refraction_coefficient", k),
-						)
-						.unwrap();
-						assert_eq!(
-							ob.verdict, hor.verdict,
-							"h_o {h_o} h_t {h_t} dist {dist} k {k} at {at}: {} / {}",
-							ob.summary, hor.summary
-						);
-						let m = ob
-							.margins
-							.iter()
-							.find(|m| m.label.starts_with("Claimed distance"))
+	for bound in [None, Some(0.2)] {
+		let with_bound = |inputs: Inputs| {
+			match bound {
+				Some(bound) => inputs.with("refraction_upper_bound", bound),
+				None => inputs,
+			}
+		};
+		for h_o in [1.7, 100.0, 2_827.7, 400_000.0] {
+			for h_t in [0.0, 100.0, 3_883.0] {
+				let reach = plumb_engine::instruments::sight_horizon::horizon_distance(h_o, 0.13)
+					+ plumb_engine::instruments::sight_horizon::horizon_distance(h_t, 0.13);
+				for share in [0.5, 0.9, 0.98, 1.0, 1.02, 1.1, 1.6] {
+					for k in [0.0, 0.13, 0.2] {
+						let dist = (reach * share).max(10.0);
+						for at in [0.1, 0.5, 0.9] {
+							let ob = evaluate(
+								I::SightObstruction,
+								&with_bound(sight(h_o, h_t, dist, k, 0.0, (dist * at).max(1.0))),
+							)
 							.unwrap();
-						assert_eq!(m.utilisation, hor.margins[0].utilisation);
-						close(
-							fact(&ob, "max_sight_distance"),
-							fact(&hor, "max_sight_distance"),
-							1e-6,
-							"reach",
-						);
-						checked += 1;
+							let hor = evaluate(
+								I::SightHorizon,
+								&with_bound(
+									Inputs::new()
+										.with("observer_height", h_o)
+										.with("target_height", h_t)
+										.with("distance", dist)
+										.with("refraction_coefficient", k),
+								),
+							)
+							.unwrap();
+							assert_eq!(
+								ob.verdict, hor.verdict,
+								"h_o {h_o} h_t {h_t} dist {dist} k {k} at {at} bound {bound:?}: {} / {}",
+								ob.summary, hor.summary
+							);
+							let m = ob
+								.margins
+								.iter()
+								.find(|m| m.label.starts_with("Claimed distance"))
+								.unwrap();
+							assert_eq!(m.utilisation, hor.margins[0].utilisation);
+							close(
+								fact(&ob, "max_sight_distance"),
+								fact(&hor, "max_sight_distance"),
+								1e-6,
+								"reach",
+							);
+							checked += 1;
+						}
 					}
 				}
 			}
 		}
 	}
-	assert!(checked > 700);
+	assert!(checked > 1_400);
 }
 
 #[test]

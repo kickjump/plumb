@@ -686,7 +686,7 @@ fn a_sight_distance_is_measured_along_the_ground() {
 	);
 	close(
 		margin(&f, "Claimed distance").available,
-		horizon_arc(40.0e6) + horizon_arc(110.0),
+		horizon_arc(40.0e6) + horizon_arc(0.0),
 		1e-6,
 		"the verdict uses that limit",
 	);
@@ -798,14 +798,14 @@ fn check_sight_hidden(eye: f64, top: f64, k: f64, limit: f64, own: f64) {
 		);
 	}
 	// Beyond the limit no ray reaches the top, so nothing of it shows. The verdict only breaks
-	// once the claim is past the reach with the favourable heights and stated refraction bound.
+	// once the claim is past the reach: these heights were supplied, so none is widened.
 	let beyond = sight_from(eye, top, k, limit * (1.0 + 1e-6));
 	assert!(
 		!beyond.verdict.is_consistent(),
 		"{what}: {}",
 		beyond.summary
 	);
-	let strongest = horizon_distance(eye.max(1.9), k) + horizon_distance(top.max(110.0), k);
+	let strongest = horizon_distance(eye, k) + horizon_distance(top, k);
 	let out_of_sight = sight_from(eye, top, k, strongest * (1.0 + 1e-6));
 	assert_eq!(
 		out_of_sight.verdict,

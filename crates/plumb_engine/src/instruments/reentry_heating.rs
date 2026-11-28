@@ -350,11 +350,16 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	};
 	let skin_temperature = |q: f64| (q / (eps * STEFAN_BOLTZMANN)).powf(0.25);
 	let sp = spec();
-	let eps_best = sp
-		.inputs
-		.iter()
-		.find(|i| i.key == "emissivity")
-		.map_or(eps, |i| eps.max(i.plausible.high));
+	// A why-not-lower emissivity is only available when the surface was left at its default; a
+	// caller who states 0.3 means it, so the best case must keep it.
+	let eps_best = if r.defaulted.iter().any(|key| key == "emissivity") {
+		sp.inputs
+			.iter()
+			.find(|i| i.key == "emissivity")
+			.map_or(eps, |i| eps.max(i.plausible.high))
+	} else {
+		eps
+	};
 	let best_limit = match shield.limit {
 		Limit::Temperature(t) => eps_best * STEFAN_BOLTZMANN * t.powi(4),
 		Limit::Flux(q) => q,

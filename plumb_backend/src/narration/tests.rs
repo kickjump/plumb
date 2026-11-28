@@ -776,6 +776,13 @@ async fn narration_disclosure_names_the_generated_text_and_provider_terms() {
 			.disclosure
 			.contains("https://elevenlabs.io/terms-of-use")
 	);
+	assert!(
+		!quote.disclosure.contains('\t')
+			&& !quote.disclosure.contains("+\t")
+			&& !quote.disclosure.contains("  "),
+		"{}",
+		quote.disclosure
+	);
 }
 
 #[tokio::test]
