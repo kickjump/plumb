@@ -47,6 +47,7 @@ use plumb_atlas::gdelt::SOURCE_GDELT_DOC;
 use plumb_atlas::http_client::HttpClientConfig;
 use plumb_atlas::http_client::PoliteHttpClient;
 use plumb_atlas::ingest::AtlasRuntime;
+use plumb_atlas::ingest::GibsCacheBudget;
 use plumb_atlas::ingest::seed_builtin_sources;
 use plumb_atlas::schema::AtlasCoverage;
 use plumb_atlas::schema::AtlasEvent;
@@ -302,6 +303,7 @@ async fn start_atlas_http(db: Db, cache_dir: &std::path::Path) -> SocketAddr {
 		overpass_url: "http://127.0.0.1:1/unused".to_owned(),
 		copernicus_base_url: "http://127.0.0.1:1/unused".to_owned(),
 		gibs_base_url: "http://127.0.0.1:1/unused".to_owned(),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 	let (router, live) = plumb_atlas::routes_with(
 		db,

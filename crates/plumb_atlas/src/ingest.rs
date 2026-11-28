@@ -69,10 +69,31 @@ pub const SOURCE_COPERNICUS_GLO30: &str = "copernicus-glo-30";
 pub const SOURCE_NASA_GIBS: &str = "nasa-gibs";
 
 const GIBS_TILE_BYTES: usize = 1024 * 1024;
-const GIBS_CACHE_BYTES: i64 = 512 * 1024 * 1024;
-const GIBS_CACHE_TILES: u64 = 16_384;
 const GIBS_MAX_CONCURRENT: i64 = 16;
+/// Rows deleted per statement while the cache is being brought back inside its budget.
+const GIBS_EVICT_BATCH: u64 = 64;
 pub(crate) const GIBS_CACHE_FULL: &str = "GIBS tile cache is full";
+
+/// Caps on the pull-through NASA GIBS tile cache.
+///
+/// The cache is bounded in bytes and rows; the oldest rows are evicted to make room, so a full
+/// cache slows the next miss down instead of refusing it forever.
+#[derive(Clone, Copy, Debug)]
+pub struct GibsCacheBudget {
+	/// Most bytes the cache may hold.
+	pub bytes: i64,
+	/// Most tiles the cache may hold.
+	pub tiles: u64,
+}
+
+impl Default for GibsCacheBudget {
+	fn default() -> Self {
+		Self {
+			bytes: 512 * 1024 * 1024,
+			tiles: 16_384,
+		}
+	}
+}
 
 /// Default coverage layer name for OpenStreetMap historical vector features.
 pub const LAYER_OSM_HISTORY: &str = "osm_history";
@@ -88,6 +109,8 @@ pub struct AtlasRuntime {
 	pub copernicus_base_url: String,
 	/// NASA GIBS WMTS EPSG:4326 base URL.
 	pub gibs_base_url: String,
+	/// Caps on the pull-through NASA GIBS tile cache.
+	pub gibs_cache: GibsCacheBudget,
 }
 
 impl AtlasRuntime {
@@ -106,6 +129,7 @@ impl AtlasRuntime {
 				.unwrap_or_else(|_| COPERNICUS_GLO30_BASE_URL.to_owned()),
 			gibs_base_url: std::env::var("PLUMB_ATLAS_GIBS_URL")
 				.unwrap_or_else(|_| GIBS_BASE_URL.to_owned()),
+			gibs_cache: GibsCacheBudget::default(),
 		})
 	}
 }
@@ -851,7 +875,7 @@ pub async fn fetch_or_get_gibs_tile(
 		});
 	}
 
-	check_gibs_cache_budget(db, stored).await?;
+	check_gibs_cache_budget(db, runtime.gibs_cache, stored).await?;
 
 	let url = gibs_upstream_url(&runtime.gibs_base_url, spec, &canonical_date, z, row, col);
 	let response = runtime
@@ -919,22 +943,90 @@ pub async fn fetch_or_get_gibs_tile(
 	})
 }
 
-async fn check_gibs_cache_budget(db: &Db, stored: bool) -> Result<(), String> {
-	let cached =
-		|| AtlasTile::query().filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()));
-	let bytes = cached()
-		.aggregate(|tile| Sum(tile.byte_len), db)
+/// The fields eviction needs about one cached tile, without its image bytes.
+#[derive(leptoskit_db::Shape)]
+#[db(from = AtlasTile)]
+struct EvictionCandidate {
+	id: Id<AtlasTile>,
+	byte_len: i64,
+}
+
+/// Keeps the pull-through GIBS cache inside `budget`, evicting its oldest tiles first.
+///
+/// The reserve covers the tiles the handler's work slots may be fetching at the same moment, so
+/// a burst of misses cannot push the cache past its cap. A full cache is only refused when
+/// nothing is left to evict, which means the budget is smaller than that reserve.
+async fn check_gibs_cache_budget(
+	db: &Db,
+	budget: GibsCacheBudget,
+	stored: bool,
+) -> Result<(), String> {
+	let bytes_limit = budget
+		.bytes
+		.saturating_sub(GIBS_MAX_CONCURRENT * GIBS_TILE_BYTES as i64);
+	let tiles_limit = budget.tiles.saturating_sub(GIBS_MAX_CONCURRENT as u64);
+	let made_room = db
+		.transaction(async |tx| {
+			loop {
+				let bytes = AtlasTile::query()
+					.filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()))
+					.aggregate(|tile| Sum(tile.byte_len), tx)
+					.await?
+					.unwrap_or_default();
+				let count = AtlasTile::query()
+					.filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()))
+					.count(tx)
+					.await?;
+				// A refresh overwrites its own row, so only a new tile needs a free slot.
+				if bytes <= bytes_limit && (stored || count < tiles_limit) {
+					return Ok::<bool, leptoskit_db::DbError>(true);
+				}
+				let oldest: Vec<EvictionCandidate> = AtlasTile::query()
+					.filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()))
+					.order_by(|tile| tile.fetched_at.asc())
+					.order_by(|tile| tile.id.asc())
+					.limit(GIBS_EVICT_BATCH)
+					.shape::<EvictionCandidate>()
+					.all(tx)
+					.await?;
+				if oldest.is_empty() {
+					return Ok(false);
+				}
+				// Evict only as far as the budget needs: a tile slot for a new row, and enough
+				// bytes to bring the total back under its cap.
+				let tiles_needed = if stored {
+					0
+				} else {
+					count.saturating_sub(tiles_limit) + 1
+				};
+				let bytes_needed = bytes.saturating_sub(bytes_limit);
+				let mut evicting = 0;
+				let mut freed_bytes = 0;
+				for tile in &oldest {
+					if evicting as u64 >= tiles_needed && freed_bytes >= bytes_needed {
+						break;
+					}
+					evicting += 1;
+					freed_bytes += tile.byte_len;
+				}
+				let ids = oldest
+					.into_iter()
+					.take(evicting)
+					.map(|tile| tile.id)
+					.collect::<Vec<_>>();
+				AtlasTile::query()
+					.filter(|tile| tile.id.in_list(ids))
+					.delete(tx)
+					.await?;
+			}
+		})
 		.await
-		.map_err(|e| e.to_string())?
-		.unwrap_or_default();
-	if bytes > GIBS_CACHE_BYTES - GIBS_MAX_CONCURRENT * GIBS_TILE_BYTES as i64
-		|| (!stored
-			&& cached().count(db).await.map_err(|e| e.to_string())?
-				>= GIBS_CACHE_TILES - GIBS_MAX_CONCURRENT as u64)
-	{
-		return Err(GIBS_CACHE_FULL.to_owned());
+		.map_err(|error| format!("failed to evict GIBS tiles: {error}"))?;
+	if made_room {
+		Ok(())
+	} else {
+		Err(GIBS_CACHE_FULL.to_owned())
 	}
-	Ok(())
 }
 
 async fn record_gibs_coverage(
@@ -946,28 +1038,77 @@ async fn record_gibs_coverage(
 	col: u32,
 	acquired_at: DateTime<Utc>,
 ) -> Result<(), String> {
+	let layer = gibs_storage_layer(spec.id);
 	let bbox = gibs_tile_bbox(z, row, col);
 	let earliest_layer_date = parse_gibs_date(spec.earliest_date)
 		.ok()
 		.and_then(|d| d.and_hms_opt(0, 0, 0))
 		.map(|dt| dt.and_utc());
+	let existing = AtlasCoverage::query()
+		.filter(|row| row.source_slug.eq(source.slug.clone()) & row.layer.eq(layer.clone()))
+		.first(db)
+		.await
+		.map_err(|error| format!("failed to look up GIBS coverage: {error}"))?;
 
-	record_coverage(
-		db,
-		source,
-		&gibs_storage_layer(spec.id),
-		bbox,
-		Some(acquired_at),
-		Some(acquired_at),
-		earliest_layer_date,
-		"complete",
-		1,
-		Some(format!(
-			"Pull-through cached GIBS tile z={z} row={row} col={col}; {} publishes data starting {}.",
-			spec.id, spec.earliest_date
-		)),
-	)
-	.await?;
+	let Some(existing) = existing else {
+		record_coverage(
+			db,
+			source,
+			&layer,
+			bbox,
+			Some(acquired_at),
+			Some(acquired_at),
+			earliest_layer_date,
+			"complete",
+			1,
+			Some(format!(
+				"Pull-through cache for the {} layer, one rolling entry rather than a survey; {} publishes data starting {}.",
+				spec.id, spec.id, spec.earliest_date
+			)),
+		)
+		.await?;
+		return Ok(());
+	};
+
+	// Keep one box per layer: grow it to hold every tile served, so the ledger stays bounded
+	// while it still names the whole area the cache has been asked for.
+	let union = BBox {
+		west: existing.west.min(bbox.west),
+		south: existing.south.min(bbox.south),
+		east: existing.east.max(bbox.east),
+		north: existing.north.max(bbox.north),
+	};
+	let time_start = Some(
+		existing
+			.time_start
+			.map_or(acquired_at, |start| start.min(acquired_at)),
+	);
+	let time_end = Some(
+		existing
+			.time_end
+			.map_or(acquired_at, |end| end.max(acquired_at)),
+	);
+	let earliest_data_at = existing
+		.earliest_data_at
+		.into_iter()
+		.chain(earliest_layer_date)
+		.min();
+	AtlasCoverage::update()
+		.filter(|row| row.id.eq(existing.id))
+		.set(|row| row.area, union.to_geography_polygon())
+		.set(|row| row.west, union.west)
+		.set(|row| row.south, union.south)
+		.set(|row| row.east, union.east)
+		.set(|row| row.north, union.north)
+		.set(|row| row.time_start, time_start)
+		.set(|row| row.time_end, time_end)
+		.set(|row| row.earliest_data_at, earliest_data_at)
+		.set(|row| row.collected_at, Utc::now())
+		.set(|row| row.items_ingested, existing.items_ingested + 1)
+		.set(|row| row.status, "complete".to_owned())
+		.run(db)
+		.await
+		.map_err(|error| format!("failed to update GIBS coverage: {error}"))?;
 	Ok(())
 }
 

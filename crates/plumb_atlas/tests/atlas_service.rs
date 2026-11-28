@@ -38,6 +38,7 @@ use plumb_atlas::elevation::xyz_for_lat_lon;
 use plumb_atlas::http_client::HttpClientConfig;
 use plumb_atlas::http_client::PoliteHttpClient;
 use plumb_atlas::ingest::AtlasRuntime;
+use plumb_atlas::ingest::GibsCacheBudget;
 use plumb_atlas::ingest::SOURCE_COPERNICUS_GLO30;
 use plumb_atlas::ingest::SOURCE_NASA_GIBS;
 use plumb_atlas::ingest::SOURCE_OSM_OVERPASS;
@@ -56,6 +57,7 @@ use plumb_atlas::ops::ListSources;
 use plumb_atlas::osm::parse_height_m;
 use plumb_atlas::osm::parse_levels;
 use plumb_atlas::osm::parse_overpass_json;
+use plumb_atlas::schema::AtlasCoverage;
 use plumb_atlas::schema::AtlasFeature;
 use plumb_atlas::schema::AtlasTile;
 use plumb_atlas::terrain::COPERNICUS_TERRAIN_LAYER;
@@ -457,6 +459,7 @@ async fn feature_lifecycle_and_idempotent_reingestion() {
 		overpass_url: format!("http://{mock_addr}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{mock_addr}/dem"),
 		gibs_base_url: format!("http://{mock_addr}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 
 	let db = test_db().await;
@@ -602,6 +605,7 @@ async fn coverage_ledger_and_area_attribution() {
 		overpass_url: format!("http://{mock_addr}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{mock_addr}/dem"),
 		gibs_base_url: format!("http://{mock_addr}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 
 	let db = test_db().await;
@@ -737,6 +741,7 @@ async fn background_ingest_job_resumes_after_midway_crash() {
 		overpass_url: format!("http://{mock_addr}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{mock_addr}/dem"),
 		gibs_base_url: format!("http://{mock_addr}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 	let rt_key = format!("resume-test-{}", uuid::Uuid::new_v4());
 	register_runtime(rt_key.clone(), runtime.clone());
@@ -820,6 +825,7 @@ async fn terrain_tile_round_trip_and_gibs_pull_through_cache() {
 		overpass_url: format!("http://{mock_addr}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{mock_addr}/dem"),
 		gibs_base_url: format!("http://{mock_addr}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 
 	let db = test_db().await;
@@ -933,6 +939,78 @@ async fn assert_gibs_cache(
 	);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_gibs_cache_evicts_old_tiles_instead_of_refusing_new_ones() {
+	// The handler keeps sixteen work slots in reserve, so a twenty-tile budget is four tiles of
+	// steady cache. Six distinct tiles must all be served; the oldest make room for the newest.
+	let temp = tempfile::tempdir().expect("tempdir");
+	let (mock_addr, mock_state) = start_mock_upstream(Vec::new()).await;
+	let runtime = AtlasRuntime {
+		http: test_http(temp.path()),
+		overpass_url: format!("http://{mock_addr}/overpass/api/interpreter"),
+		copernicus_base_url: format!("http://{mock_addr}/dem"),
+		gibs_base_url: format!("http://{mock_addr}/gibs"),
+		gibs_cache: GibsCacheBudget {
+			tiles: 20,
+			..GibsCacheBudget::default()
+		},
+	};
+	let db = test_db().await;
+	let service_addr = start_atlas_http(db.clone(), runtime).await;
+	let client = reqwest::Client::new();
+	let base = format!("http://{service_addr}{PREFIX}");
+	let layer = "VIIRS_NOAA20_CorrectedReflectance_TrueColor";
+	let address = |row: u32, col: u32| format!("{base}/gibs/{layer}/2023-10-07/1/{row}/{col}.jpeg");
+	let addresses: Vec<String> = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+		.into_iter()
+		.map(|(row, col)| address(row, col))
+		.collect();
+
+	for url in &addresses {
+		let response = client.get(url).send().await.expect("GIBS request");
+		assert_eq!(response.status(), StatusCode::OK, "{url}");
+		assert_eq!(response.headers()["x-atlas-cache"], "MISS", "{url}");
+	}
+	assert_eq!(
+		mock_state.gibs_hits.load(Ordering::SeqCst),
+		addresses.len(),
+		"every request should be fetched once"
+	);
+
+	let key = |row: u32, col: u32| {
+		tile_key(
+			&format!("gibs/{layer}"),
+			"2023-10-07",
+			1,
+			i32::try_from(col).unwrap(),
+			i32::try_from(row).unwrap(),
+		)
+	};
+	let cached = AtlasTile::query()
+		.filter(|tile| tile.source_slug.eq(SOURCE_NASA_GIBS.to_owned()))
+		.all(&db)
+		.await
+		.expect("cached GIBS tiles");
+	let stored: Vec<&str> = cached.iter().map(|tile| tile.tile_key.as_str()).collect();
+	assert_eq!(stored.len(), 4, "the cache holds its four-tile allowance");
+	assert!(
+		!stored.contains(&key(0, 0).as_str()),
+		"the oldest tile should have made room"
+	);
+	assert!(
+		stored.contains(&key(1, 2).as_str()),
+		"the newest tile should be cached"
+	);
+
+	// Pull-through tiles share one rolling coverage row per layer instead of one row per tile.
+	let coverage = AtlasCoverage::query()
+		.filter(|row| row.source_slug.eq(SOURCE_NASA_GIBS.to_owned()))
+		.count(&db)
+		.await
+		.expect("GIBS coverage rows");
+	assert_eq!(coverage, 1, "one rolling coverage entry per layer");
+}
+
 #[tokio::test]
 async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
 	use plumb_atlas::feature_wire::FEATURE_LAYER;
@@ -947,6 +1025,7 @@ async fn oversized_tile_rejection_is_retained_for_the_survey_revision() {
 		overpass_url: format!("http://{upstream}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{upstream}/dem"),
 		gibs_base_url: format!("http://{upstream}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 	let db = test_db().await;
 	let source = ensure_builtin_source(&db, SOURCE_OSM_OVERPASS)
@@ -1014,6 +1093,7 @@ async fn dated_photos_publish_atomically_and_are_addressed_by_their_bytes() {
 		overpass_url: format!("http://{upstream}/overpass/api/interpreter"),
 		copernicus_base_url: format!("http://{upstream}/dem"),
 		gibs_base_url: format!("http://{upstream}/gibs"),
+		gibs_cache: GibsCacheBudget::default(),
 	};
 	let path = temp.path().join("ground-test.sqlite3");
 	let db = Db::connect(&format!("sqlite://{}", path.display()))
