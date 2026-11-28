@@ -223,6 +223,20 @@ fn the_horizon_uses_plausible_height_as_well_as_refraction() {
 			.with("refraction_coefficient", 0.2),
 	);
 	assert!(witness.verdict.is_consistent());
+
+	// A height the caller supplied is used as given. Two-metre eyes looking for a two-metre
+	// target cannot reach 35 km, even though widening the target to the default's 110 m high end
+	// would make the claim look plausible. Only defaulted heights may be widened.
+	let explicit = finding(
+		I::SightHorizon,
+		&Inputs::new()
+			.with("observer_height", 2.0)
+			.with("target_height", 2.0)
+			.with("distance", 35_000.0)
+			.with("refraction_coefficient", 0.0)
+			.with("refraction_upper_bound", 0.0),
+	);
+	assert_eq!(explicit.verdict, Verdict::Breaks, "{}", explicit.summary);
 }
 
 #[test]
@@ -271,6 +285,44 @@ fn the_unverified_tile_rating_is_an_estimate_and_the_summary_explains_the_error(
 	let near = finding(I::ReentryHeating, &input.with("nose_radius", 8.8));
 	assert!(near.summary.contains("emissivity"), "{}", near.summary);
 	assert!(!near.summary.contains("has survived"), "{}", near.summary);
+}
+
+#[test]
+fn an_explicit_emissivity_is_not_widened_to_the_favourable_default() {
+	// A caller who sets 0.3 means a dull surface. The best case may take a quarter off the
+	// heating, but it must not also swap in the 0.9 a defaulted surface is widened to.
+	let f = finding(I::ReentryHeating, &Inputs::new().with("emissivity", 0.3));
+	let heat = f
+		.margins
+		.iter()
+		.find(|m| m.label.starts_with("Estimated nose heating"))
+		.expect("heat margin");
+	let peak = fact(&f, "peak_heating_rate");
+	let best = heat
+		.best_case_required
+		.expect("a best case for the heat margin");
+	assert!(
+		(best - 0.75 * peak).abs() < 1.0e-9 * peak,
+		"{best} against {peak}: an explicit 0.3 was widened"
+	);
+}
+
+#[test]
+fn an_exact_parabolic_path_is_not_an_orbit() {
+	// 400 km up, level, at exactly escape speed: the energy is zero, so the path is parabolic and
+	// never closes. The speed comparison alone reads 1.00 (only strained); the unbound path must
+	// break the claim instead.
+	let r = math::R_EARTH + 400_000.0;
+	let f = finding(
+		I::OrbitState,
+		&Inputs::new()
+			.with("altitude", 400_000.0)
+			.with("speed", math::sqrt(2.0 * math::MU_EARTH / r))
+			.with("flight_path_angle", 0.0),
+	);
+	assert_eq!(f.verdict, Verdict::Breaks, "{}", f.summary);
+	assert_eq!(fact(&f, "class"), 3.0, "the escaping class");
+	assert!(f.summary.contains("at or above"), "{}", f.summary);
 }
 
 #[test]

@@ -190,7 +190,12 @@ pub(crate) fn run(r: &Resolved, limits: &[String]) -> Result<Finding> {
 	let reach = d_o + d_t;
 	let reach_straight = horizon_distance(h_o, 0.0) + horizon_distance(h_t, 0.0);
 	let bound = refraction_bound(r)?;
+	// A height the caller supplied is their number, not a gap to fill: only a height that took
+	// its default may be widened to the high end of the plausible range for the best case.
 	let favourable_height = |key: &str, shown: f64| {
+		if !r.defaulted.iter().any(|defaulted| defaulted == key) {
+			return shown;
+		}
 		sp.inputs
 			.iter()
 			.find(|input| input.key == key)
