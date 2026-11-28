@@ -65,7 +65,14 @@ use self::speech::StockVoice;
 use crate::rates::AppRates;
 use crate::rpc::cases::case_read_error;
 
-const DISCLOSURE: &str = "The authored narration sentences and generated explanation titles and contrary-evidence text, +	 including text from private drafts, will be sent to ElevenLabs to turn into audio. Plumb stores the audio. +	 ElevenLabs documents that request logging is on by default and zero retention is Enterprise-only +	 (https://elevenlabs.io/docs/api-reference/text-to-speech/convert/). Its terms describe use of content +	 to improve the service and the training opt-out under Data use +	 (https://elevenlabs.io/terms-of-use and https://elevenlabs.io/terms-of-use-eu).";
+const DISCLOSURE: &str = concat!(
+	"The authored narration sentences and generated explanation titles and contrary-evidence text, ",
+	"including text from private drafts, will be sent to ElevenLabs to turn into audio. Plumb stores the audio. ",
+	"ElevenLabs documents that request logging is on by default and zero retention is Enterprise-only ",
+	"(https://elevenlabs.io/docs/api-reference/text-to-speech/convert/). Its terms describe use of content ",
+	"to improve the service and the training opt-out under Data use ",
+	"(https://elevenlabs.io/terms-of-use and https://elevenlabs.io/terms-of-use-eu).",
+);
 // At most 33 playback stops at 15 seconds each, with time left for the database.
 // Keep the whole operation shorter than the store's 10-minute crash-recovery lease.
 const JOB_TIMEOUT: Duration = Duration::from_secs(540);
