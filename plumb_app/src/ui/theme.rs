@@ -3,7 +3,7 @@
 //! # How colour works
 //!
 //! Every colour is a [`Token`]: a pair of hex values, one for paper and one for night, and the
-//! Tailwind classes that paint with them (`bg-[#FFFAF0] dark:bg-[#2B2630]`). A component never
+//! Tailwind classes that paint with them (`bg-[#FFFFFF] dark:bg-[#121B27]`). A component never
 //! writes a hex value. It asks the token for the property it needs (`color::SURFACE.bg`).
 //!
 //! LeptosKit compiles those classes the same way everywhere. On the web the `dark:` variant
@@ -12,8 +12,8 @@
 //! app's [`appearance`](leptoskit::appearance): [`Mode::apply`] sets it, [`Mode::current`] reads
 //! it, and no component has to rebuild or re-read anything when it changes.
 //!
-//! The design says to start in paper and never follow the system setting, so [`init`] chooses
-//! [`Mode::Paper`] before the first screen is built.
+//! Unless the app already has an explicit choice, [`init`] chooses
+//! [`Mode::Night`] before the first screen is built.
 //!
 //! Vector drawings cannot take a `dark:` class on each path, so they paint with `currentColor`
 //! and take their colour from a `text-[...]` token class on the element. See
@@ -81,51 +81,54 @@ pub mod color {
 
 	tokens! {
 		/// Ground where there is no globe. Not the globe's backdrop.
-		PAPER: "#FFFAF0", "#2B2630";
+		PAPER: "#F3F6FA", "#0B1018";
 		/// Sheets, panels, cards and the omnibox.
-		SURFACE: "#FFFAF0", "#2B2630";
+		SURFACE: "#FFFFFF", "#121B27";
 		/// Insets, skeletons and pressed rows.
-		SURFACE_2: "#EADCC0", "#4A4053";
-		/// Dividers and resting borders. Decorative: 1.6 on surface.
-		LINE: "#CFC4B4", "#4D4552";
-		/// Control outlines: buttons, steppers, checkboxes. 3.6 on surface.
-		EDGE: "#5D5063", "#BCB0BF";
+		SURFACE_2: "#E7EEF6", "#1B2736";
+		/// Dividers and resting borders.
+		LINE: "#CFD9E5", "#2C3B4D";
+		/// Control outlines: buttons, steppers, checkboxes.
+		EDGE: "#71849A", "#657D97";
 		/// The border of a surface floating over the globe.
-		RIM: "#34283F", "#F1E8D8";
-		/// Primary text, the primary button fill, the dial thumb.
-		INK: "#34283F", "#F1E8D8";
+		RIM: "#B8C7D8", "#34465B";
+		/// Primary text and dial thumb.
+		INK: "#142133", "#EDF3FA";
 		/// Secondary text, the bob line, the reported tick.
-		INK_2: "#5D5063", "#BCB0BF";
+		INK_2: "#465A70", "#A3B3C6";
 		/// Tertiary text, metadata, the true mark.
-		INK_3: "#5D5063", "#BCB0BF";
+		INK_3: "#465A70", "#A3B3C6";
 		/// Verdict Holds, and "fits".
-		HOLDS: "#2F5F8F", "#A9C8E8";
+		HOLDS: "#006478", "#57DBEF";
 		/// The Holds chip ground.
-		HOLDS_WASH: "#7FA8D1", "#8DB5DC";
+		HOLDS_WASH: "#D8F5FA", "#103742";
 		/// Verdict Strained.
-		STRAINED: "#7A5A00", "#F2D27A";
+		STRAINED: "#815000", "#FFB650";
 		/// The Strained chip ground.
-		STRAINED_WASH: "#F2C94C", "#F2CD5C";
+		STRAINED_WASH: "#FFF0D5", "#402F18";
 		/// Verdict Breaks, and "doesn't fit".
-		BREAKS: "#A63A1E", "#F6A58C";
+		BREAKS: "#A52D33", "#FF8980";
 		/// The Breaks chip ground.
-		BREAKS_WASH: "#F08566", "#F2916F";
+		BREAKS_WASH: "#FFE4E2", "#43252D";
 		/// Verdict Can't tell.
-		UNKNOWN: "#5D5063", "#BCB0BF";
+		UNKNOWN: "#465A70", "#A3B3C6";
 		/// The Can't tell chip ground.
-		UNKNOWN_WASH: "#FFFAF0", "#2B2630";
+		UNKNOWN_WASH: "#E7EEF6", "#1B2736";
 		/// The dial's possible zone.
-		ZONE_POSSIBLE: "#EADCC0", "#4A4053";
+		ZONE_POSSIBLE: "#E7EEF6", "#1B2736";
 		/// The dial's beyond-possible zone.
-		ZONE_BEYOND: "#CFC4B4", "#4D4552";
-		SWIPE_INK: "#2A2033", "#211A27";
+		ZONE_BEYOND: "#CFD9E5", "#34465B";
+		SWIPE_INK: "#142133", "#EDF3FA";
+		ACCENT: "#FFB650", "#FFB650";
+		ON_ACCENT: "#142133", "#0B1018";
+		ACCENT_PRESSED: "#F7A12F", "#F7A12F";
 		/// Text on an ink button. The design table lists paper only; night is the prototype's.
-		ON_INK: "#FFFAF0", "#2B2630";
+		ON_INK: "#FFFFFF", "#121B27";
 		/// The OS status bar and home bar drawn over the globe, in both themes.
-		ON_GLOBE: "#FFFAF0", "#FFFAF0";
+		ON_GLOBE: "#FFFFFF", "#FFFFFF";
 		/// A label or close-up fill on the globe layer, in both themes. The gallery also uses it
 		/// as the near-black ground that stands in for the globe behind floating surfaces.
-		SLATE: "#1B1622", "#1B1622";
+		SLATE: "#0B1018", "#0B1018";
 	}
 }
 
@@ -139,10 +142,10 @@ pub fn classes(parts: &[&str]) -> String {
 /// The two palettes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mode {
-	/// Dark ink on paper. The default.
-	#[default]
+	/// Dark ink on a cool light surface.
 	Paper,
-	/// Light ink on a dark ground, for use after dark.
+	/// Light ink on navy. The default.
+	#[default]
 	Night,
 }
 
@@ -169,12 +172,12 @@ impl Mode {
 	}
 
 	/// The mode an appearance shows. Following the device is not a Plumb choice, so it reads as
-	/// paper, the default.
+	/// night, the default.
 	#[must_use]
 	pub const fn from_appearance(appearance: Appearance) -> Self {
 		match appearance {
-			Appearance::Dark => Self::Night,
-			Appearance::Light | Appearance::System => Self::Paper,
+			Appearance::Dark | Appearance::System => Self::Night,
+			Appearance::Light => Self::Paper,
 		}
 	}
 
@@ -190,11 +193,11 @@ impl Mode {
 	}
 }
 
-/// Chooses [`Mode::Paper`] unless the app has already chosen. Call it once before the first
+/// Chooses [`Mode::Night`] unless the app has already chosen. Call it once before the first
 /// screen is built.
 pub fn init() {
 	if appearance::get_untracked() == Appearance::System {
-		Mode::Paper.apply();
+		Mode::default().apply();
 	}
 }
 
@@ -203,7 +206,7 @@ pub fn init() {
 /// Never set text below 13 px.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-	/// 12 / 16. Metadata, legends, labels.
+	/// 13 / 16. Metadata, legends, labels.
 	Xs,
 	/// 14 / 20. Body in sheets, rows, readout sentences.
 	Sm,
@@ -507,12 +510,18 @@ mod tests {
 	#[test]
 	fn the_design_values_are_exact() {
 		let _owner = crate::ui::testing::owner();
-		assert_eq!(color::SURFACE.hex(Mode::Paper), "#FFFAF0");
-		assert_eq!(color::SURFACE.hex(Mode::Night), "#2B2630");
-		assert_eq!(color::BREAKS.paper, "#A63A1E");
-		assert_eq!(color::BREAKS.night, "#F6A58C");
-		assert_eq!(color::ZONE_BEYOND.night, "#4D4552");
-		assert_eq!(color::RIM.night, "#F1E8D8");
+		assert_eq!(Mode::default(), Mode::Night);
+		assert_eq!(color::PAPER.night, "#0B1018");
+		assert_eq!(color::SURFACE_2.night, "#1B2736");
+		assert_eq!(color::INK.night, "#EDF3FA");
+		assert_eq!(color::INK_2.night, "#A3B3C6");
+		assert_eq!(color::ACCENT.night, "#FFB650");
+		assert_eq!(color::SURFACE.hex(Mode::Paper), "#FFFFFF");
+		assert_eq!(color::SURFACE.hex(Mode::Night), "#121B27");
+		assert_eq!(color::BREAKS.paper, "#A52D33");
+		assert_eq!(color::BREAKS.night, "#FF8980");
+		assert_eq!(color::ZONE_BEYOND.night, "#34465B");
+		assert_eq!(color::RIM.night, "#34465B");
 	}
 
 	#[test]
@@ -520,16 +529,16 @@ mod tests {
 		let _owner = crate::ui::testing::owner();
 		assert_eq!(
 			color::SURFACE.bg,
-			"bg-[#FFFAF0] dark:bg-[#2B2630]",
+			"bg-[#FFFFFF] dark:bg-[#121B27]",
 			"the class joins paper and night"
 		);
 		assert_eq!(
 			resolved_background(color::SURFACE.bg, false),
-			Color::hex("#FFFAF0").expect("valid")
+			Color::hex("#FFFFFF").expect("valid")
 		);
 		assert_eq!(
 			resolved_background(color::SURFACE.bg, true),
-			Color::hex("#2B2630").expect("valid")
+			Color::hex("#121B27").expect("valid")
 		);
 	}
 
@@ -585,7 +594,7 @@ mod tests {
 		for mode in Mode::ALL {
 			assert_eq!(Mode::from_appearance(mode.appearance()), mode);
 		}
-		assert_eq!(Mode::from_appearance(Appearance::System), Mode::Paper);
+		assert_eq!(Mode::from_appearance(Appearance::System), Mode::Night);
 	}
 
 	#[test]
@@ -594,6 +603,7 @@ mod tests {
 		Mode::Night.apply();
 		assert_eq!(Mode::current(), Mode::Night);
 		Mode::Paper.apply();
+		init();
 		assert_eq!(Mode::current(), Mode::Paper);
 	}
 }

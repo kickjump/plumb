@@ -18,7 +18,13 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 
+use super::security::danger;
+use super::security::primary;
+use super::security::secondary;
 use super::sign_in::sentence;
+use crate::ui::theme::Step;
+use crate::ui::theme::classes;
+use crate::ui::theme::color;
 
 /// The devices screen's state. It's `Copy`, so handlers capture it freely.
 #[derive(Clone, Copy)]
@@ -51,14 +57,21 @@ impl Devices {
 		let busy =
 			self.revoke.is_pending() || self.others.is_pending() || self.everywhere.is_pending();
 		let mut screen = View()
-			.class("w-full max-w-[640px] gap-4 p-6")
-			.child(Heading(1, "Where you're signed in").class("text-2xl font-bold"))
+			.class(classes(&[
+				"w-full max-w-[640px] self-center gap-4 px-4 py-6",
+				color::PAPER.bg,
+			]))
+			.child(Heading(1, "Where you're signed in").class(classes(&[
+				Step::X2l.class(),
+				"font-bold",
+				color::INK.text,
+			])))
 			.child(
 				Text(
 					"Each device below is signed in to your account. End any you don't recognise \
 					 or no longer have: it's signed out straight away.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			);
 
 		let devices = match self.list.data() {
@@ -66,7 +79,10 @@ impl Devices {
 			None => {
 				return screen.child(match self.list.error() {
 					Some(error) => self.unreachable(&error),
-					None => Status("Loading your devices…").class("text-slate-300"),
+					None => {
+						Status("Loading your devices…")
+							.class(classes(&[Step::Sm.class(), color::INK_2.text]))
+					}
 				});
 			}
 		};
@@ -85,7 +101,11 @@ impl Devices {
 			.or_else(|| self.others.error())
 			.or_else(|| self.everywhere.error())
 		{
-			screen = screen.child(Alert(sentence(&error.message)).class("text-sm text-rose-300"));
+			screen = screen.child(Alert(sentence(&error.message)).class(classes(&[
+				Step::Sm.class(),
+				"font-medium",
+				color::BREAKS.text,
+			])));
 		}
 
 		let others = self.others;
@@ -96,14 +116,14 @@ impl Devices {
 				Button("Sign out of every other device")
 					.enabled(!busy && devices.iter().any(|device| !device.current))
 					.on_press(move || others.mutate(()))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 			)
 			.child(
 				Button("Sign out everywhere")
 					.enabled(!busy)
 					.aria_description("Signs out every device, this one included")
 					.on_press(move || everywhere.mutate(()))
-					.class("rounded-lg bg-rose-600 px-4 py-3 font-semibold"),
+					.class(danger()),
 			)
 	}
 
@@ -117,7 +137,11 @@ impl Devices {
 			day(device.session.last_seen_at)
 		);
 		let action = if device.current {
-			Text("This device").class("text-sm font-semibold text-emerald-300")
+			Text("This device").class(classes(&[
+				Step::Sm.class(),
+				"font-semibold",
+				color::HOLDS.text,
+			]))
 		} else {
 			let revoke = self.revoke;
 			let id = device.session.id;
@@ -125,16 +149,24 @@ impl Devices {
 				.aria_label(format!("Sign out {label}"))
 				.enabled(!busy)
 				.on_press(move || revoke.mutate(id))
-				.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold")
+				.class(danger())
 		};
 
 		View()
-			.class("flex-row items-center gap-3 rounded-lg bg-slate-800 p-3")
+			.class(classes(&[
+				"gap-3 rounded-2xl border p-4",
+				color::SURFACE.bg,
+				color::LINE.border,
+			]))
 			.child(
 				View()
-					.class("flex-1 gap-1")
-					.child(Text(label).class("font-semibold"))
-					.child(Text(details).class("text-sm text-slate-400")),
+					.class("gap-1")
+					.child(Text(label).class(classes(&[
+						Step::Base.class(),
+						"font-semibold",
+						color::INK.text,
+					])))
+					.child(Text(details).class(classes(&[Step::Sm.class(), color::INK_3.text]))),
 			)
 			.child(action)
 	}
@@ -145,11 +177,15 @@ impl Devices {
 
 		View()
 			.class("gap-3")
-			.child(Alert(sentence(&error.message)).class("text-sm text-rose-300"))
+			.child(Alert(sentence(&error.message)).class(classes(&[
+				Step::Sm.class(),
+				"font-medium",
+				color::BREAKS.text,
+			])))
 			.child(
 				Button("Try again")
 					.on_press(move || drop(list.refetch()))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 	}
 }

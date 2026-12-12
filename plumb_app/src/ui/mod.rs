@@ -40,6 +40,8 @@ mod tests {
 			("dial", include_str!("dial.rs")),
 			("gallery", include_str!("gallery.rs")),
 			("icon", include_str!("icon.rs")),
+			("ink", include_str!("ink.rs")),
+			("lettering", include_str!("lettering/mod.rs")),
 			("omnibox", include_str!("omnibox.rs")),
 			("readout", include_str!("readout.rs")),
 			("sheet", include_str!("sheet.rs")),

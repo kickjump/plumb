@@ -85,7 +85,7 @@ fn web_navigation() -> routes::Navigation {
 pub fn shell() -> leptoskit::web::HtmlNode {
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.set_title("Plumb");
-		meta.set_html_attr("data-lk-appearance", "light");
+		meta.set_html_attr("data-lk-appearance", "dark");
 		meta.add_link(
 			leptoskit::web::html::link()
 				.attr("rel", "icon")

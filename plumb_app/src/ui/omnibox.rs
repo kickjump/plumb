@@ -192,7 +192,7 @@ pub fn Omnibox(
 				})
 				.enabled(!disabled)
 				.class(classes(&[
-					"flex-1 h-11 px-1 bg-transparent",
+					"flex-1 min-w-0 h-11 px-1 bg-transparent",
 					Step::Base.class(),
 					Tone::Ink.class(),
 				]))
@@ -263,7 +263,7 @@ pub fn Omnibox(
 					"omnibox-back",
 					send(OmniboxAction::Back),
 				))
-				.child(title(&text, true, "omnibox-title"))
+				.child(title(&text, false, "omnibox-title"))
 		}
 		OmniboxMode::Elsewhere { title: text } => {
 			frame

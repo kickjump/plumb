@@ -201,9 +201,9 @@ pub(crate) fn stop_label(
 		.child(marker)
 		.child(
 			View()
-				.class("flex-1 gap-1")
-				.child(CopyText(title).class("font-semibold"))
-				.child(Caption(detail)),
+				.class("flex-1 min-w-0 gap-1")
+				.child(lettering::lettering(title, 16, color::INK))
+				.child(CopyText(detail)),
 		)
 }
 

@@ -1038,12 +1038,12 @@ pub fn Gallery() -> Element {
 				)
 				.child(section(
 					"Colour",
-					"Paper is the default. Night is a full second palette. Switch above: every component follows.",
+					"Night is the default. Switch to Paper above to see the light palette.",
 					vec![swatches()],
 				))
 				.child(section(
 					"Type, radius, spacing, motion",
-					"Skribble lettering names and measures things. System type carries sentences and controls.",
+					"Headings, measurements and controls use the system typeface.",
 					vec![type_scale(), radii_and_space(), motion_table()],
 				))
 				.child(section(

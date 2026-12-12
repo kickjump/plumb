@@ -89,7 +89,7 @@ return a continuation offset when another page is available.
 
 Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
 
-The interface uses LeptosKit Skribble for paper surfaces, controls, and the chart specimen in `/kit`. Plumb composes the same ink primitives for its bob, stamps, ruler, and globe labels. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried. Choose light or dark paper on the home screen.
+Plumb opens in dark mode and also offers a light theme. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried.
 
 Choose **Open walkthrough** on a case that has one. It opens paused. Stops show their citations. Plumb inserts contrary evidence from the case’s current matrix after any stop that presents an explanation. A forward jump pauses at the first unread insert. Links such as `/walkthrough?slug=starship-flight-15&stop=booster-loss` open directly at a paused stop. Playback uses captions today. Native apps show the same stops and controls over the placeholder.
 

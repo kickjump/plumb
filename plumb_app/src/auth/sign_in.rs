@@ -57,6 +57,21 @@ use leptoskit::reactive::RwSignal;
 use leptoskit::reactive::Set;
 use leptoskit::reactive::Update;
 
+use super::security::field;
+use super::security::primary;
+use super::security::secondary;
+use crate::routes::Navigation;
+use crate::routes::Route;
+use crate::ui::theme::classes;
+use crate::ui::theme::color;
+
+fn quiet() -> String {
+	classes(&["py-3 text-sm font-semibold", color::INK_2.text])
+}
+fn hint_style() -> String {
+	classes(&["text-sm leading-5", color::INK_2.text])
+}
+
 // Passkey sign-in is offered only when the server is configured for WebAuthn.
 const PASSKEY_SIGN_IN_ENABLED: bool = false;
 
@@ -216,16 +231,41 @@ impl SignIn {
 			None => {
 				match self.session.error().filter(|_| self.mounted.get()) {
 					Some(error) => self.unreachable(&error),
-					None => Status("Checking whether you're signed in…").class("text-slate-300"),
+					None => Status("Checking whether you're signed in…").class(color::INK_2.text),
 				}
 			}
 		};
 
 		View()
-			.class("min-h-screen items-center justify-center p-6 bg-slate-950 text-white")
+			.test_id("plumb-auth")
+			.class(classes(&[
+				"min-h-screen items-center justify-center px-4 py-6",
+				color::PAPER.bg,
+				color::INK.text,
+			]))
 			.child(
 				View()
-					.class("w-full max-w-[420px] gap-4 rounded-2xl bg-slate-900 p-6")
+					.test_id("plumb-auth-card")
+					.class(classes(&[
+						"w-full max-w-[420px] gap-4 rounded-xl border p-5",
+						color::SURFACE.bg,
+						color::LINE.border,
+					]))
+					.child(
+						View()
+							.class("flex-row items-center justify-between")
+							.child(
+								Text("Plumb")
+									.class("text-lg font-bold text-[#945000] dark:text-[#FFB650]"),
+							)
+							.children(leptoskit::reactive::use_context::<Navigation>().map(
+								|navigation| {
+									Button("Back to globe")
+										.on_press(move || navigation.navigate(Route::Home))
+										.class(quiet())
+								},
+							)),
+					)
 					.child(Heading(1, "Sign in").class("text-2xl font-bold"))
 					.child(step),
 			)
@@ -246,11 +286,8 @@ impl SignIn {
 		View()
 			.class("gap-3")
 			.child(
-				Text(
-					"Enter your email address and we'll send you a code. If you're new, this \
-					 creates your account.",
-				)
-				.class("text-sm text-slate-300"),
+				Text("We’ll email you a sign-in code. New to Plumb? This creates your account.")
+					.class(hint_style()),
 			)
 			.child(Text("Email address").class("text-sm font-semibold"))
 			.child(
@@ -267,7 +304,7 @@ impl SignIn {
 					.placeholder("you@example.com")
 					.value(email.get_untracked())
 					.on_change(move |text| email.set(text.to_owned()))
-					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
+					.class(field()),
 			)
 			.children(self.message(self.send.error()))
 			.children(self.came_back())
@@ -276,7 +313,7 @@ impl SignIn {
 					.enabled(!sending && self.wait.get() == 0)
 					.aria_busy(sending)
 					.on_press(move || this.send_code())
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 			.child(self.other_ways())
 	}
@@ -297,13 +334,16 @@ impl SignIn {
 					.enabled(!signing_in)
 					.aria_busy(signing_in)
 					.on_press(move || this.sign_in_with_passkey())
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 				)
 				.children(
 					self.passkey
 						.error()
 						.filter(|_| self.asked_for_passkey.get())
-						.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
+						.map(|error| {
+							Alert(passkey_problem(&error))
+								.class(classes(&["text-sm", color::BREAKS.text]))
+						}),
 				);
 		}
 
@@ -313,7 +353,7 @@ impl SignIn {
 				Button(format!("Continue with {}", provider.name))
 					.enabled(!self.provider.is_pending())
 					.on_press(move || this.continue_with(&id))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 			);
 		}
 
@@ -335,21 +375,17 @@ impl SignIn {
 					.enabled(!signing)
 					.aria_busy(signing)
 					.on_press(move || this.sign_in_with_wallet(&name))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 				);
 			}
 		}
 
-		ways.children(
-			self.provider
-				.error()
-				.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
-		)
-		.children(
-			self.wallet
-				.error()
-				.map(|error| Alert(wallet_problem(&error)).class("text-sm text-rose-300")),
-		)
+		ways.children(self.provider.error().map(|error| {
+			Alert(passkey_problem(&error)).class(classes(&["text-sm", color::BREAKS.text]))
+		}))
+		.children(self.wallet.error().map(|error| {
+			Alert(wallet_problem(&error)).class(classes(&["text-sm", color::BREAKS.text]))
+		}))
 	}
 
 	fn sign_in_with_wallet(&self, wallet: &str) {
@@ -369,7 +405,9 @@ impl SignIn {
 	fn came_back(&self) -> Option<Element> {
 		match self.outcome.get()? {
 			ProviderOutcome::Failed(code) => {
-				Some(Alert(provider_failure(&code)).class("text-sm text-rose-300"))
+				Some(
+					Alert(provider_failure(&code)).class(classes(&["text-sm", color::BREAKS.text])),
+				)
 			}
 			_ => None,
 		}
@@ -389,17 +427,15 @@ impl SignIn {
 					 email to connect this sign-in from its security settings, or continue with a \
 					 separate account.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(hint_style()),
 			)
-			.children(
-				self.separately
-					.error()
-					.map(|error| Alert(sentence(&error.message)).class("text-sm text-rose-300")),
-			)
+			.children(self.separately.error().map(|error| {
+				Alert(sentence(&error.message)).class(classes(&["text-sm", color::BREAKS.text]))
+			}))
 			.child(
 				Button("Sign in with my email")
 					.on_press(move || this.outcome.set(None))
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 			.child(
 				Button(if creating {
@@ -410,7 +446,7 @@ impl SignIn {
 				.enabled(!creating)
 				.aria_busy(creating)
 				.on_press(move || this.separately.mutate(()))
-				.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+				.class(secondary()),
 			)
 	}
 
@@ -432,7 +468,7 @@ impl SignIn {
 				Status(format!(
 					"Check {email} for a code. It works for 10 minutes."
 				))
-				.class("text-sm text-slate-300"),
+				.class(hint_style()),
 			)
 			.child(Text("Code").class("text-sm font-semibold"))
 			.child(
@@ -443,7 +479,7 @@ impl SignIn {
 					.placeholder("ABCD-EFGH")
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
-					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
+					.class(field()),
 			)
 			.children(self.message(self.verify.error().or_else(|| self.send.error())))
 			.child(
@@ -451,21 +487,21 @@ impl SignIn {
 					.enabled(!verifying && self.wait.get() == 0)
 					.aria_busy(verifying)
 					.on_press(move || this.verify_code())
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 			.child(
 				View()
-					.class("flex-row gap-3")
+					.class("gap-1")
 					.child(
 						Button("Send a new code")
 							.enabled(!self.send.is_pending() && self.wait.get() == 0)
 							.on_press(move || this.send_code())
-							.class("flex-1 rounded-lg px-4 py-2 text-sm text-indigo-300"),
+							.class(quiet()),
 					)
 					.child(
 						Button("Use a different address")
 							.on_press(move || this.start_over())
-							.class("flex-1 rounded-lg px-4 py-2 text-sm text-indigo-300"),
+							.class(quiet()),
 					),
 			)
 	}
@@ -496,7 +532,7 @@ impl SignIn {
 
 		View()
 			.class("gap-3")
-			.child(Status(hint).class("text-sm text-slate-300"))
+			.child(Status(hint).class(hint_style()))
 			.child(Text("Code").class("text-sm font-semibold"))
 			.child(
 				TextInput()
@@ -506,7 +542,7 @@ impl SignIn {
 					.placeholder("123456")
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
-					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
+					.class(field()),
 			)
 			.children(self.message(self.finish.error()))
 			.child(
@@ -514,7 +550,7 @@ impl SignIn {
 					.enabled(!finishing && self.wait.get() == 0)
 					.aria_busy(finishing)
 					.on_press(move || this.complete())
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 			.children(passkey.then(|| {
 				Button(if using_passkey {
@@ -525,17 +561,15 @@ impl SignIn {
 				.enabled(!using_passkey)
 				.aria_busy(using_passkey)
 				.on_press(move || this.complete_with_passkey())
-				.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold")
+				.class(secondary())
 			}))
-			.children(
-				self.passkey_second
-					.error()
-					.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
-			)
+			.children(self.passkey_second.error().map(|error| {
+				Alert(passkey_problem(&error)).class(classes(&["text-sm", color::BREAKS.text]))
+			}))
 			.child(
 				Button("Start again")
 					.on_press(move || this.start_over())
-					.class("rounded-lg px-4 py-2 text-sm text-indigo-300"),
+					.class(quiet()),
 			)
 	}
 
@@ -546,7 +580,7 @@ impl SignIn {
 
 		View()
 			.class("gap-3")
-			.child(Status("You're signed in.").class("text-slate-300"))
+			.child(Status("You're signed in.").class(color::INK_2.text))
 			.children(self.message(self.sign_out.error()))
 			.child(
 				Button(if signing_out {
@@ -557,7 +591,7 @@ impl SignIn {
 				.enabled(!signing_out)
 				.aria_busy(signing_out)
 				.on_press(move || this.sign_out())
-				.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+				.class(secondary()),
 			)
 	}
 
@@ -567,11 +601,11 @@ impl SignIn {
 
 		View()
 			.class("gap-3")
-			.child(Alert(sentence(&error.message)).class("text-sm text-rose-300"))
+			.child(Alert(sentence(&error.message)).class(classes(&["text-sm", color::BREAKS.text])))
 			.child(
 				Button("Try again")
 					.on_press(move || drop(session.refetch()))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 			)
 	}
 
@@ -593,7 +627,7 @@ impl SignIn {
 			(None, None) => return None,
 		};
 
-		Some(Alert(text).class("text-sm text-rose-300"))
+		Some(Alert(text).class(classes(&["text-sm", color::BREAKS.text])))
 	}
 
 	fn sign_in_with_passkey(&self) {
