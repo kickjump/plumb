@@ -27,7 +27,7 @@ pub(super) async fn prepare(
 	app_url: &str,
 	app: &Server,
 	roles: Roles,
-	auth_origin: Option<&str>,
+	origin: Option<&str>,
 ) -> Result<Atlas, Error> {
 	if !(roles.web() || roles.live() || roles.worker()) {
 		return Ok(Atlas::default());
@@ -39,18 +39,6 @@ pub(super) async fn prepare(
 	let cache = env::var_os("PLUMB_ATLAS_CACHE")
 		.filter(|value| !value.is_empty())
 		.map_or_else(|| directory.join("atlas-cache"), PathBuf::from);
-	let public_origin = match env::var(leptoskit::service::PUBLIC_ORIGIN_ENV) {
-		Ok(value) => Some(value),
-		Err(env::VarError::NotPresent) => None,
-		Err(env::VarError::NotUnicode(_)) => {
-			return Err("LEPTOSKIT_PUBLIC_ORIGIN must be UTF-8".into());
-		}
-	};
-	let origin = public_origin
-		.as_deref()
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		.or(auth_origin);
 
 	open(app_url, app, roles, origin, &directory, cache).await
 }

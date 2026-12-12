@@ -1,0 +1,32 @@
+# Cloud also packs untracked files. Admit only the web build inputs.
+*
+!*/
+!/.dockerignore
+!/Dockerfile
+!/.cargo/config.toml
+!/Cargo.lock
+!/Cargo.toml
+!/rust-toolchain.toml
+!/leptoskit.toml
+!/*/Cargo.toml
+!/*/build.rs
+!/*/src/**/*.rs
+!/src/**/*.rs
+!/crates/*/Cargo.toml
+!/crates/*/build.rs
+!/crates/*/src/**/*.rs
+!/crates/*/src/**/*.wgsl
+# Explicit [[test]] targets are required when Cargo parses the workspace.
+!/crates/plumb_atlas/tests/*.rs
+!/cases/starship-flight-15.json
+!/assets/app.css
+!/assets/physics-worker.js
+!/web/index.html
+!/migrations/registry.txt
+!/migrations/*/migration.sql
+!/migrations/*/down.sql
+!/migrations/*/schema.json
+!/crates/plumb_atlas/migrations/registry.txt
+!/crates/plumb_atlas/migrations/*/migration.sql
+!/crates/plumb_atlas/migrations/*/down.sql
+!/crates/plumb_atlas/migrations/*/schema.json
