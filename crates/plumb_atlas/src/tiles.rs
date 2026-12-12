@@ -62,6 +62,23 @@ pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
 const REVALIDATE: &str = "public, max-age=300";
 const WORK_SLOTS: usize = 16;
+
+/// `LeptosKit` 0.5 can race SQLite transaction cleanup against a queued commit on disconnect.
+/// Only spawn local work. Acquire before spawning and keep the slot until the transaction
+/// finishes, even if the handler drops its join handle and releases its request permit.
+pub(crate) async fn run_tile_transaction<T: Send + 'static>(
+	work: impl Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+	static SLOTS: Semaphore = Semaphore::const_new(WORK_SLOTS);
+	let permit = SLOTS.acquire().await.map_err(|error| error.to_string())?;
+	tokio::spawn(async move {
+		let _permit = permit;
+		work.await
+	})
+	.await
+	.map_err(|error| format!("tile transaction task failed: {error}"))?
+}
+
 /// Tile requests one caller may make a minute. A GIBS miss fetches from NASA and stores a
 /// megabyte, so the public routes need their own per-caller allowance.
 const TILE_REQUESTS_PER_MINUTE: Rate = Rate::per_minute(120);
@@ -480,4 +497,45 @@ fn tile_response(
 	);
 
 	response
+}
+
+#[cfg(test)]
+mod tests {
+	use tokio::sync::oneshot;
+
+	use super::run_tile_transaction;
+	use crate::ingest::SOURCE_NASA_GIBS;
+	use crate::ingest::ensure_builtin_source;
+	use crate::schema::AtlasSource;
+
+	#[tokio::test]
+	async fn disconnect_does_not_cancel_a_tile_transaction() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let writer = db.clone();
+		let (started, ready) = oneshot::channel();
+		let (resume, paused) = oneshot::channel();
+		let (finished, committed) = oneshot::channel();
+		let request = tokio::spawn(run_tile_transaction(async move {
+			let tx = writer.begin().await.map_err(|error| error.to_string())?;
+			ensure_builtin_source(&tx, SOURCE_NASA_GIBS).await?;
+			started.send(()).unwrap();
+			paused.await.unwrap();
+			tx.commit().await.map_err(|error| error.to_string())?;
+			finished.send(()).unwrap();
+			Ok(())
+		}));
+
+		ready.await.unwrap();
+		request.abort();
+		assert!(request.await.unwrap_err().is_cancelled());
+		resume.send(()).unwrap();
+		committed.await.unwrap();
+		assert_eq!(AtlasSource::query().count(&db).await.unwrap(), 1);
+	}
+
+	#[tokio::test]
+	async fn connected_caller_receives_the_tile_transaction_error() {
+		let result = run_tile_transaction(async { Err::<(), _>("cache full".to_owned()) }).await;
+		assert_eq!(result.unwrap_err(), "cache full");
+	}
 }

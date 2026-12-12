@@ -884,7 +884,8 @@ pub async fn fetch_or_get_gibs_tile(
 		});
 	}
 
-	check_gibs_cache_budget(db, runtime.gibs_cache, stored).await?;
+	let reserve = check_gibs_cache_budget(db.clone(), runtime.gibs_cache, stored);
+	crate::tiles::run_tile_transaction(reserve).await?;
 
 	let url = gibs_upstream_url(&runtime.gibs_base_url, spec, &canonical_date, z, row, col);
 	let response = runtime
@@ -966,7 +967,7 @@ struct EvictionCandidate {
 /// a burst of misses cannot push the cache past its cap. A full cache is only refused when
 /// nothing is left to evict, which means the budget is smaller than that reserve.
 async fn check_gibs_cache_budget(
-	db: &Db,
+	db: Db,
 	budget: GibsCacheBudget,
 	stored: bool,
 ) -> Result<(), String> {
