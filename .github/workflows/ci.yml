@@ -212,6 +212,37 @@ jobs:
           trap 'df -h /' EXIT
           df -h /
           cargo xtask lk -- build --platform web --release
+      - name: Smoke test the release server with fresh SQLite databases
+        timeout-minutes: 2
+        run: |
+          smoke_dir="$(mktemp -d "$RUNNER_TEMP/plumb.XXXXXXXX")"
+          cd "$smoke_dir" || exit 1
+          export DATABASE_URL="sqlite://$PWD/app.db" PLUMB_ATLAS_CACHE="$PWD/cache"
+          export PORT=38761 LEPTOSKIT_PUBLIC_ORIGIN=https://plumb.invalid
+          export LEPTOSKIT_SITE_ROOT="$GITHUB_WORKSPACE/dist"
+          export AUTH_SMTP_URL=smtp://127.0.0.1:1 AUTH_MAIL_FROM=smoke@example.invalid
+          key="$(openssl rand 32 | basenc --base64url | tr -d '=\n')"
+          AUTH_ENCRYPTION_KEYS="smoke:$key" "$GITHUB_WORKSPACE/target/release/plumb-server" &
+          server=$!
+          trap 'kill "$server"; wait "$server"' EXIT
+
+          probe() {
+            local status
+            status="$(curl --noproxy '*' -fsS --max-time 5 -w '%{http_code}' \
+              -o "$2" "http://127.0.0.1:$PORT$1" "${@:3}")"
+            test "$status" = 200
+          }
+          probe /readyz /dev/null --retry 20 --retry-connrefused --retry-delay 1
+          probe /healthz /dev/null
+          test -s app.db
+          probe / index.html
+          grep -Fq '<title>Plumb</title>' index.html
+          probe /pkg/plumb_app.js client.js
+          cmp client.js "$LEPTOSKIT_SITE_ROOT/pkg/plumb_app.js"
+          probe /assets/physics-worker.js worker.js
+          cmp worker.js "$LEPTOSKIT_SITE_ROOT/assets/physics-worker.js"
+          probe /_leptoskit/services/atlas/rpc/list_sources sources.json --json '{}'
+          jq -e 'any(.[]; .slug == "nasa-gibs")' sources.json
       - name: Build the extension
         run: |
           trap 'df -h /' EXIT

@@ -61,10 +61,14 @@ pub async fn feature_tile(
 	if address.z != FEATURE_ZOOM || address.x >= 1 << address.z || address.y >= 1 << address.z {
 		return Err("invalid feature tile address".to_owned());
 	}
-	let tx = db.begin().await.map_err(|err| err.to_string())?;
-	let result = resolve(&tx, address).await?;
-	tx.commit().await.map_err(|err| err.to_string())?;
-	result
+	let db = db.clone();
+	crate::tiles::run_tile_transaction(async move {
+		let tx = db.begin().await.map_err(|err| err.to_string())?;
+		let result = resolve(&tx, address).await?;
+		tx.commit().await.map_err(|err| err.to_string())?;
+		result
+	})
+	.await
 }
 
 async fn resolve(

@@ -132,9 +132,14 @@ fn HomeScreen(
 				if globe_ready {
 					let index = pins.len();
 					globe::add_pin(&mut map, &case.place);
+					// Keep the full subtitle in the card and accessible name.
+					let label = case
+						.title
+						.split_once(": ")
+						.map_or(case.title.as_str(), |(title, _)| title);
 					pins.push(MapPin(
 						globe::pin_id(index),
-						case.title.clone(),
+						label.to_owned(),
 						format!("Open {}", case.title),
 						case_verdict(&case),
 						open(case.slug.clone()),
@@ -158,11 +163,6 @@ fn HomeScreen(
 					ButtonKind::Secondary,
 					true,
 					move || offset.update(|current| *current = current.saturating_sub(50)),
-				));
-			}
-			if !offline {
-				rows.push(CatalogueNote(
-					"Search existing cases. Asking a new question needs an analyst.".into(),
 				));
 			}
 			rows.push(PaperSwitch());
@@ -235,6 +235,7 @@ mod tests {
 		)
 		.unwrap();
 		assert!(tester.get_by_text("1 not yet computed").is_ok());
+		assert!(tester.get_by_text("1 Can't tell").is_ok());
 		tester
 			.tap(&Finder::aria_role(
 				leptoskit::native::Role::Button,

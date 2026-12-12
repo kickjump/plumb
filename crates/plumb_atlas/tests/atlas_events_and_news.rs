@@ -310,6 +310,7 @@ async fn start_atlas_http(db: Db, cache_dir: &std::path::Path) -> SocketAddr {
 		Some("http://app.test"),
 		atlas_rt,
 		ServiceCallers::new(Anonymous),
+		leptoskit_rpc::server::Roles::ALL,
 	);
 	live.start().await.expect("live starts");
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

@@ -62,11 +62,6 @@ use leptoskit::auth::client::use_wallet_settings;
 use leptoskit::auth::client::wallet_apps;
 use leptoskit::auth::client::wallets;
 use leptoskit::db::Id;
-use leptoskit::leptos::prelude::Effect;
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::RwSignal;
-use leptoskit::leptos::prelude::Set;
 use leptoskit::native::Color;
 use leptoskit::native::PathData;
 use leptoskit::native::VectorPath;
@@ -80,11 +75,60 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
+use leptoskit::reactive::Effect;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::GetUntracked;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
 
 use super::devices::day;
 use super::sign_in::passkey_problem;
 use super::sign_in::provider_failure;
 use super::sign_in::sentence;
+use crate::ui::theme::Step;
+use crate::ui::theme::classes;
+use crate::ui::theme::color;
+
+pub(super) fn primary() -> String {
+	classes(&[
+		"min-h-11 rounded-xl px-4 py-3 font-semibold",
+		Step::Base.class(),
+		color::ACCENT.bg,
+		color::ON_ACCENT.text,
+		color::ACCENT_PRESSED.active_bg,
+	])
+}
+
+pub(super) fn secondary() -> String {
+	classes(&[
+		"min-h-11 rounded-xl border px-3 py-3 font-semibold",
+		Step::Sm.class(),
+		color::SURFACE.bg,
+		color::EDGE.border,
+		color::INK.text,
+		color::SURFACE_2.active_bg,
+	])
+}
+
+pub(super) fn danger() -> String {
+	classes(&[
+		"min-h-11 rounded-xl border px-3 py-3 font-semibold",
+		Step::Sm.class(),
+		color::BREAKS.border,
+		color::BREAKS.text,
+		color::BREAKS_WASH.active_bg,
+	])
+}
+
+pub(super) fn field() -> String {
+	classes(&[
+		"h-12 rounded-xl border px-3",
+		Step::Base.class(),
+		color::SURFACE.bg,
+		color::EDGE.border,
+		color::INK.text,
+	])
+}
 
 /// A change that asked for step-up, to try again once it's done.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,13 +280,22 @@ impl Security {
 	/// The whole screen.
 	pub fn screen(&self) -> Element {
 		let screen = View()
-			.class("w-full max-w-[640px] gap-4 p-6")
-			.child(Heading(1, "Security").class("text-2xl font-bold"))
-			.children(
-				self.notice
-					.get()
-					.map(|notice| Status(notice).class("text-sm text-emerald-300")),
-			);
+			.class(classes(&[
+				"w-full max-w-[640px] self-center gap-4 px-4 py-6",
+				color::PAPER.bg,
+			]))
+			.child(Heading(1, "Security").class(classes(&[
+				Step::X2l.class(),
+				"font-bold",
+				color::INK.text,
+			])))
+			.children(self.notice.get().map(|notice| {
+				Status(notice).class(classes(&[
+					Step::Sm.class(),
+					"font-semibold",
+					color::HOLDS.text,
+				]))
+			}));
 
 		if let Some(codes) = self.codes.get() {
 			return screen.child(self.recovery_codes(&codes));
@@ -256,8 +309,16 @@ impl Security {
 			Some(status) => status,
 			None => {
 				return screen.child(match self.status.error() {
-					Some(error) => Alert(sentence(&error.message)).class("text-sm text-rose-300"),
-					None => Status("Loading…").class("text-slate-300"),
+					Some(error) => {
+						Alert(sentence(&error.message)).class(classes(&[
+							Step::Sm.class(),
+							"font-medium",
+							color::BREAKS.text,
+						]))
+					}
+					None => {
+						Status("Loading…").class(classes(&[Step::Sm.class(), color::INK_2.text]))
+					}
 				});
 			}
 		};
@@ -287,18 +348,28 @@ impl Security {
 					"Your account must use two-step verification. Add a passkey or an \
 					 authenticator app to continue.",
 				)
-				.class("text-sm text-amber-300")
+				.class(classes(&[
+					Step::Sm.class(),
+					"font-medium",
+					color::STRAINED.text,
+				]))
 			}))
 			.child(self.passkeys())
-			.child(Heading(2, "Authenticator app").class("text-lg font-semibold"))
+			.child(Heading(2, "Authenticator app").class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])))
 			.child(authenticator)
 			.child(self.connected_accounts())
 			.child(self.wallets())
-			.children(
-				self.problem
-					.get()
-					.map(|problem| Alert(problem).class("text-sm text-rose-300")),
-			)
+			.children(self.problem.get().map(|problem| {
+				Alert(problem).class(classes(&[
+					Step::Sm.class(),
+					"font-medium",
+					color::BREAKS.text,
+				]))
+			}))
 	}
 
 	/// The account's passkeys, and adding one.
@@ -307,13 +378,17 @@ impl Security {
 		let adding = self.add_passkey.is_pending();
 		let mut list = View()
 			.class("gap-3")
-			.child(Heading(2, "Passkeys").class("text-lg font-semibold"))
+			.child(Heading(2, "Passkeys").class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])))
 			.child(
 				Text(
 					"A passkey signs you in with your fingerprint, face, or screen lock, and only \
 					 works on this site, so it can't be phished.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			);
 
 		for passkey in self.passkeys.data().unwrap_or_default() {
@@ -330,13 +405,22 @@ impl Security {
 
 			list = list.child(
 				View()
-					.class("flex-row items-center gap-3 rounded-lg bg-slate-800 p-3")
+					.class(classes(&[
+						"gap-3 rounded-2xl border p-4",
+						color::SURFACE.bg,
+						color::LINE.border,
+					]))
 					.child(
 						View()
-							.class("flex-1 gap-1")
-							.child(Text(passkey.name.clone()).class("font-semibold"))
+							.class("gap-1")
+							.child(Text(passkey.name.clone()).class(classes(&[
+								Step::Base.class(),
+								"font-semibold",
+								color::INK.text,
+							])))
 							.child(
-								Text(format!("{synced}. {used}.")).class("text-xs text-slate-400"),
+								Text(format!("{synced}. {used}."))
+									.class(classes(&[Step::Xs.class(), color::INK_3.text])),
 							),
 					)
 					.child(
@@ -344,7 +428,7 @@ impl Security {
 							.enabled(!self.remove_passkey.is_pending())
 							.aria_label(format!("Remove {}", passkey.name))
 							.on_press(move || this.run(Change::RemovePasskey(id)))
-							.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold"),
+							.class(danger()),
 					),
 			);
 		}
@@ -358,7 +442,7 @@ impl Security {
 			.enabled(!adding)
 			.aria_busy(adding)
 			.on_press(move || this.run(Change::AddPasskey))
-			.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+			.class(primary()),
 		)
 	}
 
@@ -369,7 +453,10 @@ impl Security {
 
 		View()
 			.class("gap-3")
-			.child(Status("No authenticator app is set up.").class("text-slate-300"))
+			.child(
+				Status("No authenticator app is set up.")
+					.class(classes(&[Step::Sm.class(), color::INK_2.text])),
+			)
 			.child(
 				Button(if busy {
 					"Starting…"
@@ -379,7 +466,7 @@ impl Security {
 				.enabled(!busy)
 				.aria_busy(busy)
 				.on_press(move || this.run(Change::Enroll))
-				.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+				.class(secondary()),
 			)
 	}
 
@@ -397,15 +484,24 @@ impl Security {
 					"Scan this code with your authenticator app, or add an account and enter the \
 					 key below it.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			)
 			.children(qr(&setup.uri))
 			.child(
 				Text(group(&setup.secret))
 					.aria_label("Setup key")
-					.class("rounded-lg bg-slate-800 p-3 text-lg font-semibold"),
+					.class(classes(&[
+						"rounded-xl p-3 font-semibold",
+						Step::Lg.class(),
+						color::SURFACE_2.bg,
+						color::INK.text,
+					])),
 			)
-			.child(Text("Code from the app").class("text-sm font-semibold"))
+			.child(Text("Code from the app").class(classes(&[
+				Step::Sm.class(),
+				"font-semibold",
+				color::INK.text,
+			])))
 			.child(
 				TextInput()
 					.id("security-totp-code")
@@ -414,7 +510,7 @@ impl Security {
 					.placeholder("123456")
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
-					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
+					.class(field()),
 			)
 			.child(
 				Button(if confirming {
@@ -425,7 +521,7 @@ impl Security {
 				.enabled(!confirming)
 				.aria_busy(confirming)
 				.on_press(move || this.turn_on())
-				.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+				.class(primary()),
 			)
 	}
 
@@ -446,21 +542,25 @@ impl Security {
 
 		View()
 			.class("gap-3")
-			.child(Status("An authenticator app is on.").class("text-emerald-300"))
-			.child(Text(left).class("text-sm text-slate-300"))
+			.child(Status("An authenticator app is on.").class(classes(&[
+				Step::Sm.class(),
+				"font-semibold",
+				color::HOLDS.text,
+			])))
+			.child(Text(left).class(classes(&[Step::Sm.class(), color::INK_2.text])))
 			.child(
 				Button("Make new recovery codes")
 					.enabled(!busy)
 					.aria_description("The old ones stop working")
 					.on_press(move || this.run(Change::Regenerate))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 			)
 			.child(
 				Button("Turn off the authenticator app")
 					.enabled(!busy)
 					.aria_description("Also signs out every other device")
 					.on_press(move || this.run(Change::Disable))
-					.class("rounded-lg bg-rose-600 px-4 py-3 font-semibold"),
+					.class(danger()),
 			)
 	}
 
@@ -476,7 +576,11 @@ impl Security {
 
 		let mut section = View()
 			.class("gap-3")
-			.child(Heading(2, "Connected accounts").class("text-lg font-semibold"));
+			.child(Heading(2, "Connected accounts").class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])));
 
 		for identity in &identities {
 			let id = identity.id;
@@ -487,19 +591,29 @@ impl Security {
 				.unwrap_or_default();
 			section = section.child(
 				View()
-					.class("flex-row items-center gap-3 rounded-lg bg-slate-800 p-3")
+					.class(classes(&[
+						"gap-3 rounded-2xl border p-4",
+						color::SURFACE.bg,
+						color::LINE.border,
+					]))
 					.child(
 						View()
-							.class("flex-1 gap-1")
-							.child(Text(identity.provider_name.clone()).class("font-semibold"))
-							.child(Text(who).class("text-xs text-slate-400")),
+							.class("gap-1")
+							.child(Text(identity.provider_name.clone()).class(classes(&[
+								Step::Base.class(),
+								"font-semibold",
+								color::INK.text,
+							])))
+							.child(
+								Text(who).class(classes(&[Step::Xs.class(), color::INK_3.text])),
+							),
 					)
 					.child(
 						Button("Disconnect")
 							.enabled(!self.unlink.is_pending())
 							.aria_label(format!("Disconnect {}", identity.provider_name))
 							.on_press(move || this.run(Change::Unlink(id)))
-							.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold"),
+							.class(danger()),
 					),
 			);
 		}
@@ -517,7 +631,7 @@ impl Security {
 				Button(format!("Connect {}", provider.name))
 					.enabled(!self.link.is_pending())
 					.on_press(move || this.run(Change::Link(id.clone())))
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 			);
 		}
 
@@ -577,21 +691,26 @@ impl Security {
 				})
 				.aria_description(detail.clone())
 				.on_press(move || this.mode.set(Some(choice)))
-				.class(if chosen {
-					"rounded-lg bg-indigo-500 px-4 py-3 font-semibold"
-				} else {
-					"rounded-lg bg-slate-700 px-4 py-3 font-semibold"
-				}),
+				.class(if chosen { primary() } else { secondary() }),
 			);
 
 			if chosen {
-				choices = choices.child(Text(detail).class("text-sm text-slate-300"));
+				choices = choices
+					.child(Text(detail).class(classes(&[Step::Sm.class(), color::INK_2.text])));
 			}
 		}
 
 		View()
-			.class("gap-3 rounded-lg bg-slate-800 p-4")
-			.child(Heading(2, title).class("text-lg font-semibold"))
+			.class(classes(&[
+				"gap-3 rounded-2xl border p-4",
+				color::SURFACE.bg,
+				color::LINE.border,
+			]))
+			.child(Heading(2, title).class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])))
 			.child(
 				Text(format!(
 					"It was created on {}. Merging moves its sign-in methods here ({}). This \
@@ -599,7 +718,7 @@ impl Security {
 					day(offer.created_at),
 					moves.join(", ")
 				))
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			)
 			.child(choices)
 			.children(needs_code.then(|| {
@@ -609,29 +728,31 @@ impl Security {
 					.placeholder("123456")
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
-					.class("h-11 rounded-lg px-3 bg-white text-slate-900")
+					.class(field())
 			}))
-			.children(
-				self.problem
-					.get()
-					.map(|problem| Alert(problem).class("text-sm text-rose-300")),
-			)
+			.children(self.problem.get().map(|problem| {
+				Alert(problem).class(classes(&[
+					Step::Sm.class(),
+					"font-medium",
+					color::BREAKS.text,
+				]))
+			}))
 			.child(
 				View()
-					.class("flex-row gap-3")
+					.class("gap-2")
 					.child(
 						Button("Cancel")
 							.on_press(move || {
 								this.problem.set(None);
 								this.cancel_merge.mutate(());
 							})
-							.class("flex-1 rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+							.class(secondary()),
 					)
 					.children(needs_passkey.then(|| {
 						Button("Use its passkey")
 							.enabled(!merging)
 							.on_press(move || this.merge_with(true))
-							.class("flex-1 rounded-lg bg-slate-700 px-4 py-3 font-semibold")
+							.class(secondary())
 					}))
 					.child(
 						Button(if merging {
@@ -642,7 +763,7 @@ impl Security {
 						.enabled(!merging)
 						.aria_busy(merging)
 						.on_press(move || this.merge_with(false))
-						.class("flex-1 rounded-lg bg-rose-600 px-4 py-3 font-semibold"),
+						.class(danger()),
 					),
 			)
 	}
@@ -673,14 +794,18 @@ impl Security {
 			|| self.unlink_wallet.is_pending();
 		let mut section = View()
 			.class("gap-3")
-			.child(Heading(2, "Wallets").class("text-lg font-semibold"))
+			.child(Heading(2, "Wallets").class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])))
 			.child(
 				Text(
 					"Link a Solana wallet to show it's yours. Your wallet asks you to sign a \
 					 message for this site; nothing is sent on-chain. Linked wallets are private \
 					 unless you show them.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			);
 
 		for wallet in &linked {
@@ -699,12 +824,23 @@ impl Security {
 			}
 
 			let mut row = View()
-				.class("flex-row items-center gap-3 rounded-lg bg-slate-800 p-3")
+				.class(classes(&[
+					"gap-3 rounded-2xl border p-4",
+					color::SURFACE.bg,
+					color::LINE.border,
+				]))
 				.child(
 					View()
-						.class("flex-1 gap-1")
-						.child(Text(name.clone()).class("font-semibold"))
-						.child(Text(details.join(" · ")).class("text-xs text-slate-400")),
+						.class("gap-1")
+						.child(Text(name.clone()).class(classes(&[
+							Step::Base.class(),
+							"font-semibold",
+							color::INK.text,
+						])))
+						.child(
+							Text(details.join(" · "))
+								.class(classes(&[Step::Xs.class(), color::INK_3.text])),
+						),
 				)
 				.child(
 					Button(if shown { "Hide" } else { "Show" })
@@ -721,7 +857,7 @@ impl Security {
 								is_public: Some(!shown),
 							});
 						})
-						.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold"),
+						.class(secondary()),
 				);
 
 			if settings.sign_in {
@@ -742,7 +878,7 @@ impl Security {
 						}
 					))
 					.on_press(move || this.run(Change::WalletSignIn(id, !signs_in)))
-					.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold"),
+					.class(secondary()),
 				);
 			}
 
@@ -752,7 +888,7 @@ impl Security {
 						.enabled(!busy)
 						.aria_label(format!("Unlink {name}"))
 						.on_press(move || this.run(Change::UnlinkWallet(id)))
-						.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold"),
+						.class(danger()),
 				),
 			);
 		}
@@ -761,7 +897,7 @@ impl Security {
 			(Some(apps), _) if apps.is_empty() => {
 				section.child(
 					Text("Install a Solana wallet, such as Phantom or Solflare, to link one here.")
-						.class("text-sm text-slate-400"),
+						.class(classes(&[Step::Sm.class(), color::INK_3.text])),
 				)
 			}
 
@@ -777,7 +913,7 @@ impl Security {
 						.enabled(!busy)
 						.aria_busy(self.link_wallet.is_pending())
 						.on_press(move || this.run(Change::LinkWallet(name.clone())))
-						.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+						.class(primary()),
 					);
 				}
 
@@ -786,7 +922,7 @@ impl Security {
 			(None, Some(_)) => {
 				section.child(
 					Text("Linking a wallet works in the browser for now.")
-						.class("text-sm text-slate-400"),
+						.class(classes(&[Step::Sm.class(), color::INK_3.text])),
 				)
 			}
 			(None, None) => section,
@@ -796,10 +932,14 @@ impl Security {
 	/// New recovery codes, shown once.
 	fn recovery_codes(&self, codes: &[String]) -> Element {
 		let shown = self.codes;
-		let mut list = View().class("gap-1 rounded-lg bg-slate-800 p-3");
+		let mut list = View().class(classes(&["gap-2 rounded-xl p-4", color::SURFACE_2.bg]));
 
 		for code in codes {
-			list = list.child(Text(code.clone()).class("text-lg font-semibold"));
+			list = list.child(Text(code.clone()).class(classes(&[
+				Step::Lg.class(),
+				"font-semibold",
+				color::INK.text,
+			])));
 		}
 
 		View()
@@ -810,13 +950,13 @@ impl Security {
 					 one signs you in once if you lose your phone or passkey. You won't see them \
 					 again.",
 				)
-				.class("text-sm text-slate-300"),
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
 			)
 			.child(list)
 			.child(
 				Button("I've saved them")
 					.on_press(move || shown.set(None))
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 	}
 
@@ -826,16 +966,17 @@ impl Security {
 		let this = *self;
 		let code = self.code;
 		let checking = self.step_up.is_pending() || self.step_up_passkey.is_pending();
-		let mut confirm = View()
-			.class("gap-3")
-			.child(Status("Confirm it's you before this change.").class("text-sm text-slate-300"));
+		let mut confirm = View().class("gap-3").child(
+			Status("Confirm it's you before this change.")
+				.class(classes(&[Step::Sm.class(), color::INK_2.text])),
+		);
 
 		if status.passkeys > 0 {
 			confirm = confirm.child(
 				Button("Use a passkey")
 					.enabled(!checking)
 					.on_press(move || this.confirm_with_passkey())
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			);
 		}
 
@@ -849,7 +990,7 @@ impl Security {
 						.placeholder("123456")
 						.value(code.get_untracked())
 						.on_change(move |text| code.set(text.to_owned()))
-						.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
+						.class(field()),
 				)
 				.child(
 					Button(if checking {
@@ -860,20 +1001,26 @@ impl Security {
 					.enabled(!checking)
 					.aria_busy(checking)
 					.on_press(move || this.confirm_step_up())
-					.class("rounded-lg bg-slate-700 px-4 py-3 font-semibold"),
+					.class(secondary()),
 				);
 		}
 
 		confirm
-			.children(
-				self.problem
-					.get()
-					.map(|problem| Alert(problem).class("text-sm text-rose-300")),
-			)
+			.children(self.problem.get().map(|problem| {
+				Alert(problem).class(classes(&[
+					Step::Sm.class(),
+					"font-medium",
+					color::BREAKS.text,
+				]))
+			}))
 			.child(
 				Button("Cancel")
 					.on_press(move || this.cancel())
-					.class("rounded-lg px-4 py-2 text-sm text-indigo-300"),
+					.class(classes(&[
+						"min-h-11 rounded-xl px-4 py-3 font-semibold",
+						Step::Sm.class(),
+						color::INK_2.text,
+					])),
 			)
 	}
 
@@ -884,8 +1031,9 @@ impl Security {
 		View()
 			.class("gap-3")
 			.child(
-				Alert("For your security, sign in again before you change this.")
-					.class("text-sm text-amber-300"),
+				Alert("For your security, sign in again before you change this.").class(classes(
+					&[Step::Sm.class(), "font-medium", color::STRAINED.text],
+				)),
 			)
 			.child(
 				Button("Sign out to sign in again")
@@ -896,7 +1044,7 @@ impl Security {
 							MutateCallbacks::new().on_success(move |_| reauthenticate.set(false)),
 						);
 					})
-					.class("rounded-lg bg-indigo-500 px-4 py-3 font-semibold"),
+					.class(primary()),
 			)
 	}
 

@@ -7,6 +7,7 @@ use leptoskit::auth::Keys;
 use leptoskit::auth::Mailbox;
 use leptoskit::db::Connection;
 use leptoskit::db::Json as DbJson;
+use leptoskit::db::MigrationError;
 use leptoskit::db::Statement;
 use leptoskit::server::axum::body::Body;
 use leptoskit::server::axum::http::Method;
@@ -795,7 +796,29 @@ async fn paid_recordings_guard_the_database_rollback() {
 		.await;
 	let quote = server.quote(SLUG, &token).await;
 	server.confirm(SLUG, &token, &quote, 200).await;
-	assert!(server.db.rollback(plumb_db::MIGRATIONS, 1).await.is_err());
+	let steps = plumb_db::MIGRATIONS
+		.iter()
+		.rev()
+		.position(|migration| migration.name.ends_with("_walkthrough_narration"))
+		.unwrap()
+		+ 1;
+	let error = server
+		.db
+		.rollback(plumb_db::MIGRATIONS, steps)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(
+			&error,
+			MigrationError::Failed {
+				source: DbError::Check { constraint: Some(name), .. },
+				..
+			} if name == "back_up_paid_walkthrough_audio"
+		),
+		"{error:#?}"
+	);
+	// Restore the newer auth tables before using the original session again.
+	server.db.migrate(plumb_db::MIGRATIONS).await.unwrap();
 	assert!(
 		server
 			.clips(SLUG, Some(&token))

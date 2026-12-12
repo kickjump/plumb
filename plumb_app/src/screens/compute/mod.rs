@@ -51,7 +51,7 @@ pub(super) fn background(future: impl Future<Output = ()> + 'static) -> Task {
 	native_task(future, |work| {
 		// Screen builds queue work for the next poll. The guest's spawn runs
 		// immediately, which can try to render while that build is in progress.
-		leptoskit::leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			let _ = work.await;
 		});
 	})
@@ -97,7 +97,7 @@ pub(super) fn evaluate(
 		not(feature = "native")
 	))]
 	{
-		leptoskit::leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			let finding = web::run(instrument, &inputs).await;
 			finish(inputs, finding);
 		});
@@ -143,7 +143,7 @@ pub(super) fn search(
 		not(feature = "native")
 	))]
 	{
-		leptoskit::leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			if current() {
 				finish(web::search(&request).await);
 			}
@@ -222,7 +222,7 @@ pub(super) mod samples {
 		return background(future);
 		#[cfg(not(feature = "native"))]
 		{
-			leptoskit::leptos::task::spawn_local(future);
+			leptoskit::reactive::spawn_local(future);
 			Task::default()
 		}
 	}

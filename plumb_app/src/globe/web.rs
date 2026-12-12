@@ -7,13 +7,12 @@ use std::rc::Rc;
 
 use futures::future::AbortHandle;
 use futures::future::Abortable;
-use leptos::prelude::LocalStorage;
-use leptos::prelude::Set;
-use leptos::prelude::StoredValue;
-use leptos::prelude::UpdateValue;
-use leptos::prelude::WithUntracked;
-use leptos::prelude::WithValue;
-use leptos::prelude::on_cleanup;
+use leptoskit::reactive::Set;
+use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::UpdateValue;
+use leptoskit::reactive::WithUntracked;
+use leptoskit::reactive::WithValue;
+use leptoskit::reactive::on_cleanup;
 use plumb_globe::Camera;
 use plumb_globe::Dash;
 use plumb_globe::Dot;
@@ -156,7 +155,7 @@ extern "C" {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Renderer(StoredValue<Option<Session>, LocalStorage>);
+pub(super) struct Renderer(StoredValue<Option<send_wrapper::SendWrapper<Session>>>);
 
 struct Session {
 	_host_taps: TapListener,
@@ -187,7 +186,7 @@ struct Reveal {
 
 impl Renderer {
 	pub(super) fn new() -> Self {
-		Self(StoredValue::new_local(None))
+		Self(StoredValue::new(None))
 	}
 
 	fn with(self, draw: impl FnOnce(&Session)) {
@@ -807,7 +806,7 @@ async fn start(globe: GlobeHandle) {
 		}
 	};
 	renderer.0.update_value(|session| {
-		*session = Some(Session {
+		*session = Some(send_wrapper::SendWrapper::new(Session {
 			_host_taps: taps,
 			_resize: ResizeListener::new(renderer, globe),
 			host: Rc::clone(&host),
@@ -818,7 +817,7 @@ async fn start(globe: GlobeHandle) {
 			approach: Cell::default(),
 			readout: RefCell::default(),
 			ground_mark: Cell::default(),
-		})
+		}))
 	});
 	globe.availability.set(Availability::Ready);
 

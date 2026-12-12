@@ -148,7 +148,7 @@ fn inner(head: Option<Element>, body: Element, head_top: &str) -> Vec<Element> {
 	}
 	parts.push(
 		ScrollView()
-			.class("flex-1")
+			.class("flex-1 min-h-0")
 			.test_id("surface-body")
 			.child(body),
 	);
@@ -269,7 +269,7 @@ fn home_panel(content: SurfaceContent, extra: &str) -> Element {
 		.test_id("panel")
 		.child(
 			View()
-				.class("flex-row items-center gap-3 pb-4")
+				.class("flex-row items-center gap-3 pb-3")
 				.child(
 					View()
 						.class("relative h-11 w-11 justify-center items-center")
@@ -282,12 +282,12 @@ fn home_panel(content: SurfaceContent, extra: &str) -> Element {
 						))
 						.child(PlumbBob(Verdict::CantTell, 27, None)),
 				)
-				.child(lettering::lettering("Plumb".into(), 38, color::ON_GLOBE)),
+				.child(lettering::lettering("Plumb".into(), 32, color::ON_GLOBE)),
 		)
 		.children(content.omnibox)
 		.child(
 			ScrollView()
-				.class("flex-1")
+				.class("flex-1 min-h-0")
 				.test_id("surface-body")
 				.child(content.body),
 		)

@@ -4,9 +4,8 @@ use leptoskit::prelude::*;
 use plumb_engine::Verdict;
 use plumb_shared::case::EventTime;
 use plumb_shared::records::CaseSummary;
+use plumb_shared::records::VerdictCounts;
 
-use super::bob::Lean;
-use super::bob::PlumbBob;
 use super::claim_row::ClaimRowSkeleton;
 use super::controls::ActionButton;
 use super::controls::ButtonKind;
@@ -75,20 +74,14 @@ pub fn Title(text: String) -> Element {
 
 #[component]
 pub fn ClaimTitle(text: String) -> Element {
-	// One native heading avoids assembling two sets of outlines for long claims.
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
-	return Text(text)
+	Text(text)
 		.role(leptoskit::native::Role::Heading)
 		.aria_level(1)
 		.class(classes(&[
-			"text-lg min-[760px]:text-xl",
+			"text-base leading-6 min-[760px]:text-lg",
 			Weight::Semibold.class(),
 			Tone::Ink.class(),
-		]));
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
-	View()
-		.child(lettering::heading(text.clone(), 17, 1).class("min-[760px]:hidden"))
-		.child(lettering::heading(text, 23, 1).class("hidden min-[760px]:flex"))
+		]))
 }
 
 #[component]
@@ -143,12 +136,29 @@ pub fn Problem(message: String, retry: impl Fn() + Send + Sync + 'static) -> Ele
 }
 
 #[component]
-pub fn BobStrip(verdicts: Vec<Verdict>) -> Element {
-	View().class("flex-row flex-wrap items-center").children(
-		verdicts
-			.into_iter()
-			.map(|verdict| PlumbBob(verdict, 24, None)),
-	)
+pub fn VerdictSummary(counts: VerdictCounts, uncomputed: usize) -> Element {
+	let totals = [
+		(Verdict::Holds, counts.holds),
+		(Verdict::Strained, counts.strained),
+		(Verdict::Breaks, counts.breaks),
+		(Verdict::CantTell, counts.cant_tell),
+	];
+	View()
+		.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+		.children(
+			totals
+				.into_iter()
+				.filter(|(_, count)| *count > 0)
+				.map(|(verdict, count)| {
+					let look = verdict::style(verdict);
+					Text(format!("{count} {}", look.word)).class(classes(&[
+						Step::Sm.class(),
+						Weight::Semibold.class(),
+						look.tone.class(),
+					]))
+				}),
+		)
+		.children((uncomputed > 0).then(|| Caption(format!("{uncomputed} not yet computed"))))
 }
 
 #[component]
@@ -157,30 +167,44 @@ pub fn CaseCard(
 	uncomputed: usize,
 	open: impl Fn() + Send + Sync + 'static,
 ) -> Element {
-	let counts = case.verdicts;
-	let verdicts = [
-		(Verdict::Holds, counts.holds),
-		(Verdict::Strained, counts.strained),
-		(Verdict::Breaks, counts.breaks),
-		(Verdict::CantTell, counts.cant_tell),
-	]
-	.into_iter()
-	.flat_map(|(verdict, count)| std::iter::repeat_n(verdict, count as usize))
-	.collect();
-	let seed = ink::seed(&case.slug);
+	let mut location = case.place.label;
+	if let Some(time) = case.time {
+		use std::fmt::Write as _;
+		let _ = write!(location, " · {}", time.start.format("%d %b %Y"));
+	}
 	Pressable(case.title.clone())
+		.test_id("case-card")
 		.class(classes(&[
-			"relative gap-2 p-3",
+			"relative gap-3 p-4",
+			Radius::Lg.class(),
 			color::SURFACE.bg,
 			color::SURFACE_2.active_bg,
 		]))
 		.on_press(open)
-		.child(ink::frame(400.0, 100.0, ink::NOTE, seed, None))
-		.child(lettering::lettering(case.title, 25, color::INK))
+		.child(ink::frame(
+			400.0,
+			100.0,
+			ink::NOTE,
+			ink::seed(&case.slug),
+			None,
+		))
+		.child(
+			View()
+				.class("flex-row items-center gap-2")
+				.child(View().class("flex-1 min-w-0").child(lettering::lettering(
+					case.title,
+					21,
+					color::INK,
+				)))
+				.child(Icon(Glyph::Chevron, 20, Tone::Ink2)),
+		)
+		.child(Caption(location))
 		.child(CopyText(case.summary))
-		.child(Caption(case.place.label))
-		.child(BobStrip(verdicts))
-		.children((uncomputed > 0).then(|| Caption(format!("{uncomputed} not yet computed"))))
+		.child(VerdictSummary(case.verdicts, uncomputed))
+		.children(
+			case.illustrative
+				.then(|| Caption("Sample data, illustrative".into())),
+		)
 }
 
 #[component]
@@ -643,25 +667,6 @@ mod ground_photo_tests {
 }
 
 #[component]
-pub fn BobRod(findings: Vec<(Option<Verdict>, Option<Lean>)>) -> Element {
-	View().class("gap-1").child(ink::rod(493, 270.0)).child(
-		View()
-			.class("flex-row flex-wrap gap-x-2 gap-y-1")
-			.children(findings.into_iter().map(|(verdict, lean)| {
-				verdict.map_or_else(
-					|| Caption("Not yet computed".into()),
-					|verdict| {
-						View()
-							.class("items-center")
-							.child(PlumbBob(verdict, 32, lean))
-							.child(verdict::verdict_chip(verdict, false, false))
-					},
-				)
-			})),
-	)
-}
-
-#[component]
 pub fn CatalogueNote(text: String) -> Element {
 	View()
 		.class(classes(&["px-3 py-2", color::SURFACE.bg]))
@@ -672,10 +677,11 @@ pub fn CatalogueNote(text: String) -> Element {
 pub fn PaperSwitch() -> Element {
 	use super::theme::Mode;
 	let (label, next) = match Mode::current() {
-		Mode::Paper => ("Use dark paper", Mode::Night),
-		Mode::Night => ("Use light paper", Mode::Paper),
+		Mode::Paper => ("Use dark theme", Mode::Night),
+		Mode::Night => ("Use light theme", Mode::Paper),
 	};
 	ActionButton(label.into(), ButtonKind::Secondary, true, move || {
 		next.apply()
 	})
+	.test_id("theme-switch")
 }

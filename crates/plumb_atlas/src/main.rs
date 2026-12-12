@@ -9,7 +9,7 @@ use leptoskit_axum::axum::Router;
 use leptoskit_axum::service::ServiceEnv;
 use leptoskit_db::Db;
 use leptoskit_db::PoolOptions;
-use leptoskit_rpc::server::Jobs;
+use leptoskit_rpc::server::Roles;
 use plumb_atlas::MIGRATIONS;
 use plumb_atlas::SERVICE;
 use plumb_atlas::ingest::AtlasRuntime;
@@ -37,16 +37,12 @@ async fn run(env: ServiceEnv) -> Result<Router, Error> {
 	seed_builtin_sources(&db).await?;
 	let runtime = AtlasRuntime::new_default()?;
 
-	let (router, live) = plumb_atlas::routes(db.clone(), env.public_origin(), runtime.clone());
+	let (router, live) =
+		plumb_atlas::routes(db.clone(), env.public_origin(), runtime.clone(), Roles::ALL);
 	live.start().await?;
 
 	// Keep background ingestion workers alive for the service's lifetime.
-	let jobs = Jobs::new(db)
-		.service(Some(SERVICE))
-		.workers(2)
-		.queue("ingest", 2)
-		.state(runtime)
-		.start();
+	let jobs = plumb_atlas::jobs(db, runtime).start();
 	std::mem::forget(jobs);
 
 	Ok(router)

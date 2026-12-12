@@ -13,7 +13,12 @@ use leptoskit::prelude::Element;
 pub fn main(_surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
 	let navigation = crate::routes::Navigation::new(crate::routes::Route::Home);
 
-	move || navigation.render()
+	crate::browser_view(move || {
+		if crate::auth::current().is_none() {
+			crate::provide();
+		}
+		navigation.render()
+	})
 }
 
 /// Registers the worker's handlers. Any surface can ask it something with

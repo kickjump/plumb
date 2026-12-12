@@ -9,13 +9,9 @@ use std::sync::Arc;
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use leptoskit_skribble::ButtonVariant;
-use leptoskit_skribble::WiredButton;
-use leptoskit_skribble::WiredDivider;
 
 use super::icon::Glyph;
 use super::icon::Icon;
-use super::ink;
 use super::theme::Radius;
 use super::theme::Step;
 use super::theme::Timing;
@@ -26,7 +22,7 @@ use super::theme::color;
 /// Which button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-	/// The main action: an ink fill. One per surface.
+	/// The main action: an amber fill. One per surface.
 	Primary,
 	/// Any other action: a surface fill and an `edge` outline.
 	Secondary,
@@ -36,7 +32,7 @@ pub enum ButtonKind {
 
 /// A button: 44 px tall at least, 12 px radius, the label in `base`/600.
 ///
-/// Pressing dims it. Chain `.class("flex-1")` to share a row, and `.test_id(…)` to find it.
+/// Pressing changes the fill. Chain `.class("flex-1")` to share a row, and `.test_id(…)` to find it.
 #[component]
 pub fn ActionButton(
 	label: String,
@@ -44,20 +40,37 @@ pub fn ActionButton(
 	enabled: bool,
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
-	let variant = if kind == ButtonKind::Primary {
-		ButtonVariant::Primary
-	} else {
-		ButtonVariant::Secondary
+	let (fill, edge, text, pressed) = match kind {
+		ButtonKind::Primary => {
+			(
+				color::ACCENT,
+				color::ACCENT,
+				color::ON_ACCENT,
+				color::ACCENT_PRESSED,
+			)
+		}
+		ButtonKind::Secondary => (color::SURFACE, color::EDGE, color::INK, color::SURFACE_2),
+		ButtonKind::Quiet => (color::SURFACE, color::LINE, color::INK_2, color::SURFACE_2),
 	};
-	WiredButton::builder()
-		.seed(ink::seed(&label))
-		.label(label)
-		.variant(variant)
-		.disabled(!enabled)
-		.theme(ink::THEME)
+	Pressable(label.clone())
+		.class(classes(&[
+			"self-start min-h-11 items-center justify-center border rounded-xl px-4 py-2",
+			fill.bg,
+			edge.border,
+			if enabled {
+				pressed.active_bg
+			} else {
+				"opacity-50"
+			},
+			Timing::Press.class(),
+		]))
+		.enabled(enabled)
 		.on_press(on_press)
-		.build()
-		.class(Timing::Press.class())
+		.child(Text(label).class(classes(&[
+			Step::Base.class(),
+			"font-semibold text-center",
+			text.text,
+		])))
 }
 
 /// A 44 × 44 round button that holds one icon, such as back, close or share.
@@ -74,7 +87,7 @@ pub fn IconButton(
 		.child(Icon(glyph, 24, tone))
 }
 
-/// A pill: 36 px tall inside a 44 px pressable. Selected pills are ink; the rest are surface.
+/// A pill: 36 px tall inside a 44 px pressable. Selected pills are amber; the rest are surface.
 ///
 /// A pill on its own is a toggle button. Use [`PillGroup`] for a set of which exactly one is on.
 #[component]
@@ -86,22 +99,23 @@ pub fn Pill(label: String, selected: bool, on_press: impl Fn() + Send + Sync + '
 
 /// The pressable and the pill inside it, before any role or handler.
 fn pill_pressable(name: &str, shown: &str, selected: bool) -> Element {
-	let fill = if selected {
-		color::SURFACE_2
+	let (fill, edge, text) = if selected {
+		(color::ACCENT, color::ACCENT, color::ON_ACCENT)
 	} else {
-		color::SURFACE
+		(color::SURFACE, color::LINE, color::INK_2)
 	};
 	Pressable(name).class("justify-center min-h-11").child(
 		View()
-			.class("relative flex-row items-center h-9 px-3")
-			.child(ink::frame(
-				92.0,
-				36.0,
-				ink::CONTROL,
-				ink::seed(name),
-				Some(ink::tone(fill)),
-			))
-			.child(Text(shown).class(classes(&[Step::Sm.class(), Tone::Ink.class()]))),
+			.class(classes(&[
+				"flex-row items-center h-9 px-3 rounded-[18px] border",
+				fill.bg,
+				edge.border,
+			]))
+			.child(Text(shown).class(classes(&[
+				Step::Sm.class(),
+				"font-semibold text-center",
+				text.text,
+			]))),
 	)
 }
 
@@ -177,14 +191,10 @@ pub fn PillGroup(
 /// A 1 px rule in `line`. `inset` indents it from the left, to line up with text.
 #[component]
 pub fn Divider(inset: u32) -> Element {
-	WiredDivider::builder()
-		.seed(i64::from(inset) + 1)
-		.theme(leptoskit_skribble::Theme {
-			stroke_width: ink::NOTE,
-			..ink::THEME
-		})
-		.build()
-		.class(format!("ml-[{inset}px]"))
+	View()
+		.class(format!("ml-[{inset}px] h-3 justify-center"))
+		.aria_hidden(true)
+		.child(View().class(classes(&["h-[1px]", color::LINE.bg])))
 }
 
 /// A placeholder bar for content that is loading: `surface-2`, rounded, `width_percent` of its

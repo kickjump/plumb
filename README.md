@@ -89,7 +89,7 @@ return a continuation offset when another page is available.
 
 Cases link to `/case?slug=…` and claims link to `/claim?slug=…&claim=…`. The web app runs dial evaluations and break-point searches in the same worker. Each search holds the other dials fixed. Native and extension guests offer manual adjustments and the documented Limit edge. Full searches are available in the web app.
 
-The interface uses LeptosKit Skribble for paper surfaces, controls, and the chart specimen in `/kit`. Plumb composes the same ink primitives for its bob, stamps, ruler, and globe labels. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried. Choose light or dark paper on the home screen.
+Plumb opens in dark mode and also offers a light theme. The ruler marks settings the engine has evaluated with the other dials fixed. The web worker reports samples in batches, and unmarked settings remain unknown. The reported finding stays visible while a push is tried.
 
 Choose **Open walkthrough** on a case that has one. It opens paused. Stops show their citations. Plumb inserts contrary evidence from the case’s current matrix after any stop that presents an explanation. A forward jump pauses at the first unread insert. Links such as `/walkthrough?slug=starship-flight-15&stop=booster-loss` open directly at a paused stop. Playback uses captions today. Native apps show the same stops and controls over the placeholder.
 
@@ -311,13 +311,72 @@ cargo xtask lk -- dev --platform web
 
 Open `/sign-in` for the email form. The debug server captures codes at `/_leptoskit/mail`. To serve a release locally, set `AUTH_SMTP_URL` and `AUTH_MAIL_FROM` and run `monosecret run -- cargo xtask lk -- serve`. For a local SMTP catcher, use values such as `smtp://127.0.0.1:1025` and `plumb@example.test`. The server applies migrations to `plumb.sqlite3` by default. Tests and CI use no secrets.
 
+### Deploy to LeptosKit Cloud
+
+Production runs one always-on `plumb-server` replica. Cloud supplies `PORT`
+(3000 by default), `LEPTOSKIT_PUBLIC_ORIGIN` for sign-in and live queries,
+and `DATABASE_URL=sqlite:///data/app.db`. Atlas uses `/data/atlas.sqlite3`.
+Both databases share the 1 GiB volume. Keep room for SQLite journals, monitor
+tile and audio growth, and back up both databases before upgrading. A release
+stops the old replica before starting the new one.
+
+Start in a clean checkout. Cloud packs untracked files too, so review
+`.leptoskitignore` when adding build inputs. The worker builds the root
+`Dockerfile` with the workspace toolchain and pinned CLI. It downloads and
+verifies the globe sources with `cargo xtask assets` before building the web
+release. The runtime needs a writable `/data` for UID 65532 and a writable
+`/tmp` for disposable Atlas responses. Local databases and collected map
+data stay out of the upload.
+
+Use the pinned CLI to sign in and confirm the target account. The default
+is the personal organization and the `production` environment. For a team,
+pass the same `--org` slug to each project, secret and deployment command.
+Create the project once with `cargo xtask lk -- cloud project create plumb`
+if it does not already exist.
+
+```bash
+cargo xtask lk -- cloud login
+cargo xtask lk -- cloud whoami
+cargo xtask lk -- cloud project show
+```
+
+Configure a stable production key ring, SMTP URL and verified sender in
+Monosecret. Resolve them together and set the corresponding Cloud secrets.
+Use a separate key ring for development. Narration additionally needs
+`ELEVENLABS_API_KEY` if enabled.
+
+```bash
+lk="${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/$(cargo xtask lk --revision)/bin/lk"
+msr --reason "Configure Plumb production sign-in" bash -es -- "$lk" <<'SH'
+  : "${AUTH_ENCRYPTION_KEYS:?}" "${AUTH_SMTP_URL:?}" "${AUTH_MAIL_FROM:?}"
+  for name in AUTH_ENCRYPTION_KEYS AUTH_SMTP_URL AUTH_MAIL_FROM; do
+    "$1" cloud secret set "$name" --from-env "$name"
+  done
+SH
+```
+
+Secrets take effect on the next deployment. Review the plan, then deploy
+without including the local machine name. Check the URL and readiness
+reported by Cloud. The worker probes `/readyz` and `/healthz`.
+
+```bash
+cargo xtask lk -- cloud estimate
+HOSTNAME='' cargo xtask lk -- cloud deploy
+cargo xtask lk -- cloud status
+```
+
 ### Updating LeptosKit
 
 Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates the git declarations in `Cargo.toml` and refreshes `Cargo.lock` together. All host and app manifests inherit those declarations. `cargo xtask lk --revision` prints the revision used by the wrapper and CI. The next SDK invocation installs that CLI into `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<rev>/`.
 
-### Atlas service
+### Atlas
 
-`crates/plumb_atlas` is declared as the `atlas` LeptosKit service in `leptoskit.toml` (`/_leptoskit/services/atlas`, port 3101) with its own SQLite database (`.leptoskit/services/atlas/atlas.sqlite3`), spatial R*Tree indexes, background ingestion jobs, and HTTP tile endpoints.
+`plumb-server` mounts `crates/plumb_atlas` at `/_leptoskit/services/atlas`
+on the same port as the app. It migrates a separate SQLite database and
+seeds the source catalogue at startup. Local development and
+`cargo xtask atlas` share `.leptoskit/services/atlas/atlas.sqlite3`. A fresh
+Cloud volume has no local surveys or photographs. The browser can request
+GIBS imagery on demand. Collect other datasets against the intended database.
 
 - **Source catalogue & coverage ledger:** `atlas_sources` records each dataset's publisher, licence, attribution, and terms; `atlas_coverage` records which bounding boxes and date spans have been collected.
 - **Versioned features through time:** `atlas_features` stores buildings (with parsed heights and levels), roads, railways, barriers, water, land use, and named places with half-open validity intervals `[valid_from, valid_to)` and an explicit `interval_meaning` (`record_edit`, `observed_existence`, or `authoritative_effective`) so OSM edit dates are never confused with physical construction dates.
@@ -345,7 +404,7 @@ cargo xtask atlas export --bbox -97.20,25.95,-97.12,26.03 --as-of 2019-01-01 --o
 
 The October example uses the explicit UTC end timestamp from the recorded request. A date-only end includes the entire UTC day through `23:59:59.999Z`.
 
-Run `cargo xtask atlas collect-cases` before starting the web app with the
+Run `cargo xtask atlas collect-cases` locally to prewarm imagery for the
 bundled cases. It reads the dated places in `cases/`, prewarms daily NASA
 GIBS tiles, collects Copernicus terrain and OpenStreetMap history, and
 looks for Sentinel-2 cut-outs around the recorded dates. Sentinel-2
@@ -444,6 +503,12 @@ refreshes recent imagery and bounds the size of individual responses, concurrent
 requests, and total stored imagery.
 
 ### Native hosts
+
+For a native release, set `PLUMB_SERVER_URL` to the HTTPS origin reported
+by `cargo xtask lk -- cloud status` before building the app. The Wasm guest
+and the host HTTP plugin use that same origin. Without it, development
+builds connect to `http://localhost:3000` or `http://10.0.2.2:3000` on the
+Android emulator. Browser builds use the page's origin.
 
 `io.github.ifiokjr.plumb` is a placeholder package ID. Update it in `leptoskit.toml` and the Apple and Android host files when choosing the permanent ID. To restore the ignored Gradle wrapper JAR from the pinned CLI on a fresh checkout:
 

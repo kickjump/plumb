@@ -120,7 +120,16 @@ impl AtlasRuntime {
 	///
 	/// Returns an error if the HTTP client or cache directory cannot be initialized.
 	pub fn new_default() -> Result<Self, String> {
-		let http = PoliteHttpClient::with_defaults().map_err(|e| e.to_string())?;
+		Self::with_cache_dir(crate::http_client::default_cache_dir().map_err(|e| e.to_string())?)
+	}
+
+	/// Uses the usual endpoints and rate limits with an explicit writable cache.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the HTTP client cannot be initialized.
+	pub fn with_cache_dir(cache_dir: std::path::PathBuf) -> Result<Self, String> {
+		let http = PoliteHttpClient::with_cache_dir(cache_dir).map_err(|e| e.to_string())?;
 		Ok(Self {
 			http,
 			overpass_url: std::env::var("PLUMB_ATLAS_OVERPASS_URL")
@@ -875,7 +884,8 @@ pub async fn fetch_or_get_gibs_tile(
 		});
 	}
 
-	check_gibs_cache_budget(db, runtime.gibs_cache, stored).await?;
+	let reserve = check_gibs_cache_budget(db.clone(), runtime.gibs_cache, stored);
+	crate::tiles::run_tile_transaction(reserve).await?;
 
 	let url = gibs_upstream_url(&runtime.gibs_base_url, spec, &canonical_date, z, row, col);
 	let response = runtime
@@ -957,7 +967,7 @@ struct EvictionCandidate {
 /// a burst of misses cannot push the cache past its cap. A full cache is only refused when
 /// nothing is left to evict, which means the budget is smaller than that reserve.
 async fn check_gibs_cache_budget(
-	db: &Db,
+	db: Db,
 	budget: GibsCacheBudget,
 	stored: bool,
 ) -> Result<(), String> {

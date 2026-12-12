@@ -431,9 +431,7 @@ pub(super) fn physics_claim(
 	);
 	let current = run.finding.as_ref().unwrap_or(baseline);
 	let current_inputs = play.inputs();
-	let mut headline = View()
-		.class("gap-2")
-		.child(ClaimTitle(claim.statement.clone()));
+	let mut headline = View().class("gap-2");
 	if globe::ready() && run.finding.is_ok() {
 		if run.inputs != check.inputs {
 			globe::add_reported_paths(map, baseline);
@@ -524,7 +522,9 @@ pub(super) fn physics_claim(
 	if let Some(message) = save_state.message {
 		headline = headline.child(Status(message));
 	}
-	let mut body = View();
+	let mut body = View()
+		.class("gap-2 pt-3")
+		.child(ClaimTitle(claim.statement.clone()).class("px-4"));
 	if !dials.is_empty() {
 		// The interpreter builds hidden children too. Mount only the selected
 		// dial there so switching dials keeps each guest turn bounded.
@@ -867,7 +867,7 @@ fn spawn(task: impl Future<Output = ()> + 'static) {
 	#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
 	leptoskit::guest::spawn(task);
 	#[cfg(not(all(target_arch = "wasm32", feature = "native", not(feature = "web"))))]
-	leptoskit::leptos::task::spawn_local(task);
+	leptoskit::reactive::spawn_local(task);
 }
 
 #[cfg(test)]

@@ -101,7 +101,7 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		))
 		.child(
 			View()
-				.class("flex-1 gap-1")
+				.class("flex-1 min-w-0 gap-2")
 				.child(Text(model.title.clone()).class(classes(&[
 					Step::Base.class(),
 					Weight::Semibold.class(),
@@ -117,7 +117,7 @@ pub fn ClaimRow(model: ClaimRowModel, on_press: impl Fn() + Send + Sync + 'stati
 		)
 		.child(
 			View()
-				.class("items-end gap-1.5")
+				.class("items-end gap-1.5 shrink-0")
 				.child(model.verdict.map_or_else(
 					|| {
 						Text("Not yet computed")

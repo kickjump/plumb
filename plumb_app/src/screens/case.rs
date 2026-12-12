@@ -16,7 +16,6 @@ use crate::routes::ClaimRoute;
 use crate::routes::Navigation;
 use crate::routes::Route;
 use crate::routes::WalkthroughRoute;
-use crate::ui::bob::Lean;
 use crate::ui::bob::PlumbBob;
 use crate::ui::claim_row::ClaimRow;
 use crate::ui::claim_row::ClaimRowModel;
@@ -27,7 +26,6 @@ use crate::ui::controls::PillGroup;
 use crate::ui::controls::PillOption;
 use crate::ui::evidence_matrix::EvidenceMatrix;
 use crate::ui::evidence_matrix::EvidenceRow;
-use crate::ui::investigation::BobRod;
 use crate::ui::investigation::Body;
 use crate::ui::investigation::Caption;
 use crate::ui::investigation::CopyText;
@@ -39,6 +37,7 @@ use crate::ui::investigation::MomentStamp;
 use crate::ui::investigation::Problem;
 use crate::ui::investigation::Section;
 use crate::ui::investigation::Title;
+use crate::ui::investigation::VerdictSummary;
 use crate::ui::omnibox::Omnibox;
 use crate::ui::omnibox::OmniboxAction;
 use crate::ui::omnibox::OmniboxMode;
@@ -311,7 +310,6 @@ fn CaseScreen(
 			}),
 		)
 	} else {
-		let mut verdicts = Vec::new();
 		let mut counts = VerdictCounts::default();
 		let mut rows = Vec::new();
 		for (index, claim) in document.claims.iter().enumerate() {
@@ -320,12 +318,6 @@ fn CaseScreen(
 				ClaimCheck::Physics(_) => finding.map(|finding| finding.verdict),
 				ClaimCheck::Evidence(_) => Some(Verdict::CantTell),
 			};
-			verdicts.push((
-				verdict,
-				finding
-					.and_then(|finding| finding.margins.first())
-					.map(|margin| Lean::from_utilisation(margin.utilisation)),
-			));
 			if let Some(verdict) = verdict {
 				counts.add(verdict);
 			}
@@ -379,7 +371,6 @@ fn CaseScreen(
 			document,
 			counts,
 			data::uncomputed(&detail),
-			verdicts,
 			tab,
 			open_tab.clone(),
 		);
@@ -408,6 +399,12 @@ fn CaseScreen(
 			Prompt::Question { text } => text,
 			Prompt::Link { url } => url,
 		};
+		let body = View()
+			.child(Body(vec![
+				CopyText(document.summary.clone()),
+				CopyText(prompt.clone()).test_id("case-prompt"),
+			]))
+			.child(body);
 		SurfaceContent::new(wrap_body(body))
 			.head(
 				View()
@@ -428,7 +425,7 @@ fn CaseScreen(
 					.child(head),
 			)
 			.omnibox(case_omni(OmniboxMode::BackOnly {
-				title: prompt.clone(),
+				title: "Case".into(),
 			}))
 	};
 
@@ -443,27 +440,18 @@ fn CaseHead(
 	document: &CaseDocument,
 	counts: VerdictCounts,
 	uncomputed: usize,
-	verdicts: Vec<(Option<Verdict>, Option<Lean>)>,
 	tab: Tab,
 	open_tab: impl Fn(Tab) + Send + Sync + 'static,
 ) -> Element {
-	let mut counts = format!(
-		"{} hold · {} strained · {} breaks · {} can't tell",
-		counts.holds, counts.strained, counts.breaks, counts.cant_tell,
-	);
-	if uncomputed > 0 {
-		use std::fmt::Write as _;
-		let _ = write!(counts, " · {uncomputed} not yet computed");
-	}
-	if document.illustrative {
-		counts.push_str(" · sample data, illustrative");
-	}
 	View()
 		.class("gap-2")
 		.child(Title(document.title.clone()))
-		.child(CopyText(document.summary.clone()))
-		.child(BobRod(verdicts))
-		.child(Caption(counts))
+		.child(VerdictSummary(counts, uncomputed))
+		.children(
+			document
+				.illustrative
+				.then(|| Caption("Sample data, illustrative".into())),
+		)
 		.child(PillGroup(
 			"Case sections".into(),
 			vec![
@@ -675,6 +663,10 @@ mod tests {
 		let _owner = crate::ui::testing::owner();
 		let mut detail = data::fixture();
 		detail.findings.clear();
+		let full_prompt = "What caused the sound at the harbour, and how far could it have travelled before the recording ended?";
+		detail.document.prompt = Prompt::Question {
+			text: full_prompt.into(),
+		};
 		let navigation = Navigation::new(Route::Home);
 		let current = navigation.clone();
 		let state = leptoskit::native::remember::ScreenState::new();
@@ -700,12 +692,29 @@ mod tests {
 			900.0,
 		)
 		.unwrap();
-		assert!(
+		assert!(tester.get_by_text("1 Can't tell").is_ok());
+		assert!(tester.get_by_text("1 not yet computed").is_ok());
+		assert!(tester.get_by_text("Sample data, illustrative").is_ok());
+		for absent in ["0 Holds", "0 Strained", "0 Breaks"] {
+			assert!(tester.query_by_text(absent).unwrap().is_none());
+		}
+		assert_eq!(
 			tester
-			.get_by_text(
-				"0 hold · 0 strained · 0 breaks · 1 can't tell · 1 not yet computed · sample data, illustrative",
-			)
-				.is_ok()
+				.find(&Finder::test_id("case-prompt"))
+				.unwrap()
+				.props
+				.text
+				.as_deref(),
+			Some(full_prompt)
+		);
+		assert_eq!(
+			tester
+				.find(&Finder::test_id("omnibox-title"))
+				.unwrap()
+				.props
+				.text
+				.as_deref(),
+			Some("Case")
 		);
 		tester.tap(&Finder::test_id("claim-1")).unwrap();
 		assert!(tester.get_by_text("Verdict not yet computed.").is_ok());

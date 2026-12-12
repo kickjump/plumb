@@ -1,7 +1,149 @@
-body {
-	margin: 0;
+/*
+ * Plumb — Scientific Globe Interface Stylesheet
+ * Dark-first orbital observatory aesthetic with crisp archival daylight theme.
+ * Zero external resources; system typography + tabular monospace numerics.
+ */
+
+:root,
+[data-lk-appearance="dark"] {
+	color-scheme: dark;
+
+	/* Typography */
+	--plumb-font-sans: "Inter", "SF Pro Text", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--plumb-font-display: "SF Pro Display", "Inter", "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	--plumb-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+	/* Deep cool near-black navy palette */
+	--plumb-canvas: #060a12;
+	--plumb-surface: rgba(11, 17, 29, 0.84);
+	--plumb-surface-solid: #0b111d;
+	--plumb-surface-elevated: rgba(18, 27, 44, 0.82);
+	--plumb-surface-muted: rgba(14, 21, 35, 0.72);
+	--plumb-surface-hover: rgba(25, 37, 59, 0.90);
+	--plumb-surface-active: rgba(33, 48, 76, 0.96);
+	--plumb-pin-bg: rgba(9, 14, 24, 0.90);
+	--plumb-input-bg: #080d17;
+	--plumb-input-bg-focus: #0a101d;
+
+	/* Finely drawn borders */
+	--plumb-border-subtle: rgba(148, 174, 214, 0.14);
+	--plumb-border: rgba(148, 174, 214, 0.23);
+	--plumb-border-strong: rgba(186, 208, 240, 0.36);
+	--plumb-rim-highlight: inset 0 1px 0 rgba(214, 230, 255, 0.08);
+
+	/* Text hierarchy */
+	--plumb-ink: #edf2fa;
+	--plumb-ink-2: #a5b5cd;
+	--plumb-ink-3: #788aa6;
+
+	/* Signature warm amber accent */
+	--plumb-accent: #f0a848;
+	--plumb-accent-hover: #f7ba63;
+	--plumb-accent-active: #de9431;
+	--plumb-accent-soft: rgba(240, 168, 72, 0.15);
+	--plumb-accent-border: rgba(240, 168, 72, 0.44);
+	--plumb-on-accent: #090e18;
+
+	--plumb-strained: #f0b44c;
+	--plumb-breaks: #f0745d;
+	--plumb-breaks-soft: rgba(240, 116, 93, 0.15);
+	--plumb-breaks-border: rgba(240, 116, 93, 0.40);
+	/* Radii, glass & elevation */
+	--plumb-radius-sm: 8px;
+	--plumb-radius-md: 12px;
+	--plumb-radius-lg: 16px;
+	--plumb-radius-sheet: 20px;
+	--plumb-blur: blur(18px) saturate(135%);
+	--plumb-blur-sm: blur(12px) saturate(125%);
+	--plumb-shadow-panel: 0 22px 52px rgba(2, 6, 14, 0.62), 0 4px 16px rgba(2, 6, 14, 0.38);
+	--plumb-shadow-card: 0 8px 24px rgba(2, 6, 14, 0.40), 0 2px 8px rgba(2, 6, 14, 0.24);
+	--plumb-shadow-pin: 0 6px 18px rgba(2, 6, 14, 0.56);
+	--plumb-scrollbar-thumb: rgba(148, 174, 214, 0.24);
+	--plumb-scrollbar-thumb-hover: rgba(148, 174, 214, 0.42);
+	--plumb-selection: rgba(240, 168, 72, 0.28);
+	--plumb-auth-horizon: radial-gradient(920px 440px at 50% -10%, rgba(86, 200, 232, 0.08), transparent 68%);
 }
 
+[data-lk-appearance="light"] {
+	color-scheme: light;
+
+	--plumb-canvas: #eef2f7;
+	--plumb-surface: rgba(248, 250, 253, 0.90);
+	--plumb-surface-solid: #f8fafd;
+	--plumb-surface-elevated: rgba(237, 242, 249, 0.92);
+	--plumb-surface-muted: rgba(241, 245, 251, 0.86);
+	--plumb-surface-hover: rgba(226, 234, 245, 0.96);
+	--plumb-surface-active: rgba(213, 224, 239, 0.98);
+	--plumb-pin-bg: rgba(248, 250, 253, 0.94);
+	--plumb-input-bg: #ffffff;
+	--plumb-input-bg-focus: #ffffff;
+
+	--plumb-border-subtle: rgba(15, 28, 48, 0.10);
+	--plumb-border: rgba(15, 28, 48, 0.18);
+	--plumb-border-strong: rgba(15, 28, 48, 0.30);
+	--plumb-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+
+	--plumb-ink: #0f1928;
+	--plumb-ink-2: #3b4c66;
+	--plumb-ink-3: #566882;
+
+	--plumb-accent: #c27816;
+	--plumb-accent-hover: #a8640d;
+	--plumb-accent-active: #8e5209;
+	--plumb-accent-soft: rgba(194, 120, 22, 0.13);
+	--plumb-accent-border: rgba(194, 120, 22, 0.42);
+	--plumb-on-accent: #ffffff;
+
+	--plumb-strained: #9c6308;
+	--plumb-breaks: #b83c27;
+	--plumb-breaks-soft: rgba(184, 60, 39, 0.11);
+	--plumb-breaks-border: rgba(184, 60, 39, 0.34);
+	--plumb-shadow-panel: 0 20px 46px rgba(7, 15, 28, 0.26), 0 4px 14px rgba(7, 15, 28, 0.12);
+	--plumb-shadow-card: 0 6px 20px rgba(7, 15, 28, 0.16), 0 1px 6px rgba(7, 15, 28, 0.08);
+	--plumb-shadow-pin: 0 6px 16px rgba(7, 15, 28, 0.26);
+	--plumb-scrollbar-thumb: rgba(15, 28, 48, 0.20);
+	--plumb-scrollbar-thumb-hover: rgba(15, 28, 48, 0.36);
+	--plumb-selection: rgba(194, 120, 22, 0.22);
+	--plumb-auth-horizon: radial-gradient(920px 440px at 50% -10%, rgba(14, 111, 140, 0.08), transparent 68%);
+}
+
+/* Base Reset, Typography & Globe Viewport Invariants */
+
+html {
+	background-color: var(--plumb-canvas);
+	font-family: var(--plumb-font-sans);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	text-rendering: optimizeLegibility;
+}
+
+body {
+	margin: 0;
+	background-color: var(--plumb-canvas);
+	color: var(--plumb-ink);
+	font-family: var(--plumb-font-sans);
+}
+
+#plumb-layout,
+#plumb-layout *,
+#plumb-layout *::before,
+#plumb-layout *::after {
+	box-sizing: border-box;
+}
+
+::selection {
+	background: var(--plumb-selection);
+}
+
+#plumb-layout {
+	font-family: var(--plumb-font-sans);
+}
+
+#plumb-layout:has(#plumb-investigation) {
+	background: transparent !important;
+}
+
+/* Preserve exact hit-testing and globe visibility rules */
 #plumb-investigation {
 	height: 100dvh;
 	pointer-events: none;
@@ -14,6 +156,7 @@ body {
 #plumb-globe-viewport {
 	display: none;
 	position: fixed;
+	background-color: #05080f !important;
 }
 
 body:has(#plumb-investigation) #plumb-globe-viewport {
@@ -26,15 +169,41 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 
 #plumb-globe-status {
 	pointer-events: none;
+	max-width: 380px;
+	padding: 8px 12px;
+	border-radius: var(--plumb-radius-sm);
+	border: 1px solid var(--plumb-border);
+	background: var(--plumb-surface);
+	backdrop-filter: var(--plumb-blur-sm);
+	-webkit-backdrop-filter: var(--plumb-blur-sm);
+	color: var(--plumb-ink-2);
+	font-family: var(--plumb-font-mono);
+	font-size: 0.75rem;
+	letter-spacing: 0.02em;
+	box-shadow: var(--plumb-shadow-card);
 }
 
-[data-testid="sheet"]:has([data-testid="sheet-more"]) > [data-testid="surface-body"] {
-	padding-bottom: 12px;
-	mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+[data-testid="plumb-ink-layer"] {
+	pointer-events: none;
 }
 
-#plumb-investigation [data-testid="sheet"] button[data-testid*="-preset-"] {
-	padding-inline: 4px;
+/* These web surfaces already draw their own border. Keep the native frame
+   out of the way without hiding the marker and gauge artwork. */
+#plumb-investigation :is([data-testid="panel"], [data-testid="sheet"],
+	[data-testid="omnibox"], [data-testid="case-card"], [data-testid="readout"],
+	[data-testid="walkthrough-rail"], [data-testid="walkthrough-caption"],
+	[data-testid="walkthrough-transport"], [data-testid="walkthrough-moment"],
+	[data-testid="walkthrough-phone-header"], #plumb-map-moment)
+	> [data-testid="plumb-ink-layer"].border {
+	border: 0;
+}
+
+/* Preserve stacking order across map, leaders, pins, and floating surfaces */
+#plumb-map-leaders {
+	background-image: var(--plumb-leader-ink);
+	background-repeat: no-repeat;
+	pointer-events: none;
+	z-index: 1;
 }
 
 [data-testid="map-pin"] {
@@ -43,60 +212,19 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	z-index: 2;
 }
 
-#plumb-map-leaders {
-	background-image: var(--plumb-leader-ink);
-	background-repeat: no-repeat;
-	pointer-events: none;
-	z-index: 1;
-}
-
 [data-pin-crowded] {
 	visibility: hidden !important;
 }
 
 #plumb-map-moment,
-#plumb-investigation :is([data-testid="panel"], [data-testid="sheet-layer"], [data-testid="sheet-omnibox"]) {
-	z-index: 3;
-}
-
-[data-testid="matrix-scroll"] {
-	overflow-x: auto;
-}
-
-#plumb-layout:has(#plumb-investigation) {
-	background: transparent;
-}
-
-[data-testid="plumb-ink-layer"] {
-	pointer-events: none;
-}
-
-#plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
-	background: #fffaf0;
-}
-
-[data-lk-appearance="dark"] #plumb-investigation :is([aria-label="Use dark paper"], [aria-label="Use light paper"]) {
-	background: #2b2630;
-}
-
-:where(button, a, input, [tabindex]):focus-visible {
-	outline: 2px solid #7a695f;
-	outline-offset: 2px;
-}
-
-[data-lk-appearance="dark"] :where(button, a, input, [tabindex]):focus-visible {
-	outline-color: #f1e8d8;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	#plumb-investigation *,
-	[data-testid="kit"] * {
-		animation-duration: 0s !important;
-		transition-duration: 0s !important;
-	}
-}
-
-#plumb-investigation :is([data-testid="walkthrough-stops"], [data-testid="walkthrough-top"], [data-testid="walkthrough-slips"]) {
+#plumb-investigation :is(
+	[data-testid="panel"],
+	[data-testid="sheet-layer"],
+	[data-testid="sheet-omnibox"],
+	[data-testid="walkthrough-stops"],
+	[data-testid="walkthrough-top"],
+	[data-testid="walkthrough-slips"]
+) {
 	z-index: 3;
 }
 
@@ -108,14 +236,736 @@ body:has(#plumb-investigation) #plumb-globe-viewport {
 	pointer-events: auto;
 }
 
+/* Focus, Interactive Polish & Custom Scrollbars */
+
+:where(button, a, input, [tabindex], [role="button"], [role="tab"], [role="slider"]) {
+	-webkit-tap-highlight-color: transparent;
+}
+
+:where(button, a, [role="button"], [role="tab"]) {
+	cursor: pointer;
+}
+
+:where(button:disabled, input:disabled, [aria-disabled="true"]) {
+	cursor: not-allowed;
+	opacity: 0.48;
+}
+
+:where(button, a, input, [tabindex], [role="button"], [role="tab"], [role="slider"]):focus-visible {
+	outline: 2px solid var(--plumb-accent);
+	outline-offset: 2px;
+}
+
+/* Headings and tabular numerics */
+#plumb-layout :is(h1, h2, h3, [role="heading"]) {
+	font-family: var(--plumb-font-display);
+	letter-spacing: -0.022em;
+}
+
+#plumb-investigation :is(
+	[data-testid="readout-metric"],
+	[data-testid$="-value"],
+	[data-testid="walkthrough-position"]
+) {
+	font-family: var(--plumb-font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Slim, unobtrusive scrollbars */
+:is(
+	[data-testid="surface-head"],
+	[data-testid="surface-body"],
+	#plumb-walkthrough-copy,
+	[data-testid="walkthrough-stops"],
+	[data-testid="matrix-scroll"],
+	[data-testid="ground-photo-readout"],
+	[data-testid="kit"]
+) {
+	scrollbar-width: thin;
+	scrollbar-color: var(--plumb-scrollbar-thumb) transparent;
+
+	&::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+
+	&::-webkit-scrollbar-track {
+		background: transparent;
+	}
+
+	&::-webkit-scrollbar-thumb {
+		background: var(--plumb-scrollbar-thumb);
+		border-radius: 999px;
+	}
+
+	&::-webkit-scrollbar-thumb:hover {
+		background: var(--plumb-scrollbar-thumb-hover);
+	}
+}
+
+/* Floating surfaces. The renderer sets theme fills inline. */
+#plumb-investigation [data-testid="sheet"],
+#plumb-investigation [data-testid="panel"]:not(:has(> [data-testid="omnibox"])) {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur);
+	-webkit-backdrop-filter: var(--plumb-blur);
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-lg);
+	box-shadow: var(--plumb-shadow-panel), var(--plumb-rim-highlight);
+}
+
+/* Loose desktop home panel: keep globe unobstructed behind floating slips */
+#plumb-investigation [data-testid="panel"]:has(> [data-testid="omnibox"]) {
+	gap: 12px;
+}
+
+#plumb-investigation [data-testid="panel"]:has(> [data-testid="omnibox"]) > :first-child {
+	letter-spacing: -0.03em;
+}
+
+#plumb-investigation [data-testid="sheet"] {
+	border-radius: var(--plumb-radius-sheet);
+}
+
+/* Sheet handle interaction */
+#plumb-investigation [data-testid="sheet-handle"] {
+	border-radius: 999px;
+}
+
+#plumb-investigation [data-testid="sheet-handle"]:hover {
+	background: var(--plumb-accent-soft);
+}
+
+/* Preserve sheet fold fade mask */
+[data-testid="sheet"]:has([data-testid="sheet-more"]) > [data-testid="surface-body"] {
+	padding-bottom: 12px;
+	mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+}
+
+#plumb-investigation [data-testid="sheet-more"] {
+	background: var(--plumb-surface-muted) !important;
+	border-top: 1px solid var(--plumb-border-subtle);
+	font-size: 0.75rem;
+	letter-spacing: 0.01em;
+}
+
+@media (width < 760px) {
+	/* Keep imagery metadata above the expanded claim sheet. */
+	#plumb-investigation:has([aria-label="Resize sheet (tall)"]) #plumb-map-moment {
+		max-height: max(44px, calc(18dvh - 78px));
+		align-items: flex-start;
+		overflow-y: auto;
+	}
+
+	#plumb-investigation [data-testid="surface-head"] [role="heading"] > span {
+		font-size: 20px;
+		line-height: 1.22;
+	}
+
+	#plumb-investigation [data-testid="surface-head"] [role="tab"] > div {
+		padding-inline: 6px;
+	}
+
+	#plumb-investigation [data-testid="surface-head"] [role="tab"] span {
+		font-size: 13px;
+	}
+}
+
+/* Reserve room for the body even at the peek detent. Long summaries
+   scroll independently so every control remains reachable. */
+[data-testid="sheet"] > [data-testid="surface-head"] {
+	max-height: min(60%, max(30%, 100% - 128px));
+	min-height: 0;
+	overflow-y: auto;
+}
+
+[data-testid="surface-head"] > * {
+	flex-shrink: 0;
+}
+
+[data-testid="surface-body"] {
+	min-height: 0;
+	overflow-y: auto;
+}
+
+/* Omnibox & Navigation Controls */
+
+#plumb-investigation [data-testid="omnibox"] {
+	min-height: 48px;
+	height: auto;
+	padding-block: 4px;
+	border-radius: var(--plumb-radius-md);
+	border: 1px solid var(--plumb-border);
+	background: var(--plumb-surface-elevated) !important;
+	box-shadow: var(--plumb-rim-highlight);
+	transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+/* Floating omnibox (mobile top bar & desktop home search bar) */
+#plumb-investigation :is([data-testid="sheet-omnibox"], [data-testid="panel"]) > [data-testid="omnibox"] {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur);
+	-webkit-backdrop-filter: var(--plumb-blur);
+	border-color: var(--plumb-border-strong);
+	box-shadow: var(--plumb-shadow-card), var(--plumb-rim-highlight);
+}
+
+#plumb-investigation [data-testid="omnibox"]:focus-within {
+	border-color: var(--plumb-accent-border);
+	box-shadow: 0 0 0 3px var(--plumb-accent-soft), var(--plumb-rim-highlight);
+}
+
+#plumb-investigation [data-testid="omnibox-field"] {
+	color: var(--plumb-ink);
+	caret-color: var(--plumb-accent);
+	font-family: var(--plumb-font-sans);
+	font-size: 0.9375rem;
+	border: 0;
+}
+
+#plumb-investigation [data-testid="omnibox-field"]:focus-visible {
+	outline: none;
+}
+
+#plumb-investigation [data-testid="omnibox-field"]::placeholder {
+	color: var(--plumb-ink-3);
+	opacity: 1;
+}
+
+/* Prevent long case questions from overflowing omnibox frame */
+#plumb-investigation [data-testid="omnibox-title"] {
+	font-size: 0.875rem;
+	line-height: 1.38;
+	padding-block: 4px;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#plumb-investigation [data-testid="omnibox"] button {
+	border-radius: 999px;
+	transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+#plumb-investigation [data-testid="omnibox-go"] {
+	background: var(--plumb-accent-soft);
+	color: var(--plumb-accent);
+}
+
+#plumb-investigation [data-testid="omnibox-go"]:hover {
+	background: var(--plumb-accent);
+	color: var(--plumb-on-accent);
+}
+
+#plumb-investigation [data-testid="omnibox-profile"] > * {
+	background: var(--plumb-accent);
+	border: 1px solid var(--plumb-accent-border);
+	transition: border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+#plumb-investigation [data-testid="omnibox-profile"]:hover > * {
+	border-color: var(--plumb-accent);
+	box-shadow: 0 0 0 3px var(--plumb-accent-soft);
+}
+
+/* Home Case Cards, Notes & Theme Switch */
+
+#plumb-investigation [data-testid="omnibox"] button:where(:not([data-testid="omnibox-go"], [data-testid="omnibox-profile"])):hover {
+	background: var(--plumb-surface-hover);
+}
+
+#plumb-investigation [data-testid="case-card"] {
+	background: var(--plumb-surface-elevated) !important;
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-md);
+	text-align: left;
+	transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+#plumb-investigation [data-testid="panel"]:has(> [data-testid="omnibox"]) [data-testid="case-card"] {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur);
+	-webkit-backdrop-filter: var(--plumb-blur);
+	box-shadow: var(--plumb-shadow-card), var(--plumb-rim-highlight);
+}
+
+#plumb-investigation [data-testid="panel"]:has(> [data-testid="omnibox"]) [data-testid="case-card"]:hover {
+	box-shadow: var(--plumb-shadow-panel), 0 0 0 1px var(--plumb-accent-soft);
+}
+
+#plumb-investigation [data-testid="panel"]:has(> [data-testid="omnibox"]) [data-testid="surface-body"] > div > div {
+	background: var(--plumb-surface-muted) !important;
+	backdrop-filter: var(--plumb-blur-sm);
+	-webkit-backdrop-filter: var(--plumb-blur-sm);
+	border: 1px solid var(--plumb-border-subtle);
+	border-radius: var(--plumb-radius-sm);
+}
+
+#plumb-investigation [data-testid="theme-switch"] {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur-sm);
+	-webkit-backdrop-filter: var(--plumb-blur-sm);
+	color: var(--plumb-ink);
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-sm);
+	box-shadow: var(--plumb-rim-highlight);
+	font-size: 0.875rem;
+	font-weight: 500;
+	transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+#plumb-investigation:has([data-testid="omnibox-field"]) [data-testid="surface-body"] button:hover {
+	background: var(--plumb-surface-hover) !important;
+	border-color: var(--plumb-accent-border);
+}
+
+/* Map Pins & Moment / Ground Photograph Telemetry Stamp */
+
+/* Keep transform/translate untouched on [data-testid="map-pin"] (owned by WebGlobe) */
+button[data-testid="map-pin"] {
+	background: transparent;
+	border: 0;
+	padding: 0;
+	transition: none;
+}
+
+button[data-testid="map-pin"] > * {
+	box-shadow: var(--plumb-shadow-pin);
+	transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+/* Case title pins */
+#plumb-investigation:has([data-testid="omnibox-field"]) button[data-testid="map-pin"] > * {
+	background: var(--plumb-pin-bg) !important;
+	backdrop-filter: var(--plumb-blur-sm);
+	-webkit-backdrop-filter: var(--plumb-blur-sm);
+	border: 1px solid var(--plumb-accent);
+	border-radius: 999px;
+	color: var(--plumb-ink);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	padding-inline: 12px;
+	box-shadow: var(--plumb-shadow-pin), var(--plumb-rim-highlight);
+}
+
+#plumb-investigation:has([data-testid="omnibox-field"]) [data-testid="map-pin"] [data-testid="plumb-ink-layer"] {
+	display: none;
+}
+
+button[data-testid="map-pin"]:hover > * {
+	border-color: var(--plumb-accent);
+	box-shadow: var(--plumb-shadow-pin), 0 0 0 2px var(--plumb-accent-soft);
+}
+
+button[data-testid="map-pin"]:active > * {
+	box-shadow: var(--plumb-shadow-pin), 0 0 0 3px var(--plumb-accent-border);
+}
+
+/* Walkthrough plot tags (div map pins) */
+div[data-testid="map-pin"] {
+	background: var(--plumb-pin-bg) !important;
+	backdrop-filter: var(--plumb-blur-sm);
+	-webkit-backdrop-filter: var(--plumb-blur-sm);
+	border: 1px solid var(--plumb-border-strong);
+	border-radius: var(--plumb-radius-sm);
+	color: var(--plumb-ink);
+	white-space: normal;
+	box-shadow: var(--plumb-shadow-pin), var(--plumb-rim-highlight);
+}
+
+/* Floating Moment / Ground Photograph Stamp */
+#plumb-map-moment {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur);
+	-webkit-backdrop-filter: var(--plumb-blur);
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-md);
+	box-shadow: var(--plumb-shadow-card), var(--plumb-rim-highlight);
+	font-variant-numeric: tabular-nums;
+}
+
+#plumb-map-moment [data-testid="ground-photo-details"] {
+	border-radius: var(--plumb-radius-md);
+	transition: background-color 140ms ease;
+}
+
+#plumb-map-moment [data-testid="ground-photo-details"]:hover {
+	background: var(--plumb-surface-hover);
+}
+
+#plumb-map-moment [data-testid="ground-mixed-dates"],
+#plumb-map-moment [data-testid="ground-shadow-labels"] {
+	border-top: 1px solid var(--plumb-border-subtle);
+	padding-top: 8px;
+}
+
+/* Ground Photograph Expanded Modal Readout */
+[data-testid="ground-photo-readout"] {
+	background: var(--plumb-surface-solid) !important;
+	border: 1px solid var(--plumb-border-strong);
+	border-radius: var(--plumb-radius-lg);
+	box-shadow: var(--plumb-shadow-panel), var(--plumb-rim-highlight);
+}
+
+[data-testid="ground-photo-close"],
+[data-testid="ground-computed-shadows"] {
+	border-radius: var(--plumb-radius-sm);
+	padding-inline: 8px;
+	margin-inline: -8px;
+	transition: background-color 140ms ease;
+}
+
+[data-testid="ground-photo-close"]:hover,
+[data-testid="ground-computed-shadows"]:hover {
+	background: var(--plumb-surface-hover);
+}
+
+/* Claims, Verdict Chips, Readout, Dials & Evidence Matrix */
+
+/* Claim list rows */
+#plumb-investigation button[data-testid^="claim-"] {
+	text-align: left;
+	border-radius: var(--plumb-radius-sm);
+	transition: background-color 140ms ease;
+}
+
+#plumb-investigation button[data-testid^="claim-"]:hover {
+	background: var(--plumb-surface-hover) !important;
+}
+
+#plumb-investigation button[data-testid^="claim-"]:active {
+	background: var(--plumb-surface-active) !important;
+}
+
+/* Verdict chip precision */
+#plumb-investigation [data-testid="verdict-chip"] {
+	font-weight: 600;
+	letter-spacing: 0.015em;
+}
+
+/* Claim live readout card */
+#plumb-investigation [data-testid="readout"] {
+	background: var(--plumb-surface-elevated) !important;
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-md);
+	box-shadow: var(--plumb-rim-highlight);
+}
+
+#plumb-investigation [data-testid="readout-metric"] {
+	font-weight: 700;
+	letter-spacing: -0.025em;
+}
+
+#plumb-investigation [data-testid="readout-headline"] {
+	line-height: 1.42;
+}
+
+#plumb-investigation [data-testid="readout-detail"] {
+	line-height: 1.45;
+}
+
+/* Primary Save CTA in readout -> signature warm amber */
+#plumb-investigation [data-testid="readout-save"] {
+	background: var(--plumb-accent) !important;
+	color: var(--plumb-on-accent);
+	border: 1px solid transparent;
+	border-radius: var(--plumb-radius-sm);
+	font-weight: 600;
+	transition: background-color 140ms ease, transform 120ms ease;
+}
+
+#plumb-investigation [data-testid="readout-save"]:hover:not(:disabled) {
+	background: var(--plumb-accent-hover) !important;
+}
+
+#plumb-investigation [data-testid="readout-save"]:active:not(:disabled) {
+	background: var(--plumb-accent-active) !important;
+}
+
+/* Reset / Quiet action in readout */
+#plumb-investigation [data-testid="readout-reset"] {
+	background: var(--plumb-surface-muted) !important;
+	color: var(--plumb-ink);
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-sm);
+	font-weight: 500;
+	transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+#plumb-investigation [data-testid="readout-reset"]:hover:not(:disabled) {
+	background: var(--plumb-surface-hover) !important;
+	border-color: var(--plumb-border-strong);
+}
+
+/* Segmented Tabs & Pills */
+#plumb-investigation [role="tablist"] {
+	gap: 6px;
+}
+
+#plumb-investigation [role="tab"] > * {
+	transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+#plumb-investigation [role="tab"][aria-selected="false"]:hover > * {
+	background: var(--plumb-surface-hover);
+	border-color: var(--plumb-border-strong);
+}
+
+/* Dial Steppers, Track & Presets */
+#plumb-investigation [data-testid="dial-legend"] {
+	font-size: 0.75rem;
+	letter-spacing: 0.01em;
+}
+
+#plumb-investigation :is([data-testid$="-minus"], [data-testid$="-plus"]) > * {
+	border: 1px solid var(--plumb-border);
+	border-radius: 999px;
+	background: var(--plumb-surface-elevated);
+	transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+#plumb-investigation :is([data-testid$="-minus"], [data-testid$="-plus"]):hover > * {
+	background: var(--plumb-surface-hover);
+	border-color: var(--plumb-accent-border);
+}
+
+#plumb-investigation :is([data-testid$="-minus"], [data-testid$="-plus"]):active > * {
+	background: var(--plumb-surface-active);
+}
+
+#plumb-investigation [data-testid$="-track"] {
+	border-radius: var(--plumb-radius-sm);
+}
+
+#plumb-investigation [data-testid*="-preset-"] {
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-sm);
+	background: var(--plumb-surface-elevated) !important;
+	transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+#plumb-investigation [data-testid*="-preset-"]:hover:not(:disabled) {
+	background: var(--plumb-surface-hover) !important;
+	border-color: var(--plumb-border-strong);
+}
+
+#plumb-investigation [data-testid*="-preset-"][aria-pressed="true"] {
+	background: var(--plumb-accent-soft) !important;
+	border-color: var(--plumb-accent-border);
+}
+
+#plumb-investigation [data-testid*="-preset-"] > :last-child {
+	font-family: var(--plumb-font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+#plumb-investigation [data-testid="sheet"] button[data-testid*="-preset-"] {
+	padding-inline: 6px;
+}
+
+/* Evidence Matrix */
+[data-testid="matrix-scroll"] {
+	overflow-x: auto;
+	border: 1px solid var(--plumb-border-subtle);
+	border-radius: var(--plumb-radius-md);
+	background: var(--plumb-surface-muted);
+}
+
+[data-testid="matrix-scroll"] button[aria-pressed] {
+	border-radius: var(--plumb-radius-sm);
+	font-family: var(--plumb-font-mono);
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+[data-testid="matrix-scroll"] button[aria-pressed="false"]:hover {
+	background: var(--plumb-surface-hover);
+}
+
+[data-testid="matrix-scroll"] button[aria-pressed="true"] {
+	background: var(--plumb-accent) !important;
+	color: var(--plumb-on-accent);
+}
+
+[data-testid^="matrix-row-"] {
+	border-top: 1px solid var(--plumb-border-subtle);
+	transition: background-color 120ms ease;
+}
+
+[data-testid^="matrix-row-"]:hover {
+	background: var(--plumb-surface-hover);
+}
+
+/* Walkthrough HUD Surfaces & Transport */
+
+#plumb-investigation :is(
+	[data-testid="walkthrough-stops"],
+	[data-testid="walkthrough-phone-header"],
+	[data-testid="walkthrough-rail"],
+	[data-testid="walkthrough-moment"],
+	[data-testid="walkthrough-caption"],
+	[data-testid="walkthrough-transport"]
+) {
+	background: var(--plumb-surface) !important;
+	backdrop-filter: var(--plumb-blur);
+	-webkit-backdrop-filter: var(--plumb-blur);
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-md);
+	box-shadow: var(--plumb-shadow-panel), var(--plumb-rim-highlight);
+}
+
+#plumb-investigation [data-testid="walkthrough-stops"],
+#plumb-investigation [data-testid="walkthrough-caption"] {
+	border-radius: var(--plumb-radius-lg);
+}
+
+#plumb-investigation [data-testid="walkthrough-position"] {
+	color: var(--plumb-accent);
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+#plumb-investigation [data-testid="walkthrough-step-caption"] {
+	line-height: 1.45;
+}
+
+#plumb-investigation [data-testid="walkthrough-paused"] {
+	font-family: var(--plumb-font-mono);
+	font-size: 0.75rem;
+	color: var(--plumb-strained);
+}
+
+#plumb-investigation [data-testid^="walkthrough-rail-"] {
+	border-radius: var(--plumb-radius-sm);
+	transition: background-color 140ms ease;
+}
+
+#plumb-investigation [data-testid^="walkthrough-rail-"]:hover {
+	background: var(--plumb-surface-hover);
+}
+
+#plumb-investigation [data-testid^="walkthrough-rail-"][aria-current="step"],
+#plumb-investigation [data-testid^="walkthrough-rail-"][aria-current="true"] {
+	background: var(--plumb-accent-soft);
+}
+
+#plumb-investigation [data-testid="walkthrough-stops"] button,
+#plumb-investigation [data-testid="walkthrough-stops"] a {
+	border-radius: var(--plumb-radius-sm);
+	transition: background-color 140ms ease;
+}
+
+#plumb-investigation [data-testid="walkthrough-stops"] :is(button, a):hover {
+	background: var(--plumb-surface-hover);
+}
+
+#plumb-investigation [data-testid="walkthrough-balance"] {
+	padding: 12px;
+	border-radius: var(--plumb-radius-md);
+	border: 1px solid var(--plumb-border-subtle);
+	background: var(--plumb-surface-elevated);
+}
+
+#plumb-investigation [data-testid="walkthrough-more"] {
+	background: var(--plumb-surface-elevated) !important;
+	border: 1px solid var(--plumb-border);
+	border-radius: var(--plumb-radius-sm);
+	color: var(--plumb-ink);
+	font-size: 0.875rem;
+	font-weight: 500;
+}
+
+#plumb-investigation [data-testid="walkthrough-more"]:hover {
+	background: var(--plumb-surface-hover) !important;
+	border-color: var(--plumb-accent-border);
+}
+
 @media (width < 1000px) {
 	[data-testid="walkthrough-caption"]:has([data-testid="walkthrough-more"]) #plumb-walkthrough-copy {
 		padding-bottom: 12px;
 		mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
+		-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent);
 	}
 
 	[data-testid="walkthrough-transport"] button {
-		padding-inline: 7px;
-		font-size: 14px;
+		padding-inline: 8px;
+		font-size: 0.875rem;
+	}
+}
+
+/* Account screens own their button and text colors. */
+[data-testid="plumb-auth"] {
+	background-image: var(--plumb-auth-horizon);
+}
+
+[data-testid="plumb-auth-card"] {
+	padding: 28px !important;
+	box-shadow: var(--plumb-shadow-panel), var(--plumb-rim-highlight);
+}
+
+:is([data-testid="plumb-auth"] input, input[id^="security-"]) {
+	background: var(--plumb-input-bg) !important;
+	caret-color: var(--plumb-accent);
+	transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+
+	&::placeholder {
+		color: var(--plumb-ink-3);
+		opacity: 1;
+	}
+
+	&:focus {
+		background: var(--plumb-input-bg-focus) !important;
+		border-color: var(--plumb-accent) !important;
+		box-shadow: 0 0 0 3px var(--plumb-accent-soft);
+		outline: none;
+	}
+}
+
+#sign-in-code,
+#sign-in-second-factor,
+#security-totp-code,
+#security-merge-code,
+#security-step-up-code {
+	font-family: var(--plumb-font-mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.08em;
+}
+
+/* Auth & global alerts */
+#plumb-layout:not(:has(#plumb-investigation)) [role="alert"] {
+	padding: 10px 12px;
+	border-radius: var(--plumb-radius-sm);
+	border: 1px solid var(--plumb-breaks-border);
+	background: var(--plumb-breaks-soft);
+	color: var(--plumb-breaks);
+	line-height: 1.4;
+}
+
+/* Design kit gallery */
+[data-testid="kit"] {
+	background: var(--plumb-canvas);
+	color: var(--plumb-ink);
+}
+
+/* Responsive Refinement & Reduced Motion */
+
+@media (width < 760px) {
+	#plumb-layout:not(:has(#plumb-investigation)):not(:has([data-testid="kit"])) > div > div:has(> h1) {
+		padding: 22px !important;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#plumb-layout *,
+	#plumb-investigation *,
+	[data-testid="kit"] * {
+		animation-duration: 0s !important;
+		transition-duration: 0s !important;
+		scroll-behavior: auto !important;
 	}
 }

@@ -1,17 +1,21 @@
 //! Web SSR entrypoint. Application UI and backend handlers live in their
 //! crates.
 //!
-//! Everything the server is built from comes through `leptoskit::server`:
-//! `axum`, `tokio`, and `leptos_axum` are re-exported there, so this package
-//! depends on `leptoskit` alone.
+//! Axum, Tokio and the SSR route adapter come from `leptoskit::server`.
 
+mod atlas;
 mod sign_in;
+
+use std::net::SocketAddr;
+use std::num::NonZeroU16;
 
 use leptoskit::rpc::server::Roles;
 use leptoskit::server::GracefulShutdown;
+use leptoskit::server::LeptoskitRoutes as _;
 use leptoskit::server::Readiness;
-use leptoskit::server::leptos_axum::LeptosRoutes;
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 use plumb_app::routes;
 use plumb_app::shell;
 
@@ -33,22 +37,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// that no two operations share a route.
 	leptoskit::rpc::spec::export_if_requested();
 
-	let mut options = leptoskit::leptos::config::get_configuration(None)?.leptos_options;
-	options.output_name = "plumb_app".into();
-
-	if std::env::var_os("LEPTOS_SITE_ROOT").is_none() {
-		options.site_root = "dist".into();
+	let mut shell_options = ShellOptions::from_env();
+	if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
+		&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
+	{
+		shell_options.output_name = "plumb_app".into();
 	}
+
+	let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+		.unwrap_or_else(|_| "dist".to_owned());
+	let address = listen_address(
+		std::env::var_os("PORT").as_deref(),
+		std::env::var_os("LEPTOSKIT_SITE_ADDR")
+			.or_else(|| std::env::var_os("LEPTOS_SITE_ADDR"))
+			.as_deref(),
+	)?;
+	let config = sign_in::config(address)?;
 
 	// `--role` (or `LEPTOSKIT_ROLE`) picks which parts of the app this
 	// process runs, every one unless it says: `web` serves the pages, the
-	// API and sign-in, and `live` the live socket. `worker` and `capture` are
-	// for the job workers and replication capture once the app has them, so
-	// one binary can run as any part of a larger deployment.
+	// API and sign-in, and `live` the live sockets. `worker` runs Atlas
+	// ingestion and `capture` is reserved for replication capture.
 	let roles = Roles::from_env_and_args()?;
-	let address = options.site_addr;
-	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
-	let assets_dir = format!("{}/assets", options.site_root);
+	let package_dir = format!("{site_root}/{}", shell_options.site_pkg_dir);
+	let assets_dir = format!("{site_root}/assets");
+	let ssr = SsrOptions::new(shell_options);
 	// `/readyz` answers 200 once every check passes, so a load balancer only
 	// sends traffic to an instance that can serve it. It checks only what
 	// this process runs.
@@ -73,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	// Sign-in, from `[auth]` in leptoskit.toml. Each new account gets a
 	// `User` row.
-	let auth = sign_in::service::<plumb_db::User>(&db)?;
+	let auth = sign_in::service::<plumb_db::User>(&db, &config)?;
 
 	// The queries and mutations in plumb_backend, each run as whoever
 	// signed in, so the tables' policies apply: `POST {path}/<name>`
@@ -83,13 +97,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// its result. Once `[auth] origin` names the site, the socket refuses
 	// pages from anywhere else; native apps, which send no `Origin`, sign in
 	// with a token.
-	let rpc = leptoskit::config::LeptoskitConfig::from_toml(
-		include_str!("../leptoskit.toml"),
-		std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
-	)?
-	.rpc;
 	let operations = plumb_backend::operations(db.clone())
-		.rpc_config(&rpc)
+		.rpc_config(&config.rpc)
 		.identify(auth.clone());
 
 	let live = match auth.origin() {
@@ -103,7 +112,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	}
 
 	let routes = leptoskit_router::ssr::route_listings(routes::axum_route_list());
-	let app_options = options.clone();
 	// The pages, the API and sign-in, with the `web` role. The built files
 	// are served with their precompressed brotli and gzip copies when the
 	// browser accepts them.
@@ -111,7 +119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		plumb_backend::router(&operations)
 			.merge(auth.router())
 			// The native apps' association files, for their passkeys.
-			.merge(sign_in::associations()?)
+			.merge(leptoskit::server::app_associations(&config.native))
 			.nest_service(
 				"/pkg",
 				leptoskit::server::static_files(package_dir.as_ref()),
@@ -120,8 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 				"/assets",
 				leptoskit::server::static_files(assets_dir.as_ref()),
 			)
-			.leptos_routes(&options, routes, move || shell(app_options.clone()))
-			.with_state(options)
+			.leptoskit_routes(ssr, routes, shell)
 	} else {
 		leptoskit::server::axum::Router::new()
 	};
@@ -134,8 +141,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// session and gives handlers a database that acts for whoever is signed
 	// in. `/healthz` and `/readyz` join after it, so a probe never needs a
 	// session.
-	let app = app.layer(auth.layer()).merge(readiness.routes());
+	// Atlas identifies service callers itself and never receives the app's
+	// session or request-scoped database.
+	let atlas = atlas::prepare(&url, &operations, roles, auth.origin())
+		.await
+		.map_err(|error| format!("Atlas startup failed: {error}"))?;
+	let app = app
+		.layer(auth.layer())
+		.merge(atlas.router)
+		.merge(readiness.routes());
 	let listener = tokio::net::TcpListener::bind(address).await?;
+	let jobs = atlas.jobs.map(|jobs| jobs.start());
 
 	println!("listening on http://{address}");
 	// Serves until Ctrl-C or the SIGTERM a container runtime sends. Then
@@ -144,13 +160,138 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// for the load balancer to notice, the server stops accepting and
 	// finishes the requests in flight.
 	let draining = live.clone();
+	let (stop, stopped) = tokio::sync::oneshot::channel();
 	let shutdown = GracefulShutdown::new()
 		.readiness(&readiness)
 		.signal(async move {
 			leptoskit::server::shutdown_signal().await;
 			draining.drain();
+			if let Some(live) = atlas.live {
+				live.drain();
+			}
+			let _ = stop.send(());
 		});
-	leptoskit::server::serve_listener_with(listener, app, shutdown).await?;
+	// Stop claiming jobs as soon as draining starts. An early serve error
+	// also drops the sender, so workers are joined on both paths.
+	let (served, ()) = tokio::join!(
+		leptoskit::server::serve_listener_with(listener, app, shutdown),
+		async move {
+			let _ = stopped.await;
+			if let Some(jobs) = jobs {
+				jobs.shutdown().await;
+			}
+		}
+	);
+	served?;
 
 	Ok(())
+}
+
+fn listen_address(
+	port: Option<&std::ffi::OsStr>,
+	site: Option<&std::ffi::OsStr>,
+) -> Result<SocketAddr, &'static str> {
+	// Cloud terminates TLS upstream and supplies the container port.
+	if let Some(port) = port {
+		let port = port
+			.to_str()
+			.and_then(|s| s.parse::<NonZeroU16>().ok())
+			.ok_or("PORT must be an integer between 1 and 65535")?;
+		return Ok(SocketAddr::from(([0, 0, 0, 0], port.get())));
+	}
+	match site {
+		Some(site) => {
+			site.to_str()
+				.and_then(|s| s.parse().ok())
+				.ok_or("invalid site address")
+		}
+		None => Ok(SocketAddr::from(([127, 0, 0, 1], 3000))),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit::auth::Auth;
+	use leptoskit::auth::Keys;
+	use leptoskit::auth::Mailbox;
+	use leptoskit::server::axum::body::Body;
+	use leptoskit::server::axum::body::to_bytes;
+	use leptoskit::server::axum::http::Request;
+	use leptoskit::server::tower::ServiceExt;
+
+	use super::*;
+
+	#[test]
+	fn cloud_port_overrides_the_site_address_and_rejects_invalid_ports() {
+		let local = Some("127.0.0.1:4000".as_ref());
+		assert_eq!(
+			listen_address(None, None).unwrap().to_string(),
+			"127.0.0.1:3000"
+		);
+		assert_eq!(
+			listen_address(None, local).unwrap().to_string(),
+			"127.0.0.1:4000"
+		);
+		assert_eq!(
+			listen_address(Some("8080".as_ref()), local)
+				.unwrap()
+				.to_string(),
+			"0.0.0.0:8080"
+		);
+		for invalid in ["", "0", "65536", "-1", "8080 "] {
+			assert!(listen_address(Some(invalid.as_ref()), local).is_err());
+		}
+	}
+
+	#[tokio::test]
+	async fn ssr_renders_the_requested_screen_with_the_globe_and_hydration_loader() {
+		let db = leptoskit::db::Db::connect("sqlite::memory:").await.unwrap();
+		db.migrate(plumb_db::MIGRATIONS).await.unwrap();
+		plumb_backend::publish_bundled_cases(&db).await.unwrap();
+		let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+			.mailer(Mailbox::new())
+			.origin("https://plumb.example")
+			.build()
+			.unwrap();
+		let operations = plumb_backend::operations(db).identify(auth.clone());
+		let app = plumb_backend::router(&operations)
+			.merge(auth.router())
+			.leptoskit_routes(
+				SsrOptions::new(ShellOptions::new("plumb_app")),
+				leptoskit_router::ssr::route_listings(routes::axum_route_list()),
+				shell,
+			)
+			.layer(auth.layer());
+		for (path, marker) in [
+			("/", "Starship Flight 15"),
+			("/case?slug=starship-flight-15", "Other explanations"),
+			("/sign-in", "Sign in"),
+		] {
+			let response = app
+				.clone()
+				.oneshot(Request::get(path).body(Body::empty()).unwrap())
+				.await
+				.unwrap();
+			assert_eq!(response.status(), 200);
+			let body = to_bytes(response.into_body(), 8 * 1024 * 1024)
+				.await
+				.unwrap();
+			let html = std::str::from_utf8(&body).unwrap();
+			assert!(
+				!html.contains("Offline. This case is bundled with Plumb."),
+				"{path} fell back to a bundled case"
+			);
+			for expected in [
+				"<title>Plumb</title>",
+				"data-lk-appearance=\"light\"",
+				"/pkg/plumb_app.js",
+				"<canvas",
+				"id=\"plumb-globe\"",
+				"id=\"plumb-layout\"",
+				marker,
+			] {
+				assert!(html.contains(expected), "{path} missing {expected}");
+			}
+		}
+	}
 }
