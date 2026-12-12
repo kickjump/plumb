@@ -17,14 +17,17 @@ use chrono::Utc;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use leptoskit_axum::axum::Router;
+use leptoskit_axum::axum::body::Body;
 use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderValue;
+use leptoskit_axum::axum::http::Request;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::http::header;
 use leptoskit_axum::axum::response::IntoResponse;
 use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_axum::axum::routing::post;
+use leptoskit_axum::tower::ServiceExt;
 use leptoskit_db::Db;
 use leptoskit_rpc as rpc;
 use plumb_atlas::MIGRATIONS;
@@ -72,6 +75,8 @@ use plumb_atlas::types::interval_contains;
 use plumb_atlas::types::interval_overlaps;
 use plumb_atlas::types::to_geojson_collection;
 use rpc::server::Anonymous;
+use rpc::server::Role;
+use rpc::server::Roles;
 use rpc::server::ServiceCallers;
 use serde_json::Value;
 use serde_json::json;
@@ -205,12 +210,52 @@ async fn start_mock_upstream(dem_bytes: Vec<u8>) -> (SocketAddr, MockUpstreamSta
 	(addr, state)
 }
 
+#[tokio::test]
+async fn atlas_respects_split_server_roles_and_explicit_cache() {
+	let db = test_db().await;
+	let cache = tempfile::tempdir().unwrap();
+	let runtime = AtlasRuntime::with_cache_dir(cache.path().into()).unwrap();
+	assert_eq!(runtime.http.cache_dir(), cache.path());
+	for role in [Role::Web, Role::Live, Role::Worker] {
+		let (router, _) = plumb_atlas::routes(
+			db.clone(),
+			Some("https://app.test"),
+			runtime.clone(),
+			Roles::only([role]),
+		);
+		let tile = Request::get(format!("{PREFIX}/features/invalid/0/0"))
+			.body(Body::empty())
+			.unwrap();
+		let events = Request::get(format!("{PREFIX}/live/events"))
+			.header("origin", "https://elsewhere.test")
+			.body(Body::empty())
+			.unwrap();
+		assert_eq!(
+			router.clone().oneshot(tile).await.unwrap().status(),
+			if role == Role::Web {
+				StatusCode::BAD_REQUEST
+			} else {
+				StatusCode::NOT_FOUND
+			}
+		);
+		assert_eq!(
+			router.oneshot(events).await.unwrap().status(),
+			if role == Role::Live {
+				StatusCode::FORBIDDEN
+			} else {
+				StatusCode::NOT_FOUND
+			}
+		);
+	}
+}
+
 async fn start_atlas_http(db: Db, runtime: AtlasRuntime) -> SocketAddr {
 	let (router, live) = plumb_atlas::routes_with(
 		db,
 		Some("http://app.test"),
 		runtime,
 		ServiceCallers::new(Anonymous),
+		Roles::ALL,
 	);
 	live.start().await.expect("live starts");
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

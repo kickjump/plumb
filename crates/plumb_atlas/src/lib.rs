@@ -45,27 +45,36 @@ pub mod usgs;
 #[cfg(feature = "service")]
 pub mod wikipedia;
 
-/// The service name declared under `[services.atlas]` in `leptoskit.toml`.
+/// The service name shared by RPC, live queries, jobs and the public URL prefix.
 pub const SERVICE: &str = "atlas";
 
 #[cfg(feature = "service")]
 pub use schema::MIGRATIONS;
 
-/// Builds the complete Axum router for the `atlas` service under
+/// Builds the selected roles' Axum routes for the `atlas` service under
 /// `/_leptoskit/services/atlas`: typed RPC operations, live WebSocket queries,
 /// immutable stored tile endpoints, and the pull-through NASA GIBS cache.
 ///
-/// Start the returned [`leptoskit_rpc::server::Live`] handle before serving.
+/// Start the returned [`leptoskit_rpc::server::Live`] handle for the live role.
+/// The web role installs Atlas as the SDK's in-process RPC server. Hosts
+/// embedding Atlas must install their app server again before rendering.
 #[cfg(feature = "service")]
 pub fn routes(
 	db: leptoskit_db::Db,
 	origin: Option<&str>,
 	runtime: ingest::AtlasRuntime,
+	roles: leptoskit_rpc::server::Roles,
 ) -> (leptoskit_axum::axum::Router, leptoskit_rpc::server::Live) {
 	use leptoskit_rpc::server::Anonymous;
 	use leptoskit_rpc::server::ServiceCallers;
 
-	routes_with(db, origin, runtime, ServiceCallers::for_service(Anonymous))
+	routes_with(
+		db,
+		origin,
+		runtime,
+		ServiceCallers::for_service(Anonymous),
+		roles,
+	)
 }
 
 /// Like [`routes`], with explicit caller identification for tests.
@@ -75,6 +84,7 @@ pub fn routes_with(
 	origin: Option<&str>,
 	runtime: ingest::AtlasRuntime,
 	callers: leptoskit_rpc::server::ServiceCallers<leptoskit_rpc::server::Anonymous>,
+	roles: leptoskit_rpc::server::Roles,
 ) -> (leptoskit_axum::axum::Router, leptoskit_rpc::server::Live) {
 	let server = leptoskit_rpc::server::Server::new(db.clone())
 		.service(SERVICE)
@@ -85,12 +95,25 @@ pub fn routes_with(
 		None => server.live(),
 	};
 
-	let nested = server
-		.router()
-		.merge(live.router())
-		.merge(tiles::tile_router(db, runtime));
+	let mut nested = leptoskit_axum::axum::Router::new();
+	if roles.web() {
+		nested = server.router().merge(tiles::tile_router(db, runtime));
+	}
+	if roles.live() {
+		nested = nested.merge(live.router());
+	}
 
 	let router =
 		leptoskit_axum::axum::Router::new().nest(&leptoskit_rpc::service_prefix(SERVICE), nested);
 	(router, live)
+}
+
+/// Configures workers for the Atlas database, independent of the installed SSR server.
+#[cfg(feature = "service")]
+pub fn jobs(db: leptoskit_db::Db, runtime: ingest::AtlasRuntime) -> leptoskit_rpc::server::Jobs {
+	leptoskit_rpc::server::Jobs::new(db)
+		.service(Some(SERVICE))
+		.workers(2)
+		.queue("ingest", 2)
+		.state(runtime)
 }

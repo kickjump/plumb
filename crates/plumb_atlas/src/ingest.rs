@@ -120,7 +120,16 @@ impl AtlasRuntime {
 	///
 	/// Returns an error if the HTTP client or cache directory cannot be initialized.
 	pub fn new_default() -> Result<Self, String> {
-		let http = PoliteHttpClient::with_defaults().map_err(|e| e.to_string())?;
+		Self::with_cache_dir(crate::http_client::default_cache_dir().map_err(|e| e.to_string())?)
+	}
+
+	/// Uses the usual endpoints and rate limits with an explicit writable cache.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the HTTP client cannot be initialized.
+	pub fn with_cache_dir(cache_dir: std::path::PathBuf) -> Result<Self, String> {
+		let http = PoliteHttpClient::with_cache_dir(cache_dir).map_err(|e| e.to_string())?;
 		Ok(Self {
 			http,
 			overpass_url: std::env::var("PLUMB_ATLAS_OVERPASS_URL")

@@ -124,14 +124,18 @@ impl HttpClientConfig {
 	///
 	/// Returns an error if neither `PLUMB_ATLAS_CACHE`, `XDG_CACHE_HOME`, nor `HOME` is set.
 	pub fn default_config() -> Result<Self, HttpError> {
-		Ok(Self {
-			cache_dir: default_cache_dir()?,
+		Ok(Self::for_cache(default_cache_dir()?))
+	}
+
+	fn for_cache(cache_dir: PathBuf) -> Self {
+		Self {
+			cache_dir,
 			max_concurrent_per_host: MAX_CONCURRENT_PER_HOST,
 			max_attempts: DEFAULT_MAX_ATTEMPTS,
 			base_backoff: Duration::from_secs(2),
 			max_backoff: Duration::from_secs(30),
 			request_timeout: Duration::from_secs(180),
-		})
+		}
 	}
 }
 
@@ -232,7 +236,11 @@ impl PoliteHttpClient {
 	///
 	/// Returns an error if the cache directory or HTTP client cannot be initialized.
 	pub fn with_defaults() -> Result<Self, HttpError> {
-		let client = Self::new(HttpClientConfig::default_config()?)?;
+		Self::with_cache_dir(default_cache_dir()?)
+	}
+
+	pub(crate) fn with_cache_dir(cache_dir: PathBuf) -> Result<Self, HttpError> {
+		let client = Self::new(HttpClientConfig::for_cache(cache_dir))?;
 		// GDELT DOC 2.0 asks callers to limit requests to at most one every 5 seconds.
 		for host in [
 			"api.gdeltproject.org",

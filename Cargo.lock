@@ -4978,8 +4978,11 @@ dependencies = [
  "leptoskit",
  "leptoskit_router",
  "plumb_app",
+ "plumb_atlas",
  "plumb_backend",
  "plumb_db",
+ "same-file",
+ "tempfile",
 ]
 
 [[package]]

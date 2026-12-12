@@ -5,6 +5,7 @@
 //! `axum`, `tokio`, and `leptos_axum` are re-exported there, so this package
 //! depends on `leptoskit` alone.
 
+mod atlas;
 mod sign_in;
 
 use leptoskit::rpc::server::Roles;
@@ -42,9 +43,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	// `--role` (or `LEPTOSKIT_ROLE`) picks which parts of the app this
 	// process runs, every one unless it says: `web` serves the pages, the
-	// API and sign-in, and `live` the live socket. `worker` and `capture` are
-	// for the job workers and replication capture once the app has them, so
-	// one binary can run as any part of a larger deployment.
+	// API and sign-in, and `live` the live sockets. `worker` runs Atlas
+	// ingestion and `capture` is reserved for replication capture.
 	let roles = Roles::from_env_and_args()?;
 	let address = options.site_addr;
 	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
@@ -134,8 +134,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// session and gives handlers a database that acts for whoever is signed
 	// in. `/healthz` and `/readyz` join after it, so a probe never needs a
 	// session.
-	let app = app.layer(auth.layer()).merge(readiness.routes());
+	// Atlas identifies service callers itself and never receives the app's
+	// session or request-scoped database.
+	let atlas = atlas::prepare(&url, &operations, roles, auth.origin())
+		.await
+		.map_err(|error| format!("Atlas startup failed: {error}"))?;
+	let app = app
+		.layer(auth.layer())
+		.merge(atlas.router)
+		.merge(readiness.routes());
 	let listener = tokio::net::TcpListener::bind(address).await?;
+	let jobs = atlas.jobs.map(|jobs| jobs.start());
 
 	println!("listening on http://{address}");
 	// Serves until Ctrl-C or the SIGTERM a container runtime sends. Then
@@ -144,13 +153,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// for the load balancer to notice, the server stops accepting and
 	// finishes the requests in flight.
 	let draining = live.clone();
+	let (stop, stopped) = tokio::sync::oneshot::channel();
 	let shutdown = GracefulShutdown::new()
 		.readiness(&readiness)
 		.signal(async move {
 			leptoskit::server::shutdown_signal().await;
 			draining.drain();
+			if let Some(live) = atlas.live {
+				live.drain();
+			}
+			let _ = stop.send(());
 		});
-	leptoskit::server::serve_listener_with(listener, app, shutdown).await?;
+	// Stop claiming jobs as soon as draining starts. An early serve error
+	// also drops the sender, so workers are joined on both paths.
+	let (served, ()) = tokio::join!(
+		leptoskit::server::serve_listener_with(listener, app, shutdown),
+		async move {
+			let _ = stopped.await;
+			if let Some(jobs) = jobs {
+				jobs.shutdown().await;
+			}
+		}
+	);
+	served?;
 
 	Ok(())
 }
