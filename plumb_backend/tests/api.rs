@@ -867,14 +867,36 @@ async fn bundle_import_withdraws_removed_cases() {
 }
 
 #[tokio::test]
+async fn health_is_available_over_get() {
+	let response = Server::start()
+		.await
+		.router
+		.oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	let body = response.into_body().collect().await.unwrap().to_bytes();
+	assert_eq!(
+		serde_json::from_slice::<Value>(&body).unwrap(),
+		json!({"ready": true})
+	);
+}
+
+#[tokio::test]
 async fn release_schema_rollback_preserves_version_two_cases() {
 	let server = Server::start().await;
 	plumb_backend::publish_bundled_cases(&server.db)
 		.await
 		.unwrap();
+	let steps = plumb_db::MIGRATIONS
+		.iter()
+		.rev()
+		.position(|migration| migration.name.ends_with("_case_releases"))
+		.unwrap()
+		+ 1;
 	let error = server
 		.db
-		.rollback(plumb_db::MIGRATIONS, 2)
+		.rollback(plumb_db::MIGRATIONS, steps)
 		.await
 		.unwrap_err();
 	assert!(
@@ -887,6 +909,7 @@ async fn release_schema_rollback_preserves_version_two_cases() {
 		),
 		"{error:#?}"
 	);
+	server.db.migrate(plumb_db::MIGRATIONS).await.unwrap();
 	let case: CaseDetail = server
 		.call("get_case", None, json!({"slug": "starship-flight-15"}))
 		.await;

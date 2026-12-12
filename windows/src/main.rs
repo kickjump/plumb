@@ -16,7 +16,6 @@ mod application {
 	use std::cell::Cell;
 	use std::cell::RefCell;
 	use std::rc::Rc;
-	use std::sync::Arc;
 	use std::sync::atomic::AtomicU32;
 	use std::sync::atomic::Ordering;
 	use std::time::Duration;
@@ -60,7 +59,7 @@ mod application {
 		super::generated::configure(&mut app);
 		// SAFETY: The platform API reads the ID of this already-running UI thread.
 		PLUGIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
-		install_engine(&mut plugins, &mut app)?;
+		super::generated::plugins(&mut plugins, &mut app)?;
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 
@@ -88,15 +87,6 @@ mod application {
 		Ok(())
 	}
 
-	fn install_engine(
-		plugins: &mut PluginHost,
-		host: &mut WasmHost<WindowsBackend>,
-	) -> runtime::AppResult<()> {
-		// The pinned SDK generator does not register plugins for Win32.
-		plugins.install_async(host, Arc::new(plumb_engine_native::host::Engine::default()))?;
-		Ok(())
-	}
-
 	#[allow(
 		unsafe_code,
 		reason = "Win32 posts a message with no pointers or borrowed memory"
@@ -118,7 +108,7 @@ mod application {
 		host.replace_guest(wasm)?;
 		plugins.reset();
 		super::generated::configure(host);
-		install_engine(plugins, host)?;
+		super::generated::plugins(plugins, host)?;
 		let (width, height) = window.client_size()?;
 		host.start(width, height)?;
 		host.pump_timers()?;

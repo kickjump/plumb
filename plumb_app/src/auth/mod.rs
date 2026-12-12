@@ -15,8 +15,8 @@ mod security;
 mod sign_in;
 
 pub use devices::Devices;
-use leptoskit::leptos::prelude::provide_context;
-use leptoskit::leptos::prelude::use_context;
+use leptoskit::reactive::provide_context;
+use leptoskit::reactive::use_context;
 pub use security::Security;
 pub use sign_in::SignIn;
 

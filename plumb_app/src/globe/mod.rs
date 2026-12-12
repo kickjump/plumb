@@ -1,8 +1,8 @@
 //! The shared globe viewport and the controls available to screens.
 
-use leptoskit::leptos::prelude::provide_context;
-use leptoskit::leptos::prelude::use_context;
 use leptoskit::prelude::*;
+use leptoskit::reactive::provide_context;
+use leptoskit::reactive::use_context;
 
 pub mod geometry;
 
@@ -286,8 +286,8 @@ pub(crate) fn provide() {
 
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 pub(crate) fn bind_viewport(visible: impl Fn() -> bool + Send + Sync + 'static) {
-	use leptos::prelude::Effect;
-	use leptos::prelude::Memo;
+	use leptoskit::reactive::Effect;
+	use leptoskit::reactive::Memo;
 
 	let Some(globe) = GlobeHandle::current() else {
 		return;

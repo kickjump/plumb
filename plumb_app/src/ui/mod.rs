@@ -58,11 +58,9 @@ mod tests {
 /// Helpers for the widget tests.
 #[cfg(test)]
 pub(crate) mod testing {
-	use reactive_graph::owner::Owner;
+	use leptoskit::reactive::Owner;
 
-	/// Makes a reactive owner current on this thread and returns it. Hold the value for the
-	/// whole test. A signal needs an owner when the workspace's feature unification turns on
-	/// `sandboxed-arenas`, as it does when every workspace crate is tested together.
+	/// Makes an owner current for the lifetime of the widget test.
 	pub(crate) fn owner() -> Owner {
 		let owner = Owner::new();
 		owner.set();

@@ -13,7 +13,7 @@ crate-type = ["staticlib"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 leptoskit_bridge_ffi = { workspace = true, features = ["app", "async-host"] }
-leptoskit_plugin_http = { workspace = true, features = ["async-host"] }
+plumb_http = { path = "../crates/plumb_http", features = ["async-host"] }
 leptoskit_plugin_secure_store = { workspace = true }
 leptoskit_plugin_passkeys = { workspace = true }
 leptoskit_plugin_web_auth = { workspace = true }

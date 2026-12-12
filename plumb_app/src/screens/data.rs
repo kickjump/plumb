@@ -32,14 +32,35 @@ pub(super) fn rpc_query<Q: Operation>(
 where
 	Q::Output: Clone,
 {
-	// Native rebuilds the screen to apply each finding and ruler update.
-	// One observer per screen keeps those rebuilds from retrying failed HTTP calls.
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
-	return remember_keyed(key, || use_rpc_query(args)).get_untracked();
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
-	{
-		let _ = key;
-		use_rpc_query(args)
+	// Both web and native rebuild the screen for each dial change. Keep one
+	// observer until the screen leaves the tree, including across SSR passes.
+	remember_keyed(key, || {
+		use leptoskit::reactive::Owner;
+
+		let owner = if cfg!(target_arch = "wasm32") {
+			// A long-lived client must not retain each previous screen as a child.
+			let client = leptoskit::query::use_query_client();
+			let owner = Owner::new_root(Owner::current_shared_context());
+			owner.with(|| client.provide());
+			owner
+		} else {
+			// In-process SSR calls inherit the request, including its session.
+			Owner::new()
+		};
+		let query = owner.with(|| use_rpc_query(args));
+		ScreenQuery { owner, query }
+	})
+	.with_untracked(|screen| screen.query)
+}
+
+struct ScreenQuery<T> {
+	owner: leptoskit::reactive::Owner,
+	query: QueryHandle<T, FnError>,
+}
+
+impl<T> Drop for ScreenQuery<T> {
+	fn drop(&mut self) {
+		self.owner.cleanup();
 	}
 }
 
@@ -173,7 +194,7 @@ pub(super) fn offline_catalogue() -> (Load<Page<CaseSummary>>, BTreeMap<String, 
 			items: details.into_iter().map(local_summary).collect(),
 			next_offset: None,
 		};
-		return (Load::Offline(page), counts);
+		(Load::Offline(page), counts)
 	}
 	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 	{

@@ -57,6 +57,7 @@ const LIGHT: Palette = Palette {
 	muted_ink: rgb(0x5d5063),
 	marker: rgb(0xeadcc0),
 	accent: rgb(0x34283f),
+	active: rgb(0x34283f),
 	washes: &[rgb(0xfffaf0)],
 };
 
@@ -66,6 +67,7 @@ const DARK: Palette = Palette {
 	muted_ink: rgb(0xbcb0bf),
 	marker: rgb(0x4a4053),
 	accent: rgb(0xf1e8d8),
+	active: rgb(0xf1e8d8),
 	washes: &[rgb(0x2b2630)],
 };
 

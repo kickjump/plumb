@@ -168,11 +168,11 @@ pub(super) fn start(
 	{
 		use futures::future::AbortHandle;
 		use futures::future::Abortable;
-		use leptoskit::leptos::prelude::UpdateUntracked;
 		use leptoskit::prelude::*;
+		use leptoskit::reactive::UpdateUntracked;
 
 		let (abort, registration) = AbortHandle::new_pair();
-		leptoskit::leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			let run = async move {
 				while let Some(cursor) = state.try_get_untracked().filter(|cursor| cursor.playing())
 				{

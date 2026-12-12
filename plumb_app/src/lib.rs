@@ -7,13 +7,17 @@ pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
 pub mod routes;
-#[cfg(feature = "extension")]
+#[cfg(all(target_arch = "wasm32", feature = "extension"))]
 mod extension;
 
-/// Where native apps find the server; browsers use the page's own origin.
-/// An Android emulator reaches the computer running `leptoskit dev` at
-/// `http://10.0.2.2:3000`. Change this to your site's origin before you ship.
-pub const SERVER: &str = "http://localhost:3000";
+/// Native builds accept an HTTPS origin via `PLUMB_SERVER_URL`. Browsers use
+/// the page origin. The Android emulator reaches the host on 10.0.2.2.
+#[cfg(all(target_arch = "wasm32", feature = "native"))]
+pub const SERVER: &str = match plumb_http::SERVER_ORIGIN {
+	Some(origin) => origin,
+	None if cfg!(feature = "android") => "http://10.0.2.2:3000",
+	None => "http://localhost:3000",
+};
 
 /// Starts the query cache and sign-in screens in the current reactive owner.
 pub fn provide() {
@@ -25,95 +29,81 @@ pub fn provide() {
 
 /// The browser and server adapter for the same application tree.
 #[cfg(feature = "web")]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
+#[allow(non_snake_case)]
+pub fn App() -> leptoskit::web::HtmlNode {
+	// Async SSR can render twice, and the browser repeats this call on signal
+	// changes. Keep one router, query cache and globe session per application.
+	let navigation =
+		leptoskit::reactive::use_context::<routes::Navigation>().unwrap_or_else(|| {
+			provide();
+			let navigation = web_navigation();
+			#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
+			globe::bind_viewport({
+				let navigation = navigation.clone();
+				move || {
+					matches!(
+						navigation.current(),
+						routes::Route::Home
+							| routes::Route::CaseRoute(_)
+							| routes::Route::ClaimRoute(_)
+							| routes::Route::WalkthroughRoute(_)
+					)
+				}
+			});
+			leptoskit::reactive::provide_context(navigation.clone());
+			navigation
+		});
 
-	provide();
-	let navigation = {
-		#[cfg(target_arch = "wasm32")]
-		{
-			routes::Navigation::from_browser()
-				.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			#[cfg(feature = "ssr")]
-			{
-				leptoskit_router::ssr::navigation_from_request::<routes::Route>()
-					.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-			}
-			#[cfg(not(feature = "ssr"))]
-			{
-				routes::Navigation::new(routes::Route::Home)
-			}
-		}
-	};
-
-	#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
-	globe::bind_viewport({
-		let navigation = navigation.clone();
-		move || {
-			matches!(
-				navigation.current(),
-				routes::Route::Home
-					| routes::Route::CaseRoute(_)
-					| routes::Route::ClaimRoute(_)
-					| routes::Route::WalkthroughRoute(_)
-			)
-		}
-	});
-
-	let screen = Suspense(
-		SuspenseProps::builder()
-			.children(TypedChildren::to_children(move || {
-				leptoskit::web::screen(move || navigation.render())
-			}))
-			.build(),
-	);
 	#[cfg(not(feature = "extension"))]
 	{
-		(leptoskit::web::render(globe::GlobeViewport()), screen)
+		// A single hydration root keeps the canvas mounted across route changes.
+		leptoskit::web::html::div()
+			.attr("style", "display:contents")
+			.child(globe::GlobeViewport())
+			.child(navigation.render())
+			.into()
 	}
 	#[cfg(feature = "extension")]
-	screen
+	leptoskit::web::render(navigation.render())
 }
 
-/// The complete HTML document sent by the SSR server.
 #[cfg(feature = "web")]
-pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
-
-	leptos::view! {
-		<!DOCTYPE html>
-		<html lang="en" data-lk-appearance="light">
-			<head>
-				<meta charset="utf-8" />
-				<meta name="viewport" content="width=device-width, initial-scale=1" />
-				<link rel="icon" href="data:," />
-				<title>"Plumb"</title>
-				<HydrationScripts options />
-				<style>{include_str!("../../assets/app.css")}</style>
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+fn web_navigation() -> routes::Navigation {
+	#[cfg(target_arch = "wasm32")]
+	let route = routes::Navigation::from_browser();
+	#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
+	let route = leptoskit_router::ssr::navigation_from_request::<routes::Route>();
+	#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
+	if let Ok(navigation) = route {
+		return navigation;
 	}
+	routes::Navigation::new(routes::Route::Home)
+}
+
+/// Document `<head>` metadata and application body sent by the SSR server.
+#[cfg(feature = "web")]
+pub fn shell() -> leptoskit::web::HtmlNode {
+	if let Some(meta) = leptoskit::web::MetaContext::current() {
+		meta.set_title("Plumb");
+		meta.set_html_attr("data-lk-appearance", "light");
+		meta.add_link(
+			leptoskit::web::html::link()
+				.attr("rel", "icon")
+				.attr("href", "data:,"),
+		);
+		meta.add_head_node(leptoskit::web::html::style().raw_html(
+			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
+		));
+	}
+
+	App()
 }
 
 /// Hydrates server markup when the document's hydration script calls it.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
-	#[cfg(feature = "devtools")]
-	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	// The browser's sign-in client talks to the page's own origin, and
-	// configures the RPC client and live socket too.
-	leptos::mount::hydrate_body(|| {
-		leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
-		App()
-	});
+	leptoskit::web::hydrate_html_body(browser_view(App)).forget();
 }
 
 /// Mounts the CSR application when the browser loads its Wasm module.
@@ -125,12 +115,30 @@ pub fn hydrate() {
 ))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
+	leptoskit::web::mount_html_to_body(browser_view(App)).forget();
+}
+
+#[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "extension")))]
+fn browser_view<T>(render: impl Fn() -> T) -> impl Fn() -> T {
 	#[cfg(feature = "devtools")]
 	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptos::mount::mount_to_body(|| {
-		leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
-		App()
-	});
+	let root = std::sync::OnceLock::new();
+	move || {
+		let owner = root.get_or_init(|| {
+			// Keep the renderer's remembered controls and hydration payload when
+			// creating an owner that outlives the first render effect.
+			let state = leptoskit::reactive::expect_context::<leptoskit::remember::ScreenState>();
+			let owner = leptoskit::reactive::Owner::new_root(
+				leptoskit::reactive::Owner::current_shared_context(),
+			);
+			owner.with(|| {
+				state.provide();
+				leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
+			});
+			owner
+		});
+		owner.with(&render)
+	}
 }
 
 /// The native guest's executor for requests the query client starts itself.
@@ -207,5 +215,5 @@ pub extern "C" fn leptoskit_abi_version() -> i32 {
 }
 
 // The browser extension's popup and background worker; see `extension.rs`.
-#[cfg(feature = "extension")]
+#[cfg(all(target_arch = "wasm32", feature = "extension"))]
 leptoskit::extension::entry!(main: extension::main, background: extension::background);

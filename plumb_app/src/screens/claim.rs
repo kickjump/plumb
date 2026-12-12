@@ -867,7 +867,7 @@ fn spawn(task: impl Future<Output = ()> + 'static) {
 	#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
 	leptoskit::guest::spawn(task);
 	#[cfg(not(all(target_arch = "wasm32", feature = "native", not(feature = "web"))))]
-	leptoskit::leptos::task::spawn_local(task);
+	leptoskit::reactive::spawn_local(task);
 }
 
 #[cfg(test)]

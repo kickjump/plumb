@@ -8,6 +8,14 @@ use leptoskit::db::Db;
 use leptoskit::rpc::server::Server;
 #[cfg(feature = "server")]
 use leptoskit::server::axum;
+#[cfg(feature = "server")]
+use leptoskit::server::axum::Json;
+#[cfg(feature = "server")]
+use leptoskit::server::axum::http::StatusCode;
+#[cfg(feature = "server")]
+use leptoskit::server::axum::response::IntoResponse;
+#[cfg(feature = "server")]
+use leptoskit::server::axum::routing::get;
 
 #[cfg(feature = "server")]
 mod narration;
@@ -41,11 +49,22 @@ where
 	S: Clone + Send + Sync + 'static,
 {
 	narration::start_cleanup(operations.db().clone());
-	operations.router().merge(narration::routes(
-		narration::Narrator::from_env(),
-		rates::APP_RATES.clone(),
-	))
+	operations
+		.router()
+		.route("/api/health", get(health_handler))
+		.merge(narration::routes(
+			narration::Narrator::from_env(),
+			rates::APP_RATES.clone(),
+		))
 }
 
 #[cfg(feature = "server")]
 pub use plumb_db::import_bundled_cases as publish_bundled_cases;
+
+#[cfg(feature = "server")]
+async fn health_handler() -> impl IntoResponse {
+	match rpc::health().await {
+		Ok(health) => Json(health).into_response(),
+		Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.ser().body).into_response(),
+	}
+}

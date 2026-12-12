@@ -41,12 +41,6 @@ use leptoskit::auth::client::use_wallet_settings;
 use leptoskit::auth::client::verify_code;
 use leptoskit::auth::client::wallet_apps;
 use leptoskit::auth::client::wallet_sign_in;
-use leptoskit::leptos::prelude::Effect;
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::RwSignal;
-use leptoskit::leptos::prelude::Set;
-use leptoskit::leptos::prelude::Update;
 use leptoskit::prelude::*;
 use leptoskit::query::ErrorArgs;
 use leptoskit::query::MutateCallbacks;
@@ -56,6 +50,12 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
+use leptoskit::reactive::Effect;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::GetUntracked;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
+use leptoskit::reactive::Update;
 
 // Passkey sign-in is offered only when the server is configured for WebAuthn.
 const PASSKEY_SIGN_IN_ENABLED: bool = false;
@@ -780,7 +780,7 @@ fn hold_off(
 		return;
 	};
 
-	leptoskit::leptos::task::spawn_local(count_down(
+	leptoskit::reactive::spawn_local(count_down(
 		wait,
 		manual,
 		countdown,
@@ -920,7 +920,7 @@ pub fn sentence(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use leptoskit::leptos::prelude::Owner;
+	use leptoskit::reactive::Owner;
 
 	use super::*;
 

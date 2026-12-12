@@ -111,7 +111,6 @@ data_collection = ["none"]
 
 [[plugins]]
 name = "router"
-leptos = false
 
 [plugins.options]
 dir = "plumb_app/src/routes"
