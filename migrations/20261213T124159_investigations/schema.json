@@ -1378,7 +1378,8 @@
           ],
           "on_delete": "cascade"
         }
-      ]
+      ],
+      "on_account_merge": "keep_survivor"
     },
     {
       "name": {

@@ -79,6 +79,22 @@
 }
 
 /* The shared LeptosKit screen brings its own viewport, card and control styles. */
+#plumb-account .account-desk > div:has(> .survey-globe) { display: contents; }
+#plumb-account #plumb-layout {
+	--plumb-input-bg: #fffef9;
+	--plumb-input-bg-focus: white;
+	--plumb-ink-3: #736b76;
+	--plumb-accent: #855000;
+}
+#plumb-account :is(#plumb-layout, [data-testid="plumb-auth"], [data-testid="plumb-auth-card"]) {
+	min-height: 0 !important;
+	padding: 0 !important;
+	background: transparent !important;
+	border: none;
+	box-shadow: none;
+	color: var(--ink);
+}
+#plumb-account [data-testid="plumb-auth-card"] :is(span, label, p, h1) { color: inherit; }
 #plumb-account :is(.min-h-screen, .w-full) {
 	padding: 0;
 	min-height: 0;
@@ -131,12 +147,12 @@
 }
 #plumb-account .account-paper :is(button, a):hover { background: var(--tint); }
 #plumb-account .flex-row a { flex: 1; }
-#plumb-account .account-paper :is(.bg-indigo-500, a[href="/"]) {
+#plumb-account .account-paper :is(button[class*="bg-[#FFB650]"], a[href="/"]) {
 	background: var(--ink);
 	color: var(--paper);
 	border-color: var(--ink);
 }
-#plumb-account .account-paper :is(.bg-indigo-500, a[href="/"]):hover { background: #493957; }
+#plumb-account .account-paper :is(button[class*="bg-[#FFB650]"], a[href="/"]):hover { background: #493957; }
 #plumb-account .account-paper .bg-rose-600 { border-color: #902437; color: #902437; }
 #plumb-account .account-paper :is(input, button, a):focus-visible {
 	outline: 2px solid #855000;
