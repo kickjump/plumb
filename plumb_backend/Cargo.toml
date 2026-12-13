@@ -14,20 +14,28 @@ server-feature = "server"
 plumb_shared = { path = "../plumb_shared" }
 plumb_db = { path = "../plumb_db", optional = true }
 plumb_engine = { path = "../crates/plumb_engine", optional = true }
+getrandom = { version = "0.4", optional = true }
+hex = { version = "0.4", optional = true }
 leptoskit = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 reqwest = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 uuid = { version = "1", features = ["serde"] }
 thiserror = { workspace = true, optional = true }
 
 [features]
 server = [
+    "dep:getrandom",
+    "dep:hex",
     "dep:leptoskit",
     "dep:plumb_db",
     "dep:reqwest",
+    "dep:schemars",
     "dep:serde_json",
+    "dep:sha2",
     "dep:thiserror",
     "dep:plumb_engine",
     "leptoskit/server",
@@ -41,6 +49,7 @@ server = [
 [dev-dependencies]
 http-body-util = "0.1"
 serde_json.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints]

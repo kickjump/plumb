@@ -1,0 +1,425 @@
+/* The field sheet */
+#studio .inspector :is(.question, .panel-body, .tabs) {
+	--margin: clamp(20px, 1.85vw, 28px);
+	padding-inline: var(--margin);
+}
+#studio .inspector .question { padding-top: 10px; }
+#studio .inspector .line { flex-wrap: wrap; }
+#studio .inspector .kicker {
+	color: var(--muted);
+	letter-spacing: .065em;
+	flex: 1;
+}
+#studio .inspector .kicker::after {
+	content: "";
+	flex: 1;
+	height: 2px;
+	background: var(--rule);
+	clip-path: polygon(0 30%, 30% 10%, 100% 58%, 88% 82%, 28% 91%, 0 76%);
+}
+#studio .inspector h2 {
+	margin: 1px 0 18px;
+	font: 400 clamp(27px, 2.1vw, 32px)/1.12 var(--serif);
+	letter-spacing: -.026em;
+	text-wrap: balance;
+}
+#studio .inspector h3 {
+	font: 600 21px/1.15 var(--serif);
+	letter-spacing: -.025em;
+}
+#studio .inspector p { color: var(--muted); line-height: 1.5; }
+#studio .inspector .inline {
+	min-height: 40px;
+	gap: 5px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--muted);
+}
+#studio .inspector .inline .glyph { width: 16px; height: 16px; stroke-width: 2; }
+#studio .inspector .inline:enabled:hover {
+	color: var(--ink);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+/* Dossier tabs, with a cut shoulder on the open leaf. */
+#studio .inspector .tabs {
+	display: grid;
+	grid-template-columns: 1fr 1.1fr .9fr;
+	border-bottom: 1px solid var(--ink);
+}
+#studio .inspector .tabs button {
+	position: relative;
+	isolation: isolate;
+	min-height: 44px;
+	border-radius: 0;
+	color: var(--muted);
+	font-weight: 600;
+}
+#studio .inspector .tabs button::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: var(--tint);
+	clip-path: polygon(0 100%, 2px 4px, 5px 2px, calc(100% - 11px) 0, 100% 11px, 100% 100%);
+	opacity: 0;
+}
+#studio .inspector .tabs button:hover::before { opacity: .6; }
+#studio .inspector .tabs button[aria-pressed=true] { color: var(--paper); }
+#studio .inspector .tabs button[aria-pressed=true]::before { opacity: 1; background: var(--ink); }
+#studio .inspector .tabs small { font: 600 13px var(--mono); }
+#studio .inspector .panel-body { padding-bottom: 20px; }
+
+/* Observation and engraved thumb */
+#studio .inspector .observation { padding: 16px 0 4px; border-bottom: 1px solid var(--rule); }
+#studio .inspector .observation label { font-size: 16px; font-weight: 600; }
+#studio .inspector .observation output {
+	font: 600 26px/1.2 var(--mono);
+	letter-spacing: -.045em;
+}
+#studio .inspector #measured {
+	--thumb: linear-gradient(90deg, transparent 46%, var(--ink) 46% 54%, transparent 54%) center / 100% 58% no-repeat var(--brass);
+	display: block;
+	appearance: none;
+	width: 100%;
+	height: 42px;
+	border: 0;
+	padding: 0;
+	margin: 1px 0 -2px;
+	border-radius: 2px;
+	cursor: ew-resize;
+	background:
+		linear-gradient(90deg, var(--ink) var(--fill), #897f88 var(--fill)) center / 100% 3px no-repeat,
+		repeating-linear-gradient(90deg, var(--muted) 0 1px, transparent 1px 10%) 50% 91% / calc(100% - 24px) 10px no-repeat,
+		repeating-linear-gradient(90deg, #a39891 0 1px, transparent 1px 2%) 50% 80% / calc(100% - 24px) 5px no-repeat;
+}
+#studio .inspector #measured::-webkit-slider-thumb {
+	appearance: none;
+	width: 24px;
+	height: 29px;
+	background: var(--thumb);
+	border: 2px solid var(--ink);
+	border-radius: 6px 6px 10px 10px;
+	box-shadow: inset 0 2px #fff8, 0 2px 0 #30263c40;
+}
+#studio .inspector #measured::-moz-range-thumb {
+	box-sizing: border-box;
+	width: 24px;
+	height: 29px;
+	background: var(--thumb);
+	border: 2px solid var(--ink);
+	border-radius: 6px 6px 10px 10px;
+	box-shadow: inset 0 2px #fff8, 0 2px 0 #30263c40;
+}
+#studio .inspector #measured:hover { --brass: #ffd18b; }
+#studio .inspector #measured:active { --brass: #f4ad48; }
+#studio .inspector #original-reading { font-size: 14px; color: var(--muted); }
+#studio .inspector #original-reading strong { display: inline-block; padding: 5px 8px 0 0; color: var(--ink); }
+#studio .inspector .minor .inline { font-weight: 500; }
+
+/* Each interval and the plumb line share the same plotting area. */
+#studio .inspector .section-head { margin: 6px 0 4px; }
+#studio .inspector .alternatives { --legend: 39%; margin: 0 7px 21px 0; }
+#studio .inspector :is(.axis, .alternative) {
+	display: grid;
+	grid-template-columns: var(--legend) minmax(0, 1fr);
+	align-items: center;
+	gap: 0;
+	text-align: left;
+}
+#studio .inspector .axis { color: var(--muted); padding-bottom: 8px; }
+#studio .inspector .reference {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding-right: 5px;
+	font-size: 13px;
+	font-weight: 600;
+}
+#studio .inspector .reference::before {
+	content: "";
+	flex: none;
+	width: 9px;
+	height: 15px;
+	background: var(--ink);
+	clip-path: polygon(40% 0, 60% 0, 60% 30%, 100% 48%, 50% 100%, 0 48%, 40% 30%);
+}
+#studio .inspector .limits {
+	display: flex;
+	justify-content: space-between;
+	gap: 6px;
+	font: 12px/1.3 var(--mono);
+}
+#studio .inspector .limits span:last-child { text-align: right; }
+#studio .inspector .plot { position: relative; }
+#studio .inspector .alternative {
+	position: relative;
+	width: 100%;
+	border-radius: 0;
+	min-height: 74px;
+	padding: 10px 0;
+	border-block-start: 1px solid var(--rule);
+	--row: var(--paper);
+	background: var(--row);
+}
+#studio .inspector .alternative:last-of-type { border-block-end: 1px solid var(--rule); }
+#studio .inspector .alternative:hover { --row: #f8f1e2; }
+#studio .inspector .alternative[aria-pressed=true] { --row: var(--tint); }
+#studio .inspector .alternative:is(:hover, [aria-pressed=true]) {
+	box-shadow: -8px 0 var(--row), 7px 0 var(--row);
+}
+#studio .inspector .alternative[aria-pressed=true]::before,
+#studio .inspector .tallies button[aria-pressed=true]::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 -10px;
+	width: 4px;
+	background: var(--ink);
+	clip-path: polygon(28% 0, 98% 3%, 80% 92%, 55% 100%, 0 98%, 14% 34%);
+}
+#studio .inspector .legend { display: grid; gap: 5px; padding-right: 12px; }
+#studio .inspector .legend b { font-size: 16px; line-height: 1.2; letter-spacing: -.015em; }
+#studio .inspector .prediction { min-width: 0; text-align: center; }
+#studio .inspector .prediction small {
+	position: relative;
+	z-index: 2;
+	font: 600 13px/1.35 var(--mono);
+	letter-spacing: -.025em;
+	padding: 2px 4px;
+	color: var(--ink);
+	background: var(--row);
+	box-shadow: 0 0 0 2px var(--row);
+}
+#studio .inspector .gauge {
+	display: block;
+	position: relative;
+	height: 18px;
+	margin-bottom: 6px;
+	background: linear-gradient(#948b91 0 0) center / 100% 1px no-repeat;
+}
+#studio .inspector .gauge i {
+	position: absolute;
+	inset-block: 5px;
+	container-type: inline-size;
+	background: var(--ink);
+}
+#studio .inspector .gauge i::before,
+#studio .inspector .gauge i::after {
+	content: "";
+	position: absolute;
+	inset-block: -4px;
+	width: 2px;
+	background: var(--ink);
+}
+#studio .inspector .gauge i::before { left: -1px; }
+#studio .inspector .gauge i::after { right: -1px; }
+/* A point too narrow to resolve stays visible under the plumb line.
+   Keep both ends at their actual positions, even on a very wide time scale. */
+@container (width < 4px) {
+	#studio .inspector .gauge i::before {
+		width: 10px;
+		height: 10px;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		border-radius: 50%;
+	}
+	#studio .inspector .gauge i::after { display: none; }
+}
+#studio .inspector .overlay {
+	position: absolute;
+	inset: 0 0 0 var(--legend);
+	pointer-events: none;
+}
+#studio .inspector .window {
+	position: absolute;
+	inset-block: 0;
+	background: repeating-linear-gradient(-45deg, #30263c40 0 1px, #30263c0d 1px 4px);
+}
+#studio .inspector .plumb {
+	position: absolute;
+	inset-block: 0;
+	width: 2px;
+	transform: translateX(-50%);
+	background: var(--ink);
+	box-shadow: 0 0 0 1px var(--paper);
+}
+#studio .inspector .plumb::before {
+	content: "";
+	position: absolute;
+	top: -3px;
+	left: -3px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--ink);
+}
+#studio .inspector .plumb svg { position: absolute; width: 16px; left: -7px; top: 100%; }
+
+/* Pigment streaks run along the stroke, between its two chisel ends. */
+#studio .inspector .fits { --wash: #9ac1e6; }
+#studio .inspector .borderline { --wash: #f2cd63; }
+#studio .inspector .conflicts { --wash: #f59a7a; }
+#studio .inspector :is(.legend, dt) em {
+	position: relative;
+	isolation: isolate;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	width: max-content;
+	padding: 2px 11px 2px 7px;
+	font: 700 14px/1.4 var(--sans);
+	color: #281f31;
+}
+#studio .inspector em .glyph { width: 16px; height: 16px; stroke-width: 2.6; }
+#studio .inspector :is(.legend, dt) em::before {
+	content: "";
+	position: absolute;
+	inset: 0 -1px;
+	z-index: -1;
+	transform: rotate(-1.5deg);
+	background:
+		linear-gradient(#fff6, transparent 9%, #fff5 12%, transparent 16% 36%, #fff3 38%, transparent 41% 80%, #fff4 84%, transparent 90%),
+		repeating-linear-gradient(1deg, #fff2 0 .7px, transparent .7px 3px), var(--wash);
+	clip-path: polygon(4% 4%, 32% 2%, 79% 4%, 94% 0, 92% 6%, 100% 5%, 97% 23%, 99% 24%, 96% 53%, 98% 56%, 94% 93%, 84% 96%, 35% 94%, 8% 100%, 10% 94%, 0 97%, 2% 74%, 0 70%, 3% 39%, 1% 37%);
+}
+#studio .inspector .legend .conflicts::before { transform: rotate(.8deg); }
+
+/* Selected finding */
+#studio .inspector .trial { margin: 0 0 8px; font-weight: 600; }
+#studio .inspector .trial button {
+	min-height: 44px;
+	padding: 0 12px;
+	background: var(--brass);
+	border: 1.5px solid var(--ink);
+	font: 600 15px var(--mono);
+	box-shadow: 1px 2px var(--ink);
+}
+#studio .inspector .trial button:hover { background: #ffd591; }
+#studio .inspector .trial button:active { transform: translateY(1px); box-shadow: 0 1px var(--ink); }
+#studio .inspector .assumption .line { flex-wrap: nowrap; }
+#studio .inspector .assumption .inline { flex: none; }
+#studio .inspector .result { font-size: 16px; line-height: 1.4; color: var(--ink); }
+#studio .inspector .bounds {
+	display: grid;
+	gap: 5px;
+	margin: 14px 0 10px;
+	padding-block: 10px;
+	border-block: 1px solid var(--rule);
+}
+#studio .inspector .bounds .line { color: var(--muted); }
+#studio .inspector .bounds .line b { text-align: right; font: 600 14px var(--mono); color: var(--ink); }
+
+/* Evidence register and method notes */
+#studio .inspector .evidence .section-head { margin-top: 12px; }
+#studio .inspector .tallies {
+	margin: 16px 0 5px;
+	border-block-end: 1px solid var(--rule);
+}
+#studio .inspector .tallies button {
+	position: relative;
+	display: flex;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	padding: 10px 6px;
+	border-top: 1px solid var(--rule);
+	width: 100%;
+	min-height: 48px;
+	border-radius: 0;
+	text-align: left;
+}
+#studio .inspector .tallies button:hover { background: #f8f1e2; }
+#studio .inspector .tallies button[aria-pressed=true] { background: var(--tint); }
+#studio .inspector .tallies small {
+	color: var(--muted);
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+#studio .inspector article { padding: 10px 0 20px; }
+#studio .inspector article + article { border-top: 1px solid var(--rule); }
+#studio .inspector article .line { flex-wrap: nowrap; font-weight: 600; font-size: 17px; }
+#studio .inspector article .line button { flex: none; width: 42px; height: 42px; }
+#studio .inspector article .line button:hover { background: var(--tint); }
+#studio .inspector article a {
+	display: block;
+	padding: 9px 0;
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+}
+#studio .inspector article a:hover { text-decoration-thickness: 2px; }
+#studio .inspector article a .glyph { margin-left: 3px; vertical-align: middle; width: 17px; height: 17px; }
+#studio .inspector article small { font: 13px var(--mono); color: var(--muted); }
+#studio .inspector article p { margin: 10px 0 14px; color: var(--ink); }
+#studio .inspector .stance {
+	display: grid;
+	grid-template-columns: 1fr 1.2fr 1fr;
+	border: 1px solid var(--muted);
+	border-radius: 5px;
+}
+#studio .inspector .stance button {
+	border-radius: 3px;
+	min-height: 44px;
+	font-weight: 600;
+	font-size: 14px;
+}
+#studio .inspector .stance button:hover { background: var(--tint); }
+#studio .inspector .stance button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+#studio .inspector .method h3 { margin-bottom: 9px; padding-top: 18px; }
+#studio .inspector .method p + h3 { border-top: 1px solid var(--rule); margin-top: 18px; }
+#studio .inspector .method h3 + p { color: var(--ink); }
+#studio .inspector .method p + p { margin-top: 10px; }
+#studio .inspector .method dl {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 12px;
+	margin: 18px 0;
+	align-items: baseline;
+}
+#studio .inspector .method dd { margin: 0; }
+
+@media (min-width: 901px) and (max-height: 920px) {
+	#studio .inspector .question { padding-top: 6px; }
+	#studio .inspector h2 { font-size: clamp(24px, 3.2vh, 27px); margin-bottom: 10px; }
+	#studio .inspector .observation { padding: 10px 0 0; }
+	#studio .inspector .alternative { min-height: clamp(60px, 7.6vh, 68px); padding-block: 5px; }
+	#studio .inspector .section-head { margin-block: 1px; }
+	#studio .inspector .bounds { margin-block: 8px; padding-block: 6px; gap: 2px; }
+	#studio .inspector .trial { margin-bottom: 3px; }
+}
+@media (max-width: 600px) {
+	#studio .inspector :is(.question, .panel-body, .tabs) { --margin: 16px; }
+	#studio .inspector .question { padding-top: 6px; }
+	#studio .inspector h2 { font-size: clamp(22px, 5.85vw, 27px); margin-bottom: 10px; }
+	#studio .inspector .observation { padding: 8px 0 2px; }
+	#studio .inspector .tabs button { min-height: 41px; font-size: 14px; gap: 4px; }
+	#studio .inspector .prediction small { font-size: 12px; }
+	#studio .inspector .legend b { font-size: 15px; }
+}
+@media (max-width: 380px) {
+	#studio .inspector :is(.question, .panel-body, .tabs) { --margin: 14px; }
+	#studio .inspector h3 { font-size: 19px; }
+	#studio .inspector .inline, #studio .inspector .stance button { font-size: 13px; }
+	#studio .inspector .alternatives { --legend: 42%; }
+	#studio .inspector .limits { font-size: 11px; }
+	#studio .inspector .legend { padding-right: 6px; }
+	#studio .inspector :is(.legend, dt) em { font-size: 13px; padding-inline: 5px 8px; }
+	#studio .inspector .observation output { font-size: 21px; }
+	#studio .inspector .trial { font-size: 14px; }
+}
+@media (forced-colors: active) {
+	#studio .inspector button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px; }
+	#studio .inspector button:focus-visible { outline: 3px dashed ButtonText; outline-offset: 0; }
+	#studio .inspector #measured { appearance: auto; background: Canvas; }
+	#studio .inspector :is(.legend, dt) em::before { display: none; }
+	#studio .inspector .gauge i,
+	#studio .inspector .gauge i::before,
+	#studio .inspector .gauge i::after,
+	#studio .inspector .plumb,
+	#studio .inspector .plumb::before { background: CanvasText; }
+	#studio .inspector .plumb { outline: 1px solid Canvas; }
+	#studio .inspector .window { border-inline: 1px dotted CanvasText; }
+	#studio .inspector .trial button, #studio .inspector .stance button { border: 1px solid ButtonText; }
+}

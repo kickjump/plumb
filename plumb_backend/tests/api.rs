@@ -19,6 +19,11 @@ use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::http::header;
 use leptoskit::server::tokio;
 use leptoskit_rpc::FnError;
+use leptoskit_rpc::Operation;
+use plumb_backend::rpc::investigations::DeleteInvestigation;
+use plumb_backend::rpc::investigations::EvaluateInvestigation;
+use plumb_backend::rpc::investigations::ListInvestigations;
+use plumb_backend::rpc::investigations::SaveInvestigation;
 use plumb_db::Case;
 use plumb_db::NewCase;
 use plumb_db::ReleaseSource;
@@ -27,6 +32,7 @@ use plumb_engine::Verdict;
 use plumb_engine::evaluate;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
+use plumb_shared::investigation;
 use plumb_shared::records::Answer;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
@@ -96,6 +102,35 @@ impl Server {
 		let (status, result) = self.post(&format!("/rpc/{name}"), token, body).await;
 		assert_eq!(status, StatusCode::OK, "{name}: {result}");
 		serde_json::from_str(&result).unwrap_or_else(|error| panic!("{name}: {error}: {result}"))
+	}
+
+	async fn run<O: Operation>(&self, token: Option<&str>, operation: O) -> O::Output {
+		self.call(O::NAME, token, json!(operation)).await
+	}
+
+	async fn assert_rollback_guard(&self, migration: &str, constraint: &str) {
+		let steps = plumb_db::MIGRATIONS
+			.iter()
+			.rev()
+			.position(|entry| entry.name.ends_with(migration))
+			.unwrap()
+			+ 1;
+		let error = self
+			.db
+			.rollback(plumb_db::MIGRATIONS, steps)
+			.await
+			.unwrap_err();
+		assert!(
+			matches!(
+				&error,
+				MigrationError::Failed {
+					source: DbError::Check { constraint: Some(name), .. },
+					..
+				} if name == constraint
+			),
+			"{error:#?}"
+		);
+		self.db.migrate(plumb_db::MIGRATIONS).await.unwrap();
 	}
 
 	async fn rejected(
@@ -196,6 +231,12 @@ async fn every_write_requires_sign_in_and_reports_a_typed_error() {
 		("list_clips", json!({})),
 		("get_clip", json!({"id": Uuid::nil()})),
 		("list_my_cases", json!({})),
+		("list_investigations", json!({})),
+		(
+			"save_investigation",
+			json!({"id": null, "case": investigation::examples()[0]}),
+		),
+		("delete_investigation", json!({"id": Uuid::nil()})),
 	] {
 		let wire = server
 			.rejected(name, None, body, StatusCode::UNAUTHORIZED)
@@ -206,6 +247,126 @@ async fn every_write_requires_sign_in_and_reports_a_typed_error() {
 			"{wire}"
 		);
 	}
+}
+
+#[tokio::test]
+async fn investigations_are_private_to_their_owner() {
+	let server = Server::start().await;
+	let owner = server.sign_in("owner").await;
+	let neighbour = server.sign_in("neighbour").await;
+	let mut case = investigation::examples().remove(0);
+	let saved = server
+		.run(
+			Some(&owner),
+			SaveInvestigation {
+				id: None,
+				case: case.clone(),
+			},
+		)
+		.await;
+	assert_eq!(saved.case, case);
+	let id = saved.id;
+	case.title = "Edited observation".into();
+
+	assert!(
+		server
+			.run(Some(&neighbour), ListInvestigations {})
+			.await
+			.is_empty()
+	);
+	for (name, body) in [
+		("save_investigation", json!({"id": id, "case": case})),
+		("delete_investigation", json!({"id": id})),
+	] {
+		let wire = server
+			.rejected(name, Some(&neighbour), body, StatusCode::NOT_FOUND)
+			.await;
+		assert_eq!(
+			FnError::from_wire(&wire).code(),
+			Some("not_found"),
+			"{wire}"
+		);
+	}
+	assert_eq!(
+		server.run(Some(&owner), ListInvestigations {}).await,
+		[saved]
+	);
+
+	let updated = server
+		.run(
+			Some(&owner),
+			SaveInvestigation {
+				id: Some(id),
+				case: case.clone(),
+			},
+		)
+		.await;
+	assert_eq!(updated.id, id);
+	assert_eq!(updated.case, case);
+	assert_eq!(
+		server.run(Some(&owner), ListInvestigations {}).await,
+		[updated]
+	);
+	assert!(server.run(Some(&owner), DeleteInvestigation { id }).await);
+	assert!(
+		server
+			.run(Some(&owner), ListInvestigations {})
+			.await
+			.is_empty()
+	);
+	server
+		.rejected(
+			"save_investigation",
+			Some(&owner),
+			json!({"id": id, "case": case}),
+			StatusCode::NOT_FOUND,
+		)
+		.await;
+}
+
+#[tokio::test]
+async fn anonymous_evaluation_and_private_saves_use_the_same_model() {
+	let server = Server::start().await;
+	let owner = server.sign_in("observer").await;
+	let mut case = investigation::examples().remove(0);
+	let report = server
+		.run(None, EvaluateInvestigation { case: case.clone() })
+		.await;
+	assert_eq!(report, investigation::evaluate(&case).unwrap());
+	let saved = server
+		.run(
+			Some(&owner),
+			SaveInvestigation {
+				id: None,
+				case: case.clone(),
+			},
+		)
+		.await;
+
+	case.scenarios.clear();
+	let message = investigation::evaluate(&case).unwrap_err();
+	for (name, token, body) in [
+		("evaluate_investigation", None, json!({"case": case})),
+		(
+			"save_investigation",
+			Some(owner.as_str()),
+			json!({"id": null, "case": case}),
+		),
+		(
+			"save_investigation",
+			Some(owner.as_str()),
+			json!({"id": saved.id, "case": case}),
+		),
+	] {
+		let wire = server
+			.rejected(name, token, body, StatusCode::BAD_REQUEST)
+			.await;
+		assert_eq!(FnError::from_wire(&wire).message(), message, "{wire}");
+	}
+	assert_eq!(
+		server.run(Some(&owner), ListInvestigations {}).await,
+		[saved]
+	);
 }
 
 #[tokio::test]
@@ -883,33 +1044,36 @@ async fn health_is_available_over_get() {
 }
 
 #[tokio::test]
+async fn rollback_preserves_saved_investigations() {
+	let server = Server::start().await;
+	let owner = server.sign_in("owner").await;
+	let saved = server
+		.run(
+			Some(&owner),
+			SaveInvestigation {
+				id: None,
+				case: investigation::examples().remove(0),
+			},
+		)
+		.await;
+	server
+		.assert_rollback_guard("_investigations", "preserve_saved_investigations")
+		.await;
+	assert_eq!(
+		server.run(Some(&owner), ListInvestigations {}).await,
+		[saved]
+	);
+}
+
+#[tokio::test]
 async fn release_schema_rollback_preserves_version_two_cases() {
 	let server = Server::start().await;
 	plumb_backend::publish_bundled_cases(&server.db)
 		.await
 		.unwrap();
-	let steps = plumb_db::MIGRATIONS
-		.iter()
-		.rev()
-		.position(|migration| migration.name.ends_with("_case_releases"))
-		.unwrap()
-		+ 1;
-	let error = server
-		.db
-		.rollback(plumb_db::MIGRATIONS, steps)
-		.await
-		.unwrap_err();
-	assert!(
-		matches!(
-			&error,
-			MigrationError::Failed {
-				source: DbError::Check { constraint: Some(name), .. },
-				..
-			} if name == "restore_a_pre_upgrade_backup"
-		),
-		"{error:#?}"
-	);
-	server.db.migrate(plumb_db::MIGRATIONS).await.unwrap();
+	server
+		.assert_rollback_guard("_case_releases", "restore_a_pre_upgrade_backup")
+		.await;
 	let case: CaseDetail = server
 		.call("get_case", None, json!({"slug": "starship-flight-15"}))
 		.await;

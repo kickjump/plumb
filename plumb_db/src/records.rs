@@ -120,6 +120,20 @@ impl leptoskit_db::AfterUpdate for Case {
 	}
 }
 
+/// A private investigation. Only the inputs are stored so reports reflect the current model.
+#[table(name = "investigations", index(owner_id, updated_at))]
+#[policy(all, |row, cx| cx.signed_in(|me| row.owner_id.eq(me.account)))]
+pub struct Investigation {
+	pub id: Id<Investigation>,
+	/// The only account allowed to read or change this document.
+	#[db(on_delete = cascade)]
+	pub owner_id: Id<Account>,
+	/// The author's observation, scenarios and evidence.
+	pub document: Json<plumb_shared::investigation::Investigation>,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 /// A link and optional excerpt kept by one account.
 #[table(
 	name = "clips",

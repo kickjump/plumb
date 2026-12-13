@@ -15,6 +15,8 @@ use plumb_engine::catalogue;
 use plumb_engine::describe;
 use plumb_shared::case::CaseDocument;
 use plumb_shared::case::ClaimCheck;
+use plumb_shared::investigation;
+use plumb_shared::investigation::Investigation;
 use plumb_shared::records::CaseDetail;
 use plumb_shared::records::CaseSummary;
 use plumb_shared::records::Page;
@@ -218,7 +220,31 @@ async fn assert_bad_tool_inputs(client: &RunningService<RoleClient, ()>) {
 }
 
 async fn assert_strict_tool_inputs(client: &RunningService<RoleClient, ()>) {
+	let mut invalid = investigation::examples().remove(0);
+	invalid.scenarios.clear();
+	let mut oversized = invalid.clone();
+	oversized.question = "x".repeat(plumb_shared::case::CASE_JSON_LIMIT);
 	for (tool, args, expected) in [
+		(
+			"investigation_examples",
+			json!({ "path": "example.json" }),
+			"unknown field `path`",
+		),
+		(
+			"evaluate_investigation",
+			json!({ "case": { "observed": "later" } }),
+			"case.observed",
+		),
+		(
+			"evaluate_investigation",
+			json!({ "case": invalid }),
+			"scenarios",
+		),
+		(
+			"evaluate_investigation",
+			json!({ "case": oversized }),
+			"case: investigation JSON exceeds 256 KiB",
+		),
 		(
 			"evaluate_instrument",
 			json!({ "instrument": "sound.arrival", "input": {} }),
@@ -376,6 +402,8 @@ async fn mcp_protocol_offline_tools_resources_prompt_and_bad_inputs() {
 		"estimate_robustness",
 		"validate_case",
 		"evaluate_case",
+		"investigation_examples",
+		"evaluate_investigation",
 		"list_bundled_cases",
 		"get_case_schema",
 		"create_case_skeleton",
@@ -404,6 +432,53 @@ async fn mcp_protocol_offline_tools_resources_prompt_and_bad_inputs() {
 	assert_bad_tool_inputs(&client).await;
 	assert_resources_and_prompt(&client).await;
 
+	client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn offline_investigation_examples_round_trip_to_shared_reports() {
+	let transport = TokioChildProcess::new(spawn_plumb_mcp(None, None)).unwrap();
+	let client = ().serve(transport).await.unwrap();
+	let tools = client.list_tools(None).await.unwrap();
+	let tool = |name| tools.tools.iter().find(|tool| tool.name == name).unwrap();
+	let examples = tool("investigation_examples");
+	assert_eq!(examples.input_schema["additionalProperties"], false);
+	assert_eq!(
+		examples.output_schema.as_ref().unwrap()["properties"]["examples"]["type"],
+		"array"
+	);
+	let evaluate = tool("evaluate_investigation");
+	assert_eq!(evaluate.input_schema["required"], json!(["case"]));
+	assert_eq!(evaluate.input_schema["additionalProperties"], false);
+	assert_eq!(
+		evaluate.output_schema.as_ref().unwrap()["properties"]["findings"]["type"],
+		"array"
+	);
+
+	let listed = client
+		.call_tool(
+			CallToolRequestParams::new("investigation_examples")
+				.with_arguments(json_object(&json!({}))),
+		)
+		.await
+		.unwrap();
+	assert_eq!(listed.is_error, Some(false));
+	let documents = listed.structured_content.unwrap();
+	assert_eq!(documents, json!({ "examples": investigation::examples() }));
+	let cases: Vec<Investigation> = serde_json::from_value(documents["examples"].clone()).unwrap();
+	assert_ne!(cases.len(), 0);
+	for case in cases {
+		let result = client
+			.call_tool(
+				CallToolRequestParams::new("evaluate_investigation")
+					.with_arguments(json_object(&json!({ "case": case }))),
+			)
+			.await
+			.unwrap();
+		assert_eq!(result.is_error, Some(false));
+		let expected = investigation::evaluate(&case).unwrap();
+		assert_eq!(result.structured_content.unwrap(), json!(expected));
+	}
 	client.cancel().await.unwrap();
 }
 
@@ -635,7 +710,7 @@ async fn mcp_supports_initialize_handshake_for_2025_11_25_clients() {
 	);
 
 	let tools = client.list_tools(None).await.unwrap();
-	assert_eq!(tools.tools.len(), 10);
+	assert_eq!(tools.tools.len(), 12);
 
 	client.cancel().await.unwrap();
 }

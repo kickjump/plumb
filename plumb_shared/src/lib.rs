@@ -12,6 +12,7 @@ pub struct Health {
 }
 
 pub mod case;
+pub mod investigation;
 pub mod narration;
 pub mod records;
 pub mod validation;

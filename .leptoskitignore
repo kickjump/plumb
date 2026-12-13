@@ -20,6 +20,15 @@
 !/crates/plumb_atlas/tests/*.rs
 !/cases/starship-flight-15.json
 !/assets/app.css
+!/assets/account.css
+!/assets/instrument.css
+!/assets/locator.js
+!/assets/orbit.js
+!/assets/orbit-coasts.js
+!/assets/orbit-earth.js
+!/assets/sheets.css
+!/assets/studio.css
+!/assets/survey.svg
 !/assets/physics-worker.js
 !/web/index.html
 !/migrations/registry.txt
