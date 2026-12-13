@@ -66,7 +66,7 @@ jobs:
           trap 'df -h /' EXIT
           df -h /
           rustup show
-      - name: Check the SDK pin
+      - name: Check the SDK version
         if: steps.scope.outputs.scope != 'docs'
         id: pin
         env:
@@ -74,23 +74,38 @@ jobs:
         run: |
           trap 'df -h /' EXIT
           df -h /
-          rev="$(cargo run --locked --quiet --package xtask -- lk --revision)"
+          version="$(cargo run --locked --quiet --package xtask -- lk --source)"
+          if git grep -n 'git = "https://github.com/leptoskit/leptoskit"' -- 'Cargo.toml' '**/Cargo.toml'; then
+            echo "::error::a LeptosKit declaration still resolves from git instead of crates.io"
+            exit 1
+          fi
           # shellcheck disable=SC2016
           git ls-files -z -- Cargo.lock '**/Cargo.lock' |
-            xargs -0 awk -v rev="$rev" '
-              /^\[\[package\]\]/ { sdk = 0 }
+            xargs -0 awk -v version="$version" '
+              /^\[\[package\]\]/ {
+                if (sdk && (versions != 1 || sources != 1)) invalid = 1
+                sdk = 0; versions = 0; sources = 0
+              }
               /^name = "leptoskit/ { sdk = 1; packages++ }
+              sdk && /^version = / {
+                versions++
+                total_versions++
+                expected = "version = \"" version "\""
+                if ($0 != expected) { print FILENAME ": " $0; invalid = 1 }
+              }
               sdk && /^source = / {
                 sources++
-                expected = "source = \"git+https://github.com/leptoskit/leptoskit?rev=" rev "#" rev "\""
+                total_sources++
+                expected = "source = \"registry+https://github.com/rust-lang/crates.io-index\""
                 if ($0 != expected) { print FILENAME ": " $0; invalid = 1 }
               }
               END {
-                if (!packages || packages != sources || invalid) exit 1
-                printf "%d LeptosKit packages from git revision %s\n", packages, rev
+                if (sdk && (versions != 1 || sources != 1)) invalid = 1
+                if (!packages || packages != total_versions || packages != total_sources || invalid) exit 1
+                printf "%d LeptosKit packages at %s from crates.io\n", packages, version
               }'
-          printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$rev" >> "$GITHUB_OUTPUT"
-          printf 'key=%s-%s\n' "$CLI_KEY_PREFIX" "$rev" >> "$GITHUB_OUTPUT"
+          printf 'path=%s/plumb/leptoskit-cli/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$version" >> "$GITHUB_OUTPUT"
+          printf 'key=%s-%s\n' "$CLI_KEY_PREFIX" "$version" >> "$GITHUB_OUTPUT"
       - name: Cache the pinned CLI
         if: steps.scope.outputs.scope != 'docs'
         id: cli

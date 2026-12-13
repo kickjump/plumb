@@ -1,4 +1,4 @@
-//! Runs the `LeptosKit` CLI from the same git revision as the workspace.
+//! Runs the `LeptosKit` CLI from the same source as the workspace.
 
 use std::env;
 use std::fs;
@@ -11,12 +11,39 @@ use std::process::ExitStatus;
 
 const MANIFEST: &str = include_str!("../../Cargo.toml");
 
+/// Where the workspace resolves its `LeptosKit` packages from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Source {
+	/// A published crates.io version.
+	Registry(String),
+	/// A git revision.
+	Git { git: String, rev: String },
+}
+
+impl Source {
+	/// The cache key and CI identifier for the source.
+	fn key(&self) -> &str {
+		match self {
+			Self::Registry(version) => version,
+			Self::Git { rev, .. } => rev,
+		}
+	}
+
+	/// The declaration the workspace repeats for every `LeptosKit` crate.
+	fn declaration(&self) -> String {
+		match self {
+			Self::Registry(version) => format!("version = \"{version}\""),
+			Self::Git { git, rev } => format!("git = \"{git}\", rev = \"{rev}\""),
+		}
+	}
+}
+
 /// Installs the pinned CLI in the user cache on first use and forwards its exit status.
 pub fn run(args: &[String]) -> ExitCode {
 	let result = match args {
-		[flag] if flag == "--revision" => {
-			pin(MANIFEST).map(|(_, rev)| {
-				println!("{rev}");
+		[flag] if flag == "--source" || flag == "--revision" => {
+			source(MANIFEST).map(|source| {
+				println!("{}", source.key());
 				ExitCode::SUCCESS
 			})
 		}
@@ -36,27 +63,25 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// Locates the cached executable, installing it if absent, and runs it.
 fn run_cli(args: &[String]) -> io::Result<ExitStatus> {
-	let (git, rev) = pin(MANIFEST)?;
-	let root = cache_dir()?.join("plumb/leptoskit-cli").join(rev);
+	let source = source(MANIFEST)?;
+	let root = cache_dir()?.join("plumb/leptoskit-cli").join(source.key());
 	let executable = root
 		.join("bin")
 		.join(format!("lk{}", env::consts::EXE_SUFFIX));
 
 	if !executable.is_file() {
-		let status = Command::new("cargo")
-			.args([
-				"install",
-				"--git",
-				git,
-				"--rev",
-				rev,
-				"leptoskit_cli",
-				"--locked",
-				"--root",
-			])
-			.arg(&root)
-			.status()?;
+		let mut install = Command::new("cargo");
+		install.arg("install");
+		match &source {
+			Source::Registry(version) => {
+				install.args(["leptoskit_cli", "--version", version, "--locked"]);
+			}
+			Source::Git { git, rev } => {
+				install.args(["--git", git, "--rev", rev, "leptoskit_cli", "--locked"]);
+			}
+		}
 
+		let status = install.arg("--root").arg(&root).status()?;
 		if !status.success() {
 			return Ok(status);
 		}
@@ -69,14 +94,36 @@ fn run_cli(args: &[String]) -> io::Result<ExitStatus> {
 		.status()
 }
 
-/// Reads the SDK source from the workspace's primary `LeptosKit` dependency.
-fn pin(manifest: &str) -> io::Result<(&str, &str)> {
-	manifest
+/// Reads the workspace's primary `LeptosKit` dependency.
+fn source(manifest: &str) -> io::Result<Source> {
+	let line = manifest
 		.lines()
-		.find_map(|line| line.strip_prefix("leptoskit = { git = \""))
-		.and_then(|line| line.split_once("\", rev = \""))
-		.and_then(|(git, rest)| rest.split_once('"').map(|(rev, _)| (git, rev)))
-		.ok_or_else(|| io::Error::other("missing LeptosKit pin in Cargo.toml"))
+		.find(|line| line.starts_with("leptoskit = {"))
+		.ok_or_else(|| io::Error::other("missing LeptosKit declaration in Cargo.toml"))?;
+
+	if let Some(rest) = line.strip_prefix("leptoskit = { version = \"") {
+		let (version, _) = rest
+			.split_once('"')
+			.ok_or_else(|| io::Error::other("unterminated LeptosKit version"))?;
+		return Ok(Source::Registry(version.to_string()));
+	}
+
+	if let Some(rest) = line.strip_prefix("leptoskit = { git = \"") {
+		let (git, rest) = rest
+			.split_once("\", rev = \"")
+			.ok_or_else(|| io::Error::other("LeptosKit git source needs a revision"))?;
+		let (rev, _) = rest
+			.split_once('"')
+			.ok_or_else(|| io::Error::other("unterminated LeptosKit revision"))?;
+		return Ok(Source::Git {
+			git: git.to_string(),
+			rev: rev.to_string(),
+		});
+	}
+
+	Err(io::Error::other(
+		"the LeptosKit declaration needs a `version` or `git` source",
+	))
 }
 
 /// Updates the repeated Cargo declarations together and refreshes the lockfile.
@@ -90,8 +137,17 @@ fn update_pin(revision: &str) -> io::Result<ExitStatus> {
 	let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
 	let path = workspace.join("Cargo.toml");
 	let manifest = fs::read_to_string(&path)?;
-	let (git, old) = pin(&manifest)?;
-	let old = format!("git = \"{git}\", rev = \"{old}\"");
+	let source = source(&manifest)?;
+	let old = source.declaration();
+	let git = match source {
+		Source::Git { git, .. } => git,
+		Source::Registry(_) => {
+			return Err(io::Error::other(
+				"the workspace resolves LeptosKit from crates.io; update the version declarations \
+				 instead",
+			));
+		}
+	};
 	let new = format!(
 		"git = \"{git}\", rev = \"{}\"",
 		revision.to_ascii_lowercase()
@@ -130,18 +186,19 @@ fn exit_code(status: ExitStatus) -> ExitCode {
 #[cfg(test)]
 mod tests {
 	use super::MANIFEST;
-	use super::pin;
+	use super::Source;
+	use super::source;
 
 	#[test]
-	fn pin_replacement_covers_every_leptoskit_declaration() {
-		let (git, old) = pin(MANIFEST).expect("primary leptoskit pin");
-		let needle = format!("git = \"{git}\", rev = \"{old}\"");
-		let replacement = format!("git = \"{git}\", rev = \"{}\"", "0".repeat(40));
+	fn source_covers_every_leptoskit_declaration() {
+		let source = source(MANIFEST).expect("primary LeptosKit source");
+		let needle = source.declaration();
+		let replacement = format!("version = \"{}\"", "0.0.1");
 		let updated = MANIFEST.replace(&needle, &replacement);
 
 		let leptoskit_lines: Vec<&str> = updated
 			.lines()
-			.filter(|line| line.starts_with("leptoskit") && line.contains("git = \""))
+			.filter(|line| line.starts_with("leptoskit") && line.contains("version = \""))
 			.collect();
 		assert!(
 			leptoskit_lines.len() >= 12,
@@ -151,9 +208,33 @@ mod tests {
 		for line in leptoskit_lines {
 			assert!(
 				line.contains(&replacement),
-				"pin update missed declaration: {line}"
+				"source update missed declaration: {line}"
 			);
-			assert!(!line.contains(old), "stale revision remained in: {line}");
 		}
+	}
+
+	#[test]
+	fn source_reads_a_registry_version() {
+		let source = source("leptoskit = { version = \"0.5.0\", default-features = false }")
+			.expect("registry source");
+
+		assert_eq!(source, Source::Registry("0.5.0".into()));
+		assert_eq!(source.key(), "0.5.0");
+		assert_eq!(source.declaration(), "version = \"0.5.0\"");
+	}
+
+	#[test]
+	fn source_reads_a_git_revision() {
+		let source = source(
+			"leptoskit = { git = \"https://example.com/sdk\", rev = \"abc\", default-features = \
+			 false }",
+		)
+		.expect("git source");
+
+		assert_eq!(source.key(), "abc");
+		assert_eq!(
+			source.declaration(),
+			"git = \"https://example.com/sdk\", rev = \"abc\""
+		);
 	}
 }

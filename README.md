@@ -346,7 +346,7 @@ Use a separate key ring for development. Narration additionally needs
 `ELEVENLABS_API_KEY` if enabled.
 
 ```bash
-lk="${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/$(cargo xtask lk --revision)/bin/lk"
+lk="${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/$(cargo xtask lk --source)/bin/lk"
 msr --reason "Configure Plumb production sign-in" bash -es -- "$lk" <<'SH'
   : "${AUTH_ENCRYPTION_KEYS:?}" "${AUTH_SMTP_URL:?}" "${AUTH_MAIL_FROM:?}"
   for name in AUTH_ENCRYPTION_KEYS AUTH_SMTP_URL AUTH_MAIL_FROM; do
@@ -367,7 +367,12 @@ cargo xtask lk -- cloud status
 
 ### Updating LeptosKit
 
-Run `cargo xtask lk --pin <full-commit-sha>` from the workspace root. It updates the git declarations in `Cargo.toml` and refreshes `Cargo.lock` together. All host and app manifests inherit those declarations. `cargo xtask lk --revision` prints the revision used by the wrapper and CI. The next SDK invocation installs that CLI into `${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<rev>/`.
+LeptosKit resolves from crates.io. Change the `version` in the workspace
+`Cargo.toml` declarations, then run `cargo update --workspace` and refresh
+`Cargo.lock`. All host and app manifests inherit those declarations. `cargo
+xtask lk --source` prints the version used by the wrapper and CI. The next SDK
+invocation installs that CLI into
+`${XDG_CACHE_HOME:-$HOME/.cache}/plumb/leptoskit-cli/<version>/`.
 
 ### Atlas
 
