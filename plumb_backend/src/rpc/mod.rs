@@ -3,6 +3,7 @@
 pub mod breaks;
 pub mod cases;
 pub mod clips;
+pub mod investigations;
 pub mod questions;
 pub mod walkthrough;
 

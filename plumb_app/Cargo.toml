@@ -13,6 +13,7 @@ crate-type = ["rlib", "cdylib"]
 [features]
 default = []
 web = [
+  "dep:leptos", "dep:gloo-net", "dep:serde", "dep:uuid",
   "leptoskit/web", "leptoskit_router/web", "dep:wasm-bindgen",
   "dep:futures", "dep:js-sys", "dep:plumb_globe", "dep:send_wrapper", "dep:serde_json", "dep:wasm-bindgen-futures", "dep:web-sys",
 ]
@@ -22,15 +23,22 @@ android = ["native", "leptoskit/android"]
 macos = ["native", "leptoskit/macos"]
 windows = ["native", "leptoskit/windows"]
 linux = ["native", "leptoskit/linux"]
-csr = ["web", "leptoskit/csr"]
-hydrate = ["web", "leptoskit/hydrate"]
-ssr = ["web", "leptoskit/ssr", "leptoskit_router/ssr"]
+csr = ["web", "leptoskit/csr", "leptos/csr"]
+hydrate = ["web", "leptoskit/hydrate", "leptos/hydrate"]
+ssr = ["web", "leptoskit/ssr", "leptos/ssr", "leptoskit_router/ssr"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
 devtools = ["leptoskit/devtools"]
 # The browser extension: `leptoskit build --platform extension`.
 extension = ["leptoskit/extension", "leptoskit/csr", "leptoskit_router/web", "dep:futures"]
 
 [dependencies]
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = ["Navigator", "Clipboard", "Crypto", "Storage", "HtmlDialogElement", "HtmlAnchorElement", "FileList", "File", "Blob", "Url", "FormData", "HtmlFormElement"], optional = true }
+gloo-net = { version = "0.7", default-features = false, features = ["http", "json"], optional = true }
+uuid = { version = "1", features = ["serde"], optional = true }
+serde = { workspace = true, optional = true }
+leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 leptoskit = { workspace = true, features = ["auth", "query", "rpc"] }
 leptoskit_router = { workspace = true }
 leptoskit_skribble = { workspace = true }
@@ -44,13 +52,10 @@ wasm-bindgen = { version = "=0.2.129", optional = true }
 futures = { version = "0.3", default-features = false, features = ["executor"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { version = "0.3", optional = true }
 plumb_http = { path = "../crates/plumb_http", optional = true }
 send_wrapper = { version = "0.6", optional = true }
 plumb_engine_native = { path = "../crates/plumb_engine_native", default-features = false, features = ["guest"], optional = true }
 plumb_globe = { path = "../crates/plumb_globe", features = ["web"], optional = true }
-wasm-bindgen-futures = { version = "0.4", optional = true }
-web-sys = { version = "0.3", features = ["Navigator"], optional = true }
 
 [build-dependencies]
 leptoskit_build = { workspace = true }

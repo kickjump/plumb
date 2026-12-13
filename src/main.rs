@@ -128,6 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 				"/assets",
 				leptoskit::server::static_files(assets_dir.as_ref()),
 			)
+			.leptoskit_routes(ssr.clone(), ["/studio"], plumb_app::studio_shell)
 			.leptoskit_routes(ssr, routes, shell)
 	} else {
 		leptoskit::server::axum::Router::new()
@@ -258,12 +259,18 @@ mod tests {
 			.merge(auth.router())
 			.leptoskit_routes(
 				SsrOptions::new(ShellOptions::new("plumb_app")),
+				["/studio"],
+				plumb_app::studio_shell,
+			)
+			.leptoskit_routes(
+				SsrOptions::new(ShellOptions::new("plumb_app")),
 				leptoskit_router::ssr::route_listings(routes::axum_route_list()),
 				shell,
 			)
 			.layer(auth.layer());
 		for (path, marker) in [
 			("/", "Starship Flight 15"),
+			("/studio", "Concorde"),
 			("/case?slug=starship-flight-15", "Other explanations"),
 			("/sign-in", "Sign in"),
 		] {
@@ -281,6 +288,18 @@ mod tests {
 				!html.contains("Offline. This case is bundled with Plumb."),
 				"{path} fell back to a bundled case"
 			);
+			if path == "/studio" {
+				for expected in [
+					"id=\"studio-root\"",
+					"/pkg/plumb_app.js",
+					"/assets/studio.css",
+					"<plumb-orbit",
+					marker,
+				] {
+					assert!(html.contains(expected), "{path} missing {expected}");
+				}
+				continue;
+			}
 			for expected in [
 				"<title>Plumb</title>",
 				"data-lk-appearance=\"light\"",

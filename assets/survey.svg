@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="survey-globe" viewBox="0 0 640 640" fill="none" stroke="currentColor">
+	<defs>
+		<radialGradient id="account-sphere" cx="28%" cy="22%" r="78%">
+			<stop stop-color="#284760"/>
+			<stop offset="1" stop-color="#07101c"/>
+		</radialGradient>
+	</defs>
+	<g transform="translate(320 332) rotate(22)">
+		<circle r="236" stroke-width="7" stroke-dasharray="1 3.119"/>
+		<circle r="242" stroke-width="14" stroke-dasharray="1.5 40.737"/>
+		<circle r="224" fill="url(#account-sphere)" stroke="#c7d5d9" stroke-width="1.6"/>
+		<path d="M0 -284V284M-268 0H268"/>
+		<ellipse rx="58" ry="224"/>
+		<ellipse rx="112" ry="224"/>
+		<ellipse rx="158.4" ry="224"/>
+		<ellipse rx="194" ry="224"/>
+		<ellipse rx="216.4" ry="224"/>
+		<path d="M-216.4 -58H216.4M-194 -112H194M-158.4 -158.4H158.4M-112 -194H112M-58 -216.4H58
+			M-216.4 58H216.4M-194 112H194M-158.4 158.4H158.4M-112 194H112M-58 216.4H58"/>
+		<circle cy="-224" r="4" fill="#fffaf0"/>
+		<circle cy="224" r="4" fill="#fffaf0"/>
+	</g>
+	<g stroke="#ffc16a" transform="translate(320 332)">
+		<g transform="rotate(-25)">
+			<path d="M-290 0A290 85 0 0 1 290 0" stroke-dasharray="5 6" opacity=".65"/>
+			<path d="M-290 0A290 85 0 0 0 290 0" stroke-width="2"/>
+			<circle cx="290" r="5" fill="#ffc16a"/>
+		</g>
+		<path d="M-24 -299H24M0 -299V-110" stroke-width="2"/>
+		<path d="M-10 -112H10V-100L24 -93V-82L0 -24L-24 -82V-93L-10 -100Z" fill="#ffc16a"/>
+		<path d="M-21 -83H21M0 -78V-34L19 -78M0 -48L13 -78M0 -62L7 -78M-8 -100H9"
+			stroke="#30263c" stroke-width="2"/>
+		<path d="M0 14V270" stroke-dasharray="3 6"/>
+		<path d="M-11 0H11M0 -11V11" stroke-width="2"/>
+	</g>
+</svg>

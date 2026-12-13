@@ -3,6 +3,8 @@
 pub mod auth;
 pub mod globe;
 mod screens;
+#[cfg(feature = "web")]
+mod studio;
 pub mod ui;
 // The router plugin regenerates this module with its own formatter.
 #[rustfmt::skip]
@@ -56,11 +58,43 @@ pub fn App() -> leptoskit::web::HtmlNode {
 
 	#[cfg(not(feature = "extension"))]
 	{
+		use leptoskit::web::html;
+		let page = leptoskit::web::render(navigation.render());
+		let content = if matches!(navigation.current(), routes::Route::SignIn) {
+			html::main()
+				.attr("id", "plumb-account")
+				.child(
+					html::header()
+						.child(
+							html::span()
+								.child(
+									html::img()
+										.attr("src", BOB)
+										.attr("alt", "")
+										.attr("width", "40")
+										.attr("height", "40"),
+								)
+								.child("Plumb"),
+						)
+						.child(html::a().attr("href", "/studio").text("Back to studio")),
+				)
+				.child(
+					html::div()
+						.attr("class", "account-desk")
+						.child(html::div().attr("class", "account-paper").child(page))
+						.child(html::div().raw_html(leptoskit::web::RawHtml::trusted(
+							include_str!("../../assets/survey.svg"),
+						))),
+				)
+				.into()
+		} else {
+			page
+		};
 		// A single hydration root keeps the canvas mounted across route changes.
 		leptoskit::web::html::div()
 			.attr("style", "display:contents")
 			.child(globe::GlobeViewport())
-			.child(navigation.render())
+			.child(content)
 			.into()
 	}
 	#[cfg(feature = "extension")]
@@ -80,16 +114,55 @@ fn web_navigation() -> routes::Navigation {
 	routes::Navigation::new(routes::Route::Home)
 }
 
+#[cfg(feature = "web")]
+const BOB: &str = concat!(
+	"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E",
+	"%3Crect width='40' height='40' rx='9' fill='%23060d17'/%3E",
+	"%3Cpath stroke='%23ffc16a' stroke-width='2' d='M10 4H30M20 4V14M4 21H8M32 21H36'/%3E",
+	"%3Cpath fill='%23ffc16a' d='M16 11H24V15L30 17V21L20 37L10 21V17L16 15Z'/%3E",
+	"%3Cpath stroke='%23060d17' stroke-width='1.5' d='M12 20H28M20 22V32L26 22'/%3E%3C/svg%3E",
+);
+
+/// Render the standalone investigation desk in a LeptosKit document.
+/// Its Leptos hydration boundary stays separate from the archive's native UI.
+#[cfg(feature = "ssr")]
+pub fn studio_shell() -> leptoskit::web::HtmlNode {
+	use leptos::prelude::*;
+	use leptoskit::web::html;
+	if let Some(meta) = leptoskit::web::MetaContext::current() {
+		meta.set_title("Plumb");
+		meta.add_link(html::link().attr("rel", "icon").attr("href", BOB));
+		meta.add_link(
+			html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", "/assets/studio.css"),
+		);
+		for src in ["/assets/orbit.js", "/assets/locator.js"] {
+			meta.add_head_node(html::script().attr("type", "module").attr("src", src));
+		}
+	}
+	let contents = Owner::new().with(|| studio::Studio().to_html());
+	html::div()
+		.attr("id", "studio-root")
+		.raw_html(leptoskit::web::RawHtml::trusted(contents))
+		.into()
+}
+
 /// Document `<head>` metadata and application body sent by the SSR server.
 #[cfg(feature = "web")]
 pub fn shell() -> leptoskit::web::HtmlNode {
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.set_title("Plumb");
+		meta.add_link(
+			leptoskit::web::html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", "/assets/account.css"),
+		);
 		meta.set_html_attr("data-lk-appearance", "dark");
 		meta.add_link(
 			leptoskit::web::html::link()
 				.attr("rel", "icon")
-				.attr("href", "data:,"),
+				.attr("href", BOB),
 		);
 		meta.add_head_node(leptoskit::web::html::style().raw_html(
 			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
@@ -103,6 +176,12 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
+	use wasm_bindgen::JsCast as _;
+	if let Some(root) = leptos::prelude::document().get_element_by_id("studio-root") {
+		leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
+		leptos::mount::hydrate_from(root.unchecked_into(), studio::Studio).forget();
+		return;
+	}
 	leptoskit::web::hydrate_html_body(browser_view(App)).forget();
 }
 

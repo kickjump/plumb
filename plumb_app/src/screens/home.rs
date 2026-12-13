@@ -104,6 +104,12 @@ fn HomeScreen(
 		Load::Error | Load::Missing => Problem("The cases couldn't load.".into(), retry),
 		Load::Ready(page) | Load::Offline(page) => {
 			let mut rows = Vec::new();
+			#[cfg(all(feature = "web", not(feature = "extension")))]
+			rows.push(
+				Pressable("Open investigation studio")
+					.href("/studio")
+					.child(CatalogueNote("Open investigation studio →".into())),
+			);
 			if offline {
 				rows.push(CatalogueNote(
 					"Offline. You can browse bundled cases.".into(),

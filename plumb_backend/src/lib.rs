@@ -1,6 +1,6 @@
 //! Backend implementation, kept out of browser and native application bundles.
 //!
-//! The server's RPC and health endpoints.
+//! The server's RPC, agent and health endpoints.
 
 #[cfg(feature = "server")]
 use leptoskit::db::Db;
@@ -17,6 +17,8 @@ use leptoskit::server::axum::response::IntoResponse;
 #[cfg(feature = "server")]
 use leptoskit::server::axum::routing::get;
 
+#[cfg(feature = "server")]
+mod agent;
 #[cfg(feature = "server")]
 mod narration;
 #[cfg(feature = "server")]
@@ -39,7 +41,7 @@ pub fn operations(db: Db) -> Server {
 	Server::new(db).rate_limit(rates::APP_RATES.rpc())
 }
 
-/// Installs the RPC and walkthrough audio routes.
+/// Installs the RPC, walkthrough audio and investigation agent routes.
 ///
 /// Wrap these routes in the sign-in layer so the audio handlers receive a
 /// database scoped to the caller, including anonymous readers.
@@ -56,6 +58,7 @@ where
 			narration::Narrator::from_env(),
 			rates::APP_RATES.clone(),
 		))
+		.merge(agent::routes())
 }
 
 #[cfg(feature = "server")]
