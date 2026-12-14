@@ -23,7 +23,7 @@ RUN case "$(uname -m)" in \
 ENV PATH="/opt/binaryen-version_132/bin:/opt/package/bin:${PATH}" CARGO_PROFILE_DEV_DEBUG=0
 
 COPY . .
-# xtask installs the CLI at the workspace's exact LeptosKit git revision.
+# xtask installs the CLI at the workspace's exact published LeptosKit version.
 RUN cargo xtask assets \
  && cargo xtask lk -- build --platform web --release \
  && test -s dist/pkg/plumb_app.js \

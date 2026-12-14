@@ -215,12 +215,12 @@ mod tests {
 
 	#[test]
 	fn source_reads_a_registry_version() {
-		let source = source("leptoskit = { version = \"0.5.0\", default-features = false }")
+		let source = source("leptoskit = { version = \"0.5.1\", default-features = false }")
 			.expect("registry source");
 
-		assert_eq!(source, Source::Registry("0.5.0".into()));
-		assert_eq!(source.key(), "0.5.0");
-		assert_eq!(source.declaration(), "version = \"0.5.0\"");
+		assert_eq!(source, Source::Registry("0.5.1".into()));
+		assert_eq!(source.key(), "0.5.1");
+		assert_eq!(source.declaration(), "version = \"0.5.1\"");
 	}
 
 	#[test]

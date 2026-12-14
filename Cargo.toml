@@ -49,22 +49,22 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "net
 url = "2"
 
 # These resolve from crates.io; `cargo xtask lk --source` prints the installed version.
-leptoskit = { version = "0.5.0", default-features = false }
-leptoskit_agent_ui = { version = "0.5.0", default-features = false }
-leptoskit_auth = { version = "0.5.0", default-features = false }
-leptoskit_axum = { version = "0.5.0", default-features = false }
-leptoskit_bridge = { version = "0.5.0", default-features = false }
-leptoskit_bridge_ffi = { version = "0.5.0", default-features = false }
-leptoskit_build = { version = "0.5.0", default-features = false }
-leptoskit_db = { version = "0.5.0", default-features = false }
-leptoskit_plugin_http = { version = "0.5.0", default-features = false }
-leptoskit_plugin_passkeys = { version = "0.5.0", default-features = false }
-leptoskit_plugin_secure_store = { version = "0.5.0", default-features = false }
-leptoskit_plugin_web_auth = { version = "0.5.0", default-features = false }
-leptoskit_router = { version = "0.5.0", default-features = false }
-leptoskit_rpc = { version = "0.5.0", default-features = false }
-leptoskit_testing = { version = "0.5.0", default-features = false }
-leptoskit_skribble = { version = "0.5.0", default-features = false }
+leptoskit = { version = "0.5.1", default-features = false }
+leptoskit_agent_ui = { version = "0.5.1", default-features = false }
+leptoskit_auth = { version = "0.5.1", default-features = false }
+leptoskit_axum = { version = "0.5.1", default-features = false }
+leptoskit_bridge = { version = "0.5.1", default-features = false }
+leptoskit_bridge_ffi = { version = "0.5.1", default-features = false }
+leptoskit_build = { version = "0.5.1", default-features = false }
+leptoskit_db = { version = "0.5.1", default-features = false }
+leptoskit_plugin_http = { version = "0.5.1", default-features = false }
+leptoskit_plugin_passkeys = { version = "0.5.1", default-features = false }
+leptoskit_plugin_secure_store = { version = "0.5.1", default-features = false }
+leptoskit_plugin_web_auth = { version = "0.5.1", default-features = false }
+leptoskit_router = { version = "0.5.1", default-features = false }
+leptoskit_rpc = { version = "0.5.1", default-features = false }
+leptoskit_testing = { version = "0.5.1", default-features = false }
+leptoskit_skribble = { version = "0.5.1", default-features = false }
 
 [workspace.lints.cargo]
 # These entries are reserved for the workspace's upcoming library crates.
